@@ -1,8 +1,27 @@
-# RaabtaAI-PSL: pose extraction
+# RaabtaAI-PSL pose extraction
 
-One MediaPipe pose extraction for **Isharah, ArSL and PSL**, so the recognition model is trained, fine-tuned and served on the same kind of poses. It checks quality gates per signer and writes passing signers to a publishable folder automatically, with no manual step.
+The three extraction notebooks below produce the inputs for the combined pose datasets.
 
-Run it with `notebooks/pose_extraction.ipynb` on Kaggle (CPU, Internet on, Save & Run All): it extracts one signer at a time and publishes every passing signer as its own dataset, continuing by itself across 12-hour runs. `scripts/extract_poses.py` runs the same extraction from the command line.
+| Dataset | Extraction notebook | Input to the combiner |
+| --- | --- | --- |
+| Isharah | [pose-estimation-isharah.ipynb](notebooks/pose_extraction/pose-estimation-isharah.ipynb) | Attach all 18 per-signer Kaggle pose exports, such as `isharah12-pose`. |
+| PSL | [pose-estimation-psl.ipynb](notebooks/pose_extraction/pose-estimation-psl.ipynb) | Export or attach the full Colab run's `pose_raw/psl` folder from Drive. |
+| ArSL | [pose-estimation-arabsign.ipynb](notebooks/pose_extraction/pose-estimation-arabsign.ipynb) | Attach each `Arabsign-NN-poses` folder with its `train` and `test` subfolders. |
+
+Run [combine_pose_datasets.ipynb](notebooks/pose_extraction/combine_pose_datasets.ipynb) on Kaggle.
+Use `INPUT_ROOTS` for custom mount names, or `DATASETS` to combine one language at a time. The
+combiner copies Isharah and ArSL arrays and extracts PSL's `keypoints` arrays from the NPZ archives.
+It writes one folder per language, for example `isharah/signer12/sentence0001/12_0001.npy`.
+Multiple takes share a sentence folder and receive numbered suffixes. Keep `pose_sources.csv`
+to trace those suffixes back to the original files and ArSL splits.
+
+Set `PUBLISH_DATASETS`, `KAGGLE_USERNAME`, and the Kaggle secret to upload the combined datasets.
+Run `python scripts/build_pose_packaging_notebook.py --check` to verify that the notebook matches its source.
+
+## Command-line extraction
+
+`scripts/extract_poses.py` provides the separate configurable extraction and validation workflow.
+The paths and settings below describe this command-line workflow.
 
 ## Output
 
@@ -66,34 +85,10 @@ Few hands is not a retry reason: on signer 00 (first full run, 2026-11-29) the e
 
 The side-by-side images `pose<FFFF>.jpg` are kept in a sample of clip folders for optional spot checks; nothing waits for a person.
 
-## Running on Kaggle: one notebook, no manual step
+## Reusing a command-line extraction
 
-`notebooks/pose_extraction.ipynb` runs as a self-continuing chain (`src/raabta_pose_extraction/kaggle_chain.py`):
-
-1. It lists the attached signers. Any number of datasets can be attached; nothing depends on how many.
-2. It skips signers already published (`<user>/isharahpose-signerNN` exists) or failed earlier in the chain.
-3. It extracts the remaining signers **one at a time**, so hand recovery is calibrated on each signer's own Holistic hands. A passing signer is published at once as a private dataset `isharahpose-signerNN`; a failing one is not (its poses and `signer_failure.json` stay in that version's output).
-4. Before each signer, it compares the signer's frame count × the measured speed with the time left in the 12-hour run. When the signer no longer fits, it pushes a new version of itself (same attached datasets, `CHAIN_STATE` updated), which starts by itself.
-
-**Setup, once per notebook:** attach the frame datasets (one group per notebook if you split them; groups must not share a signer); accelerator None, Internet on; secrets `github_token1` and `KAGGLE_KEY`; in step 1 set `KAGGLE_USERNAME` and `NOTEBOOK_SLUG`; then Save Version → Save & Run All.
-
-**Not verifiable outside Kaggle** (each is checked in the run and fails loudly):
-- a version pushed through the API keeps the notebook's secrets: if not, the next version stops at step 2, and the signers already published stay published;
-- `kaggle datasets create --dir-mode zip` keeps the folder structure: the run checks the dataset's file listing and raises an error at the end if it shows a zip or no signer folders;
-- pushing the next version does not cut the current run short: the run report is written before the push.
-
-**Reusing an earlier run:** attach an earlier version's output (Add Input → Your Work). A signer found there is re-checked against the current gates (`scripts/extract_poses.py revalidate`, `earlier_output_revalidation.py`): the saved arrays are re-measured and re-gated in minutes, nothing is detected again. It is refused if that output was made with different Holistic or hand-recovery settings.
-
-**Speed:** measured by the run itself (`seconds_per_frame` in `CHAIN_STATE`). Signer 00 on Kaggle: 165,851 frames in 5.62 h, i.e. 0.122 s per frame including hand recovery and retries (0.36 s per frame per worker). All of Isharah (3.5 million frames) is therefore about 119 hours: about 10–11 runs in one notebook, or about 30 hours with 4 notebooks running in parallel. Removing the hand retry should make this somewhat faster. A signer that does not finish within a whole run is recorded as failed instead of being retried forever; the chain stops after 40 versions.
-
-`scripts/extract_poses.py` also runs alone (`discover`, `extract`, `revalidate`); the optional `--reference-pose-folder` (comparison with an earlier extraction) and `--calibration-file` are not used by the notebook.
-
-## Using the output in RaabtaAI
-
-- **Isharah:** the published datasets `isharahpose-signerNN` each hold `isharah/signerNN/...`; their names do not match `isharah*-pose`, so they are never read together with the original poses. Add a RaabtaAI dataset config with the folder glob `*/isharahpose-signer*/isharah`.
-- **Checking against the original poses** is done separately (not in this extraction): compare per clip, including the frame count, which also catches a dataset labelled with the wrong signer.
-- **PSL and ArSL:** the frame rate and size differ per clip. They are recorded in each `extraction_report.json` and the RaabtaAI reader for this format must use them (open decision 1 in RaabtaAI).
-- **Consistency rule:** live inference must use this same configuration.
+Use `scripts/extract_poses.py revalidate` to re-check an earlier extraction against the current gates.
+It checks that the earlier run used compatible Holistic and hand-recovery settings before reusing its poses.
 
 ## Layout of the repository
 
@@ -109,6 +104,6 @@ The side-by-side images `pose<FFFF>.jpg` are kept in a sample of clip folders fo
 | `src/raabta_pose_extraction/extraction_pipeline.py` | the whole run for a set of signers |
 | `src/raabta_pose_extraction/kaggle_chain.py` | Kaggle: one signer at a time, publishing, next version |
 | `scripts/extract_poses.py` | `discover` and `extract` commands |
-| `notebooks/pose_extraction.ipynb` | the Kaggle notebook |
+| `notebooks/pose_extraction/` | dataset-specific extraction and combined publishing |
 
 Tests: `python -m pytest -q -p no:cacheprovider`. The test photo `tests/data/person_upper_body.png` is scikit-image's public-domain astronaut image.
