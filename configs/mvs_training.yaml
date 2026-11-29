@@ -56,7 +56,7 @@ augmentation:
   horizontal_flip: {enabled: false}
 
 model:
-  spatial_encoder: linear_projection   # modular: a CTR-GCN encoder can be registered later (src/raabta_mvs/model.py)
+  spatial_encoder: linear_projection   # ctr_gcn enables the provisional compact graph
   projection_dimension: 256
   projection_dropout: 0.20
   temporal_channels: 256
