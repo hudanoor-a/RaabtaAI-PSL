@@ -78,6 +78,10 @@ def test_validation_run_writes_per_clip_signer_dataset_and_combined_reports(tmp_
     result = run_pose_validation({"output_folder": str(tmp_path / "report"), "visual_examples_per_kind": 1, "datasets": {
         "psl": {"previous_roots": [str(tmp_path / "previous")], "improved_roots": [str(tmp_path / "improved")]},
         "isharah": {"improved_roots": [str(tmp_path / "isharah_improved")]}}})
+    for filename in ("summary.json", "dataset_comparison.csv", "per_clip_metrics.csv", "per_signer_metrics.csv",
+                     "failed_samples.csv", "regression_samples.csv", "quality_gate_report.json"):
+        assert (tmp_path / "report" / filename).is_file()
+    assert result["per_dataset"]["psl"]["integrity"]["matched_ids"] == 4
     assert result["per_dataset"]["psl"]["pairing"]["paired_clips"] == 4
     paired = list(csv.DictReader((tmp_path / "report" / "psl" / "psl_paired_per_clip.csv").open(encoding="utf-8")))
     assert all(row["frame_count_matches"] == "True" and float(row["pose_wrist_offset_median_in_shoulder_widths"]) < 1e-6 for row in paired)

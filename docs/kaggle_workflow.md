@@ -1,5 +1,11 @@
 # Kaggle workflow
 
+For the provisional graph run, use `data.feature_schema=mvs_core` and set
+`EXTRA_OVERRIDES = ["model.spatial_encoder=ctr_gcn"]` in the PSL training and preflight notebooks.
+For Isharah, set `model.spatial_encoder: ctr_gcn` in the training configuration used for that run.
+Use a separate output folder and a unique run ID for each model. Transfer inherits the encoder
+architecture from the source checkpoint. The handover's 89-joint ordering remains provisional.
+
 ## One-time setup
 
 1. **Push the branch** `mvs-baseline` to GitHub (the notebooks clone it); record the full commit SHA.

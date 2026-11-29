@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from pathlib import Path
 
 from raabta_mvs.pose_extraction_comparison import (
@@ -67,7 +68,23 @@ def run_pose_validation(specification: dict) -> dict:
                                                        settings.get("improved_clip_name_pattern"))
         integrity = {"previous_discovery_problems": previous_problems[:500], "improved_discovery_problems": improved_problems[:500],
                      "previous_records": len(previous), "improved_records": len(improved)}
-        previous, improved = sample_records(deduplicate(previous), maximum, seed), sample_records(deduplicate(improved), maximum, seed)
+        previous_counts = Counter(record.identity_key for record in previous)
+        improved_counts = Counter(record.identity_key for record in improved)
+        shared = previous_counts.keys() & improved_counts.keys()
+        integrity.update(
+            matched_ids=len(shared),
+            previous_only_ids=sorted(previous_counts.keys() - improved_counts.keys(), key=str),
+            improved_only_ids=sorted(improved_counts.keys() - previous_counts.keys(), key=str),
+            previous_duplicates=[{"identity": key, "count": count} for key, count in previous_counts.items() if count > 1],
+            improved_duplicates=[{"identity": key, "count": count} for key, count in improved_counts.items() if count > 1],
+            sample_seed=seed,
+        )
+        # Sample the union once so a selected clip is measured in both versions when available.
+        candidates = deduplicate(previous + improved)
+        selected = {record.identity_key for record in sample_records(candidates, maximum, seed)}
+        integrity["selected_ids"] = sorted(selected, key=str)
+        previous = [record for record in deduplicate(previous) if record.identity_key in selected]
+        improved = [record for record in deduplicate(improved) if record.identity_key in selected]
         if previous and improved:
             result = compare_extractions(previous, improved, tier_settings=tier_settings)
             visuals = write_visual_comparisons(result["paired_rows"], previous, improved, folder / "visual_comparisons", visual_count, seed=seed)
@@ -84,6 +101,7 @@ def run_pose_validation(specification: dict) -> dict:
         summary = write_comparison_reports(result, folder, dataset_name)
         summary["visual_comparisons"] = visuals
         summary["sampled_clips_per_signer"] = maximum
+        summary["integrity"] = integrity
         per_dataset[dataset_name] = summary
         all_rows.extend(rows)
         all_paired.extend(result["paired_rows"])
@@ -102,4 +120,30 @@ def run_pose_validation(specification: dict) -> dict:
                           "Frame-level comparisons need equal frame counts; mismatches are counted, not aligned.",
                           "Metrics unavailable for a dataset (e.g. hand provenance in older extractions) are None, not estimated."]}
     (combined_folder / "combined_summary.json").write_text(json.dumps(combined, indent=1, default=str), encoding="utf-8")
+    failed = [row for row in all_rows if row["status"] != "available"]
+    regressions = [row for row in all_paired
+                   if (row["previous_status"] == "available" and row["improved_status"] != "available")
+                   or (row["improved_quality_tier"] or "C") > (row["previous_quality_tier"] or "C")
+                   or any((row.get(f"delta_{part}_coverage") or 0) < 0 for part in ("left_hand", "right_hand", "face", "pose"))]
+    write_rows_csv(dataset_level, output_folder / "dataset_comparison.csv")
+    write_rows_csv(all_rows, output_folder / "per_clip_metrics.csv")
+    write_rows_csv(aggregate_rows(all_rows, ("dataset_name", "extraction_label", "signer_id")),
+                   output_folder / "per_signer_metrics.csv")
+    write_rows_csv(failed, output_folder / "failed_samples.csv")
+    write_rows_csv(regressions, output_folder / "regression_samples.csv")
+    (output_folder / "summary.json").write_text(json.dumps({"per_dataset": per_dataset, **combined}, indent=1, default=str), encoding="utf-8")
+    reasons = []
+    if not all_paired or not per_dataset or any(not summary["pairing"]["paired_clips"] for summary in per_dataset.values()):
+        reasons.append("Paired evidence is missing for at least one configured dataset.")
+    if maximum:
+        reasons.append("Sampling is enabled. A full comparison is required before dataset freeze.")
+    if failed or any(any(summary["integrity"][field] for field in (
+        "previous_only_ids", "improved_only_ids", "previous_duplicates", "improved_duplicates",
+        "previous_discovery_problems", "improved_discovery_problems",
+    )) for summary in per_dataset.values()):
+        reasons.append("Resolve or explain discovered inventory and integrity differences.")
+    gate = {"status": "blocked" if reasons else "pending_review", "reasons": reasons,
+            "paired_clips": len(all_paired), "failed_samples": len(failed), "regression_samples": len(regressions),
+            "review_required": "Review paired anatomical and temporal quality and record approval in DECISIONS.md."}
+    (output_folder / "quality_gate_report.json").write_text(json.dumps(gate, indent=1), encoding="utf-8")
     return {"per_dataset": per_dataset, "combined_summary": combined}

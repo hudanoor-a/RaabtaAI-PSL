@@ -1,5 +1,17 @@
 # Progress
 
+## Verification against handoff commit `1275cf43932279f4a91e2e71788da88d900b379f`
+
+| Area | Priority and evidence | Remaining work |
+| --- | --- | --- |
+| Extraction and comparison | P0, frozen paths inspected against `faacf89`. The paired runner records inventory, shared sampling, regressions and a review gate. | Obtain executed Isharah notebook, code/config, pinned old/candidate outputs and logs. Run full CPU review with paired visuals. The current reader has no timestamp source and discloses its frame-index fallback. |
+| Dataset and annotations | P0, manifest, split and annotation entry points inspected and exercised with synthetic inputs. | Obtain verified PSL glosses and Urdu bank, Isharah label mapping and ArabSign metadata. Verify pinned manifests, source duplicates and calibration provenance. |
+| Graph and training | P0, optional graph implemented on the provisional 89-joint map. Synthetic CPU graph preflight exercised finite CTC gradients and checkpoint reload. | Confirm original model specification and joint order. Run GPU AMP preflight, real train-only overfit, uninterrupted-versus-resumed parity and the intended Kaggle runs. |
+| Transfer, evaluation and demo | P1, existing checkpoint transfer, rejection calibration and raw-video entry points inspected. | Exercise compatible Isharah transfer and held-out evaluation on approved datasets. Verify real video and Gradio with approved examples. |
+| Reproducibility | P1, GitHub baseline branch located. | Verify Kaggle secret clone, lock dependencies and pin executable SHA and versioned attachments for each run. |
+
+The original Claude prompts and approved graph hyperparameters were unavailable in the handover and repository.
+
 Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed to `origin/mvs-baseline`
 (first commit `e2ac54b15ba2ba5ba0084b8f08f158279eb3daf7`). Not merged into `main`. The notebooks clone the tip of
 `mvs-baseline` unless `REPOSITORY_COMMIT` is set in the notebook copy, and record the SHA they used.

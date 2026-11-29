@@ -33,7 +33,7 @@ from raabta_mvs.training_preflight import run_preflight
 REPOSITORY = Path(__file__).resolve().parents[1]
 
 
-def run_smoke_test(folder: Path, epochs: int = 6) -> dict:
+def run_smoke_test(folder: Path, epochs: int = 6, spatial_encoder: str = "linear_projection", pose_visuals: bool = True) -> dict:
     sentences = build_synthetic_sentences(sentence_count=6, gloss_count=8, seed=1)
     signers = list(range(1, 7))
     write_synthetic_pose_dataset(folder / "improved_poses", "psl", signers, sentences, gloss_count=8, repetitions=2, seed=2)
@@ -55,7 +55,7 @@ def run_smoke_test(folder: Path, epochs: int = 6) -> dict:
                  f"experiment.output_root={(folder / 'experiments').as_posix()}", "experiment.name=SMOKE_TEST_SYNTHETIC",
                  "experiment.smoke_test=true", "data.batch_size=8", "data.validation_batch_size=8", "data.num_workers=0",
                  f"training.maximum_epochs={epochs}", "training.learning_rate=0.002", "training.device=cpu", "model.projection_dimension=64",
-                 "model.temporal_channels=64", "model.lstm_hidden_dimension=32", "checkpointing.save_every_n_epochs=2"]
+                 f"model.spatial_encoder={spatial_encoder}", "model.temporal_channels=64", "model.lstm_hidden_dimension=32", "checkpointing.save_every_n_epochs=2"]
     configuration = load_training_configuration(REPOSITORY / "configs" / "mvs_training.yaml", overrides)
     preflight = run_preflight(configuration, folder / "preflight", overfit_clips=6, overfit_steps=40)
     first = load_training_configuration(REPOSITORY / "configs" / "mvs_training.yaml", overrides + [f"training.maximum_epochs={epochs // 2}"])
@@ -69,10 +69,10 @@ def run_smoke_test(folder: Path, epochs: int = 6) -> dict:
     test = evaluate_partition(best, manifest_file, split_file, "test", experiment / "evaluation", rejection_settings=rejection)
     test_clip = next(entry for entry in entries if entry["signer_id"] in split["folds"][0]["signers"]["test"])
     inference = run_inference(best, pose_file=test_clip["landmark_path"])
-    validation_report = run_pose_validation({"output_folder": str(folder / "pose_validation"), "visual_examples_per_kind": 1,
+    validation_report = run_pose_validation({"output_folder": str(folder / "pose_validation"), "visual_examples_per_kind": int(pose_visuals),
                                              "datasets": {"psl": {"previous_roots": [str(folder / "previous_poses")],
                                                                   "improved_roots": [str(folder / "improved_poses")]}}})
-    return {"manifest": manifest_summary, "preflight_passed": preflight["passed"], "preflight_counts": preflight["counts"],
+    return {"spatial_encoder": spatial_encoder, "manifest": manifest_summary, "preflight_passed": preflight["passed"], "preflight_counts": preflight["counts"],
             "training": resumed["summary"], "trainable_parameters": resumed["trainable_parameters"],
             "validation_wer": validation["recognition_greedy"]["word_error_rate"],
             "test_wer": test["recognition_greedy"]["word_error_rate"],
@@ -88,9 +88,11 @@ def main(arguments=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-folder", help="Default: a new temporary folder.")
     parser.add_argument("--epochs", type=int, default=6)
+    parser.add_argument("--spatial-encoder", choices=("linear_projection", "ctr_gcn"), default="linear_projection")
+    parser.add_argument("--no-pose-visuals", action="store_true", help="Skip plots in environments without Matplotlib.")
     parsed = parser.parse_args(arguments)
     folder = Path(parsed.output_folder or tempfile.mkdtemp(prefix="raabta_smoke_"))
-    result = run_smoke_test(folder, parsed.epochs)
+    result = run_smoke_test(folder, parsed.epochs, parsed.spatial_encoder, not parsed.no_pose_visuals)
     text = json.dumps(result, indent=1, ensure_ascii=False, default=str)
     (folder / "smoke_test_result.json").write_text(text, encoding="utf-8")
     sys.stdout.buffer.write((text + "\n").encode("utf-8"))
