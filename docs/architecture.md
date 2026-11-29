@@ -40,13 +40,15 @@ video / frame folder
 Trainable parameters: 1,583,872 + 257 × C (MVS-Core), 1,684,480 + 257 × C (MVS-Enhanced); C = glosses + 1.
 Padded steps are zeroed after every block, so outputs on valid frames do not depend on padding (tested).
 
-## Extensibility (CTR-GCN next)
+## Spatial encoder options
 
 `model.SPATIAL_ENCODER_BUILDERS` maps `spatial_encoder` names to builders. A graph encoder must implement
 `forward(features [B, T, D], padding_mask [B, T]) -> [B, T, H]` and expose `output_dimension`. The feature schema
 (`feature_schema.json`, stored in every checkpoint) gives the global-coordinate column range (joint-major), the joint
 list and the anatomical bone edges to build an adjacency. The temporal encoder, CTC head, checkpoints, transfer and
-evaluation stay unchanged. `ctr_gcn` is registered as a reserved name that raises `NotImplementedError` today.
+evaluation stay unchanged. `ctr_gcn` uses the compact 89-joint layout with explicit joint validity. It mixes anatomical
+neighbors with low-rank, frame-dependent channel refinement, then pools valid joints into the frame representation.
+The Task 8 notebook selects this encoder explicitly. The shared config retains the linear baseline for existing callers.
 
 ## Why the extraction package is not imported for constants
 
