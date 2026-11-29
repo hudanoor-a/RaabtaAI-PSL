@@ -46,8 +46,9 @@ Run it with `notebooks/pose_extraction.ipynb` on Kaggle (CPU, Internet on, Save 
 **Per-clip checks.** A clip that fails any of these is re-extracted with the enhanced settings:
 
 - pose found in fewer than 90% of frames;
-- any hand found in fewer than 60% of frames with a pose;
 - more than 2% pose outlier frames. An outlier frame is one where the shoulder midpoint is more than 1 shoulder width from the clip median, or the shoulder width is outside 0.6-1.6 × the median: a jump to another person or a poster.
+
+Few hands is not a retry reason: on signer 00 (first full run, 2026-11-29) the enhanced pass re-extracted 346 clips for few hands, took 26% of the run time, kept 104 of them with a median gain of 1.3 points, and did worse on the other 242.
 
 **Gates**, per signer, set before any result; a signer passes only if all of its gates pass:
 
@@ -56,7 +57,8 @@ Run it with `notebooks/pose_extraction.ipynb` on Kaggle (CPU, Internet on, Save 
 | pose frames | ≥ 95% |
 | pose outlier frames | ≤ 1% |
 | face frames | ≥ 90%; skipped (and reported) for signers whose face is found in fewer than 20% of frames, for example niqabi signers |
-| any-hand frames | ≥ 80% |
+| any-hand frames in the signing span | ≥ 80%. The signing span of a clip runs from its first to its last frame with a hand; the resting frames at the start and end (hands lowered, often out of the 256 × 256 frame) do not count. Whole-clip coverage is reported but blocks nothing |
+| clips with no hand at all | ≤ 1% (such a clip has no signing span, so it is counted here instead) |
 | only with `--reference-pose-folder` (not used by the notebook) | ≥ 99% of the signer's clips have an original pose file (a reference dataset not attached fails loudly); frame count equal to the original for ≥ 99% of those clips (catches a clip matched to the wrong frames); pose and any-hand coverage not below the original; median wrist offset from the original ≤ 0.10 shoulder widths. The overall any-hand gain (target ≥ 5 points) is reported but blocks no signer |
 | clips written | at most 1% of the signer's clips not extracted (unreadable source, crash, timeout); those clips are listed in `signer_failure.json` / `clip_reports.jsonl` and absent from the output |
 
@@ -80,9 +82,11 @@ The side-by-side images `pose<FFFF>.jpg` are kept in a sample of clip folders fo
 - `kaggle datasets create --dir-mode zip` keeps the folder structure: the run checks the dataset's file listing and raises an error at the end if it shows a zip or no signer folders;
 - pushing the next version does not cut the current run short: the run report is written before the push.
 
-**Speed:** measured by the run itself (`seconds_per_frame` in `CHAIN_STATE`). As a guide, complexity 1 took about 140 ms per frame per worker on 512 × 512 frames here; complexity 2 is slower. A signer that does not finish within a whole run is recorded as failed instead of being retried forever; the chain stops after 40 versions.
+**Reusing an earlier run:** attach an earlier version's output (Add Input → Your Work). A signer found there is re-checked against the current gates (`scripts/extract_poses.py revalidate`, `earlier_output_revalidation.py`): the saved arrays are re-measured and re-gated in minutes, nothing is detected again. It is refused if that output was made with different Holistic or hand-recovery settings.
 
-`scripts/extract_poses.py` also runs alone (`discover`, `extract`); the optional `--reference-pose-folder` (comparison with an earlier extraction) and `--calibration-file` are not used by the notebook.
+**Speed:** measured by the run itself (`seconds_per_frame` in `CHAIN_STATE`). Signer 00 on Kaggle: 165,851 frames in 5.62 h, i.e. 0.122 s per frame including hand recovery and retries (0.36 s per frame per worker). All of Isharah (3.5 million frames) is therefore about 119 hours: about 10–11 runs in one notebook, or about 30 hours with 4 notebooks running in parallel. Removing the hand retry should make this somewhat faster. A signer that does not finish within a whole run is recorded as failed instead of being retried forever; the chain stops after 40 versions.
+
+`scripts/extract_poses.py` also runs alone (`discover`, `extract`, `revalidate`); the optional `--reference-pose-folder` (comparison with an earlier extraction) and `--calibration-file` are not used by the notebook.
 
 ## Using the output in RaabtaAI
 
@@ -99,7 +103,8 @@ The side-by-side images `pose<FFFF>.jpg` are kept in a sample of clip folders fo
 | `src/raabta_pose_extraction/frame_sources.py` | frames in order, frame rate and size |
 | `src/raabta_pose_extraction/mediapipe_models.py` | Holistic rows and Hands candidates |
 | `src/raabta_pose_extraction/missing_hand_recovery.py` | calibrated hand recovery (same code as RaabtaAI) |
-| `src/raabta_pose_extraction/quality_validation.py` | clip quality, outliers, retry rule, reference comparison, gates |
+| `src/raabta_pose_extraction/quality_validation.py` | clip quality, signing span, outliers, retry rule, reference comparison, gates |
+| `src/raabta_pose_extraction/earlier_output_revalidation.py` | re-checks an earlier output against the current gates, without extracting again |
 | `src/raabta_pose_extraction/overlay_rendering.py` | side-by-side review images |
 | `src/raabta_pose_extraction/extraction_pipeline.py` | the whole run for a set of signers |
 | `src/raabta_pose_extraction/kaggle_chain.py` | Kaggle: one signer at a time, publishing, next version |

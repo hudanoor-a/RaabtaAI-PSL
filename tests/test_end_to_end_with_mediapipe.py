@@ -47,11 +47,13 @@ def test_videos_are_extracted_validated_and_written_in_the_agreed_layout(tmp_pat
         for sentence in (1, 2):
             write_video(tmp_path / "psl" / f"Signer{signer}" / f"sentence{sentence}.mp4", image, 12)
     summary = run_dataset_extraction("psl", [tmp_path / "psl"], tmp_path / "out", tmp_path / "work", offline_configuration)
-    # The photo shows no hands, so every signer fails the any-hand gate and goes to the failed folder.
+    # The photo shows no hands, so every signer fails the hand gates and goes to the failed folder.
     assert summary["clips_written"] == 4 and summary["failed_signers"] == ["signer01", "signer02"] and summary["passed_folder"] is None
     final = Path(summary["failed_folder"])
     failure = json.loads((final / "signer01" / "signer_failure.json").read_text())
-    assert [gate["gate"] for gate in failure["failed_gates"]] == ["any_hand_frame_percent"] and failure["clips_not_written"] == []
+    assert [gate["gate"] for gate in failure["failed_gates"]] == ["any_hand_in_signing_span_percent",
+                                                                   "clips_without_any_hand_percent"]
+    assert failure["clips_not_written"] == []
     assert (final / "run_summaries" / "signers_01_02.json").exists()
     clip_folder = final / "signer01" / "01_01"
     rows = np.load(clip_folder / "01_01.npy")
