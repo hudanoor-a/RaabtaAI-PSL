@@ -34,3 +34,8 @@ Each entry: decision — rationale. Newest last.
     a fixed per-frame interface; the joint-major column layout and bone edges are exported in the feature schema.
 13. **Video inference reuses the unchanged extraction CLI** in a subprocess (Python 3.12 MediaPipe env) on a
     one-video temporary dataset — no duplicated extraction code.
+14. **`main` merged into `mvs-baseline` (2026-11-29), bringing in extraction `ad5771e` (PR #2)** — the team merged the
+    improved extraction into `main`; `mvs-baseline` takes it unchanged so it can be merged back. Supersedes the freeze in
+    decision 2 for this branch. Only conflict: `README.md` (kept the project README; the extraction's README from `main`
+    is `docs/extraction_reference.md`). Downstream still reads the same 1,662-value row and clip-folder layout (the
+    compatibility test with real MediaPipe passes); the `proposals/` patch no longer applies.

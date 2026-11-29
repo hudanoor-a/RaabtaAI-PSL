@@ -2,7 +2,7 @@
 
 ```
 video / frame folder
-  └─ raabta_pose_extraction (frozen at faacf89; Python 3.12 + MediaPipe 0.10.21)
+  └─ raabta_pose_extraction (ad5771e from main; Python 3.12 + MediaPipe 0.10.21)
        Holistic (+ MediaPipe Hands recovery) → <clip>/<clip>.npy (T, 1662) + hand_source.npy + extraction_report.json
   └─ raabta_mvs (no MediaPipe)
        pose_loading           read clip folders or flat .npy files; inferred masks (flagged)

@@ -1,8 +1,8 @@
 """Versioned definition of the canonical raw 1,662-value MediaPipe Holistic row.
 
 Pipeline position: the downstream (training, validation, inference) definition of the raw row written by
-`raabta_pose_extraction` (frozen at commit faacf89 while its improved extraction runs; that package
-keeps its own constants and is not modified). Every downstream module uses these constants instead
+`raabta_pose_extraction` (faacf89 and the ad5771e version merged into main both
+write this layout; that package keeps its own constants and is not modified here). Every downstream module uses these constants instead
 of hardcoded slices. numpy only; never imports MediaPipe.
 
 Storage order was read from `mediapipe_models.flatten_holistic_results` (not assumed):

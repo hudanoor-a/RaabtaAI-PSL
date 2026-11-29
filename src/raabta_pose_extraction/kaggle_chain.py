@@ -56,6 +56,20 @@ def run_command(command: list[str], timeout: float | None = None) -> subprocess.
     return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
 
 
+def find_earlier_signer_folder(earlier_output_folders: list[Path], dataset_name: str, signer_folder_name: str) -> Path | None:
+    """The folder of a signer in an earlier output, passed or failed, or None. An earlier output is either a
+    chain output (<root>/signerNN/<dataset>[_FAILED_VALIDATION]/signerNN) or a plain extraction output
+    (<root>/<dataset>[_FAILED_VALIDATION]/signerNN)."""
+    for root in earlier_output_folders:
+        root = Path(root)
+        for base in (root / signer_folder_name, root):
+            for dataset_folder in (dataset_name, f"{dataset_name}_FAILED_VALIDATION"):
+                candidate = base / dataset_folder / signer_folder_name
+                if candidate.is_dir():
+                    return candidate
+    return None
+
+
 def dataset_slug(prefix: str, signer_folder_name: str) -> str:
     return f"{prefix}-{signer_folder_name}"
 
@@ -175,12 +189,14 @@ def push_next_version(username: str, notebook_slug: str, new_state: dict, runner
 def run_chain(settings: dict, runner=run_command, process_runner=stream_process, clock=time.time) -> dict:
     """One run of the chain (see module docstring). settings: dataset_name, input_folders, signers (None = all),
     kaggle_username, notebook_slug, dataset_prefix, output_root, work_root, repository_folder, pose_python,
-    environment, run_started_at, chain_state, can_push_next_version; optional clip_name_pattern, configuration_file."""
+    environment, run_started_at, chain_state, can_push_next_version; optional clip_name_pattern, configuration_file, earlier_output_folders
+    (outputs of earlier runs, attached as input: a signer found there is re-checked, not extracted again)."""
     state = json.loads(json.dumps(settings["chain_state"]))
     if state["run"] > MAXIMUM_CHAIN_RUNS:
         raise ChainError(f"Chain run {state['run']} exceeds {MAXIMUM_CHAIN_RUNS} runs; stopping.")
     deadline = settings["run_started_at"] + KAGGLE_RUN_LIMIT_IN_SECONDS - SAFETY_MARGIN_IN_SECONDS
     output_root, work_root = Path(settings["output_root"]), Path(settings["work_root"])
+    earlier_outputs = [Path(folder) for folder in settings.get("earlier_output_folders") or []]
     output_root.mkdir(parents=True, exist_ok=True)
     dataset_name = settings["dataset_name"]
 
@@ -213,36 +229,51 @@ def run_chain(settings: dict, runner=run_command, process_runner=stream_process,
     print(f"chain run {state['run']}: {len(selected)} signers attached and selected, to do now: {todo}")
     print(f"  already published: {report['skipped_already_published']} | failed earlier: {report['skipped_failed_earlier']}")
 
-    processed_in_this_run = 0
+    extracted_in_this_run = 0
     for position, signer in enumerate(todo):
         remaining = deadline - clock()
-        frames = count_signer_frames(discovered[signer]["clips"])
+        signer_root, signer_work = output_root / signer, work_root / signer
+        earlier = find_earlier_signer_folder(earlier_outputs, dataset_name, signer)
+        if earlier is not None and signer_root.resolve() in earlier.resolve().parents:
+            raise ChainError(f"The earlier output {earlier} is inside this run's output folder; attach it as input instead.")
+        frames = None if earlier is not None else count_signer_frames(discovered[signer]["clips"])
         estimate = frames * state["seconds_per_frame"] * ESTIMATE_SAFETY_FACTOR if frames and state["seconds_per_frame"] else None
-        print(f"\n=== {signer}: {len(discovered[signer]['clips'])} clips, {frames} frames, "
-              f"estimate {'unknown' if estimate is None else f'{estimate / 3600:.1f} h'}, {remaining / 3600:.1f} h left in this run")
-        if processed_in_this_run and (estimate is None or estimate > remaining):
+        print(f"\n=== {signer}: {len(discovered[signer]['clips'])} clips, "
+              + ("earlier extraction found: re-check only" if earlier is not None else
+                 f"{frames} frames, estimate {'unknown' if estimate is None else f'{estimate / 3600:.1f} h'}")
+              + f", {remaining / 3600:.1f} h left in this run")
+        if extracted_in_this_run and earlier is None and (estimate is None or estimate > remaining):
             report["left_for_next_run"] = todo[position:]
             break
-        signer_root, signer_work = output_root / signer, work_root / signer
         shutil.rmtree(signer_root, ignore_errors=True)
         shutil.rmtree(signer_work, ignore_errors=True)
-        extract = base + ["extract", "--dataset-name", dataset_name, *folder_arguments,
-                          "--signers", str(discovered[signer]["signer_number"]),
-                          "--output-root", str(signer_root), "--work-folder", str(signer_work)]
         started = clock()
-        exit_code = process_runner(extract, settings["repository_folder"], settings["environment"], remaining)
+        if earlier is not None:
+            # Already extracted in an earlier run (attached output): re-check it against the current gates
+            # instead of spending hours extracting it again. The speed estimate is not updated.
+            print(f"{signer}: found an earlier extraction in {earlier}; re-checking it instead of extracting again")
+            revalidate = base + ["revalidate", "--dataset-name", dataset_name, *folder_arguments,
+                                 "--signers", str(discovered[signer]["signer_number"]), "--output-root", str(signer_root),
+                                 *[argument for folder in earlier_outputs for argument in ("--earlier-output", str(folder))]]
+            exit_code = process_runner(revalidate, settings["repository_folder"], settings["environment"], remaining)
+        else:
+            extract = base + ["extract", "--dataset-name", dataset_name, *folder_arguments,
+                              "--signers", str(discovered[signer]["signer_number"]),
+                              "--output-root", str(signer_root), "--work-folder", str(signer_work)]
+            exit_code = process_runner(extract, settings["repository_folder"], settings["environment"], remaining)
         elapsed = clock() - started
         shutil.rmtree(signer_work, ignore_errors=True)
         if exit_code is None:
-            if processed_in_this_run:   # it had less than a full run: try again first thing in the next run
+            if extracted_in_this_run:   # it had less than a full run (another signer was extracted): retry next run
                 report["left_for_next_run"] = todo[position:]
                 print(f"{signer}: stopped at the time limit; it restarts in the next run")
                 break
             reason = f"did not finish within one run ({elapsed / 3600:.1f} h)"
             state["failed_signers"][signer] = report["failed"][signer] = reason
-            processed_in_this_run += 1
+            extracted_in_this_run += 1
             continue
-        processed_in_this_run += 1
+        if earlier is None:   # a re-check takes minutes: it does not use up the run
+            extracted_in_this_run += 1
         if frames:
             state["seconds_per_frame"] = elapsed / frames
         if exit_code == 0:
@@ -260,8 +291,9 @@ def run_chain(settings: dict, runner=run_command, process_runner=stream_process,
             state["failed_signers"][signer] = report["failed"][signer] = read_signer_failure(signer_root, dataset_name, signer)
             print(f"{signer}: FAILED validation, not published: {report['failed'][signer]}")
         else:
-            state["failed_signers"][signer] = report["failed"][signer] = f"extraction crashed (exit code {exit_code})"
-            print(f"{signer}: extraction crashed (exit code {exit_code}), not published")
+            what = "re-check" if earlier is not None else "extraction"
+            state["failed_signers"][signer] = report["failed"][signer] = f"{what} crashed (exit code {exit_code})"
+            print(f"{signer}: {what} crashed (exit code {exit_code}), not published")
 
     report["state_after_run"] = state
     report["next_version_pushed"] = False
