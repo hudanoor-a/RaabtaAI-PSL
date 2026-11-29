@@ -1,5 +1,25 @@
 # Kaggle workflow
 
+## Existing poses to Task 8
+
+Import `notebooks/validate_data_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
+
+| Run | Attach | Settings |
+| --- | --- | --- |
+| Data prep now | Combined Isharah pose dataset. For supervised prep, also attach verified gloss annotations and their YAML mapping, or canonical annotations. | Set `DATASETS["isharah"]["pose_roots"]` to the mounted pose directory and `input_version` to the Kaggle version. Set `annotation_mapping` to the YAML path or `annotations` to a list of canonical files. Leave PSL and `arsl` roots empty. |
+| Data prep when PSL arrives | Combined PSL pose dataset and verified PSL sentence annotations with gloss sequences and Urdu. Add a verified clip override file if needed. | Set the PSL pose root, input version and `annotations`. ArabSign can run whenever its combined poses and annotations are available. Use `arsl` as its key and canonical annotation dataset name. |
+| GPU verification | Saved data prep output and the **same version** of the corresponding combined pose dataset. | Open `validate_training_pipeline.ipynb`, select GPU, and set `DATASET = "isharah"` for the first pass. Set `MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_previous.jsonl` and `SPLIT_MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_signer_independent.json`. Leave `SENTENCE_BANK_PATH = None`. |
+| PSL GPU verification | Saved PSL prep output and the same PSL poses. | Set `DATASET = "psl"`. Use `…/raabta_mvs_data/psl/psl_previous.jsonl`, `…/raabta_mvs_data/psl/psl_signer_independent.json`, and `…/raabta_mvs_data/psl/psl_sentence_bank.jsonl`. |
+| Task 8 training | Same prepared PSL output and poses. | In `train_psl_baseline.ipynb`, use the verified full `main` SHA, PSL paths, GPU, and the verified feature schema, batch size and overrides. Keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. |
+
+Use the actual paths shown in Kaggle's Input pane. The `raabta_mvs_data` directory may be at the mount root or below it depending on how you attached the output. If the pose mount differs between notebooks, use `POSE_PATH_REMAPPING` in verification and training. Both notebooks build their own writable caches from the attached poses.
+
+Use **Save Version → Save & Run All** for each run. Data prep writes `preparation_report.json` plus each dataset's `integrity.json`. Add `expected_inventory` for a source clip count and missing-file check even if the extraction left no record. For a pose-only Isharah pass, expect `awaiting_annotations`. Once prep reports `prepared`, save the signer-independent split and attach that exact file as `frozen_split` on later preparations, including re-extracted poses. Keep the old pose version attached for Task 8.
+
+Isharah exercises the real GPU pipeline while PSL is being prepared. Task 8 requires the **PSL** GPU run with `verification.json` showing `task_8_ready: true`. Review warnings and the mini-overfit loss and decoded glosses in `real_data/preflight_report.json`. If a check fails, send Codex the failing cell log and the report if it was produced. After the fixes are reviewed and merged, rerun at the exact resulting `main` SHA before pinning it in training. ArabSign is independent of this launch.
+
+## Additional experiment notebooks
+
 ## One-time setup
 
 1. **Push the branch** `mvs-baseline` to GitHub (the notebooks clone it); record the full commit SHA.
