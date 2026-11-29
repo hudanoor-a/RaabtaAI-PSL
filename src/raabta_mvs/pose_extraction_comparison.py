@@ -258,6 +258,15 @@ def compare_paired_clips(previous: PoseClip, improved: PoseClip, previous_metric
     if not comparison["frame_count_matches"]:
         comparison["frame_level_comparison"] = "not computed: frame counts differ (frames cannot be aligned without guessing)"
         return comparison
+    previous_fps, improved_fps = previous.record.frames_per_second, improved.record.frames_per_second
+    if previous_fps and improved_fps and not np.isclose(previous_fps, improved_fps, atol=0.01, rtol=0):
+        comparison["frame_level_comparison"] = "not computed: known frame rates differ by more than 0.01 fps"
+        return comparison
+    comparison["frame_level_comparison"] = (
+        "frame index fallback: equal counts and reported frame rates within 0.01 fps"
+        if previous_fps and improved_fps else "frame index fallback: equal counts; frame rate missing for at least one version"
+    )
+    comparison["frame_alignment_available"] = True
     for slot, name in enumerate(("left_hand", "right_hand")):
         before, after = previous.part_mask[:, 1 + slot], improved.part_mask[:, 1 + slot]
         gained = ~before & after
@@ -408,7 +417,7 @@ def summarise_paired_rows(paired_rows: list[dict], group_keys: tuple[str, ...]) 
     summary = []
     for key, group in sorted(groups.items(), key=lambda item: tuple(str(part) for part in item[0])):
         entry = dict(zip(group_keys, key))
-        aligned = [row for row in group if row.get("frame_count_matches")]
+        aligned = [row for row in group if row.get("frame_alignment_available")]
         entry.update(paired_clips=len(group), frame_aligned_clips=len(aligned),
                      frame_count_mismatches=sum(row.get("frame_count_matches") is False for row in group),
                      tier_improved=sum((row.get("improved_quality_tier") or "C") < (row.get("previous_quality_tier") or "C") for row in group),
@@ -442,7 +451,7 @@ def write_rows_csv(rows: list[dict], path: Path) -> None:
 
 
 def choose_visual_examples(paired_rows: list[dict], count_per_kind: int, seed: int) -> list[tuple[str, dict]]:
-    aligned = [row for row in paired_rows if row.get("frame_count_matches")]
+    aligned = [row for row in paired_rows if row.get("frame_alignment_available")]
     def gain(row):
         return (row.get("left_hand_frames_gained") or 0) + (row.get("right_hand_frames_gained") or 0)
     def loss(row):
@@ -507,6 +516,8 @@ def draw_skeleton(axis, clip: PoseClip, frame_index: int, title: str) -> None:
 def write_visual_comparisons(paired_rows: list[dict], previous_records: list[PoseClipRecord], improved_records: list[PoseClipRecord],
                              output_folder: Path, count_per_kind: int = 3, frames_per_clip: int = 3, seed: int = 20261125) -> list[str]:
     """PNG per chosen clip: previous (top) vs improved (bottom) skeletons on the same frames (no video needed)."""
+    if count_per_kind == 0:
+        return []
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

@@ -37,3 +37,11 @@ Not an existing project decision: no 89-joint list existed in the repository.
 The face points are the 22 points `overlay_rendering.py` marks as the training face schema, minus forehead (10) and chin
 (152), which a covered face does not provide. Other selections: `full_543_landmarks`, `hands_and_body` (69), `hands_only` (42).
 Bone edges: MediaPipe POSE_CONNECTIONS restricted to the selected body joints, and HAND_CONNECTIONS; no face edges.
+
+The optional downstream encoder uses topology `compact_89_v1`. It preserves the order above and adds
+self connections, anatomical wrist-to-hand-root bridges, and face links defined in
+`src/raabta_mvs/graph_encoder.py`. It reshapes the standardized global coordinate columns from
+`[batch, time, joints * coordinates]` to `[batch, time, joints, coordinates]` and uses the separate
+binary joint-validity columns. Each block uses anatomical adjacency plus a rank-8 learned
+channel-wise refinement. Masked mean pooling produces one embedding per frame. The existing
+linear model continues to consume all feature columns. Report this difference in model comparisons.

@@ -1,5 +1,18 @@
 # Technical decisions
 
+## Verification branch
+
+- Keep extraction at `faacf89` pending a reviewed Isharah comparison and explicit team approval.
+  The proposed extraction patch passed `git apply --check` and remains unapplied.
+- Frozen recovery calibrates from raw Holistic outputs of clips completed in the run. The Kaggle
+  chain launches one run per signer, so it can calibrate on unlabeled clips from the held-out signer,
+  potentially including the scored clips themselves. Check each attachment's extraction provenance
+  before evaluation. Such runs use transductive preprocessing unless the deployment protocol
+  permits equivalent enrollment or a separately fitted calibration was supplied.
+- Start graph verification with topology `compact_89_v1`, two blocks of 64 and 128 channels,
+  dropout 0.1 and low-rank channel-wise refinement. The project has yet to confirm the 89-joint
+  ordering or benchmark these settings. Extraction approval remains pending.
+
 Each entry: decision — rationale. Newest last.
 
 1. **Branch `mvs-baseline` from `faacf89`** — latest extraction implementation; local `main` already equals it,

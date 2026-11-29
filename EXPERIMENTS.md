@@ -1,5 +1,17 @@
 # Experiments and Kaggle runs
 
+## Verification branch synthetic CPU runs
+
+- Windows, Python 3.14.6 and Torch 2.14.1+cpu. Both linear and provisional graph runs used
+  `scripts/run_smoke_test.py --spatial-encoder <encoder> --epochs 2 --no-pose-visuals`. Both
+  completed CPU preflight, one epoch plus resume to epoch two, validation rejection calibration,
+  held-out synthetic scoring, pose-to-Urdu inference, and 24 paired pose comparisons.
+  Pose figures were exercised separately in the pose validation tests.
+- At default widths with 271 input columns, the linear model has 1,583,872 trainable parameters
+  before the CTC classifier and the graph model has 1,566,594. The head adds 257 parameters
+  per output class, including blank at index 0. These are code-level counts. The synthetic runs
+  use narrower temporal layers and provide no evidence of real signing accuracy or GPU latency.
+
 Record every Kaggle run here: date, who, notebook + version, repository commit (full SHA), configuration file and
 overrides, input datasets (and versions), outputs (dataset/notebook-output name), and results COPIED from the
 generated metrics files. Do not enter numbers that were not produced by a run.
