@@ -1,7 +1,8 @@
 # Progress
 
-Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`). All work below is **uncommitted and unpushed** — the
-notebooks clone `mvs-baseline` from GitHub, so it must be committed and pushed before any Kaggle run.
+Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed to `origin/mvs-baseline`
+(first commit `e2ac54b15ba2ba5ba0084b8f08f158279eb3daf7`). Not merged into `main`. The notebooks clone the tip of
+`mvs-baseline` unless `REPOSITORY_COMMIT` is set in the notebook copy, and record the SHA they used.
 
 ## Done (verified locally: Windows, Python 3.12 venv, CPU, torch 2.15 CPU, mediapipe 0.10.21)
 
@@ -24,7 +25,8 @@ notebooks clone `mvs-baseline` from GitHub, so it must be committed and pushed b
 
 ## Pending (team)
 
-1. Commit and push `mvs-baseline`; set `REPOSITORY_COMMIT` in notebooks to the pushed SHA.
+1. On Kaggle: add the `github_token1` secret; for an exact rerun set `REPOSITORY_COMMIT` to the SHA a previous run
+   printed (recorded in EXPERIMENTS.md).
 2. Run `validate_pose_extraction.ipynb` on previous vs improved PSL / ArabSign / Isharah (by Tuesday evening).
 3. Provide verified PSL annotations (sentence-level + any clip overrides) and the Urdu sentence bank; describe the
    Isharah annotation format (template in `templates/`).
