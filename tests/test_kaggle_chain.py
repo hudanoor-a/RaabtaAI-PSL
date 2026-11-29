@@ -180,3 +180,24 @@ def test_a_chain_that_never_ends_is_stopped(tmp_path):
     with pytest.raises(ChainError, match="exceeds"):
         run_chain(make_settings(tmp_path, clock, chain_state={"run": 41, "failed_signers": {}, "seconds_per_frame": None}),
                   FakeKaggle(), FakeExtraction(tmp_path, clock, {0: 1}), clock)
+
+
+def test_a_signer_in_an_attached_earlier_output_is_re_checked_not_extracted(tmp_path):
+    clock = FakeClock()
+    extraction = FakeExtraction(tmp_path, clock, {0: 10, 1: 10})
+    earlier = tmp_path / "attached" / "pose_extraction"
+    (earlier / "signer00" / "isharah_FAILED_VALIDATION" / "signer00").mkdir(parents=True)
+    commands = []
+
+    def runner(command, working_folder, environment, timeout):
+        commands.append(command[2])
+        if command[2] == "revalidate":
+            assert command[command.index("--earlier-output") + 1] == str(earlier)
+            (Path(command[command.index("--output-root") + 1]) / "isharah" / "signer00").mkdir(parents=True)
+            return 0
+        return extraction(command, working_folder, environment, timeout)
+
+    report = run_chain(make_settings(tmp_path, clock, earlier_output_folders=[str(earlier)]), FakeKaggle(), runner, clock)
+    assert commands == ["discover", "revalidate", "extract"] and extraction.extracted == ["signer01"]
+    assert set(report["published"]) == {"signer00", "signer01"}
+    assert report["state_after_run"]["seconds_per_frame"] == pytest.approx(0.05)   # measured on signer01 only

@@ -57,9 +57,10 @@ hand_recovery:
 
 quality:
   # Per-clip checks; a clip failing any of them is re-extracted with holistic.enhanced.
+  # Few hands is not a retry reason: on signer 00 (2026-11-29) the enhanced pass re-extracted 346 clips
+  # for few hands (26% of the run time), kept 104 with a median gain of 1.3 points, and did worse on 242.
   clip_retry:
     minimum_pose_frame_percent: 90.0
-    minimum_any_hand_frame_percent: 60.0
     maximum_pose_outlier_frame_percent: 2.0
   # A frame's pose is an outlier (wrong person, poster, mirror) when its shoulder midpoint is
   # more than this many clip-median shoulder widths from the clip median, or its shoulder width
@@ -73,7 +74,11 @@ quality:
   dataset_gates:
     minimum_pose_frame_percent: 95.0
     maximum_pose_outlier_frame_percent: 1.0
-    minimum_any_hand_frame_percent: 80.0          # used when there is no reference extraction
+    # Hands are counted in the SIGNING SPAN only (first to last frame with a hand): clips start and end at
+    # rest with the hands lowered, often out of the 256 x 256 frame. Signer 00 (2026-11-29): 73% of its
+    # frames without any hand were in those leading and trailing stretches; whole clip 67.75%, span 88.6%.
+    minimum_any_hand_in_signing_span_percent: 80.0   # used when there is no reference extraction
+    maximum_clips_without_any_hand_percent: 1.0      # a clip with no hand at all has no span: counted here
     minimum_face_frame_percent: 90.0              # skipped for signers whose face is covered
     face_covered_below_face_frame_percent: 20.0   # below this, the signer is reported as face-covered
     # Used only with a reference extraction (Isharah original poses):

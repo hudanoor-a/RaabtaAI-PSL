@@ -12,7 +12,7 @@ Project tracking: [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), [REQUIREMENTS.md](RE
 
 | Path | Job | Environment |
 | --- | --- | --- |
-| `src/raabta_pose_extraction/` | MediaPipe Holistic extraction, hand recovery, quality gates, Kaggle chain. **Frozen at commit `faacf89`** while the improved extraction runs; proposed changes wait in `proposals/` | Python 3.12 venv, `requirements.txt` |
+| `src/raabta_pose_extraction/` | MediaPipe Holistic extraction, hand recovery, quality gates, Kaggle chain. The version merged into `main` (PR #2, commit `ad5771e`); its own documentation is [docs/extraction_reference.md](docs/extraction_reference.md). Not modified by the MVS work | Python 3.12 venv, `requirements.txt` |
 | `src/raabta_mvs/` | everything downstream: pose reading (current and earlier extractions), extraction validation, manifests, annotations, splits, normalisation, features, model, training, transfer, decoding, sentence matching, evaluation, inference, preflight | Kaggle's Python + preinstalled PyTorch, `requirements-training.txt` (no MediaPipe) |
 
 The extraction part of this README (output layout, settings, gates, Kaggle chain) is unchanged: see
@@ -67,7 +67,7 @@ python scripts/run_smoke_test.py
 
 ## Tests
 
-`python -m pytest -q -p no:cacheprovider` — 41 extraction tests (MediaPipe ones skip without it) and the downstream
+`python -m pytest -q -p no:cacheprovider` — 49 extraction tests (MediaPipe ones skip without it) and the downstream
 tests in `tests/mvs/` (torch tests skip without PyTorch). Synthetic data in tests is labelled SYNTHETIC.
 
 ## Key facts

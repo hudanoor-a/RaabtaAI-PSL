@@ -26,5 +26,6 @@ generated metrics files. Do not enter numbers that were not produced by a run.
 | 2026-11-29 | full suite on mvs-baseline working tree (uncommitted) | 95 passed (41 original + 54 new) |
 | 2026-11-29 | `run_smoke_test.py --epochs 30`, SYNTHETIC data, CPU, reduced model (113,929 params) | pipeline completed; numbers verify code only, not PSL recognition |
 | 2026-11-29 | all 8 generated notebooks executed headlessly on SYNTHETIC data (attached-repository mode) | all completed |
+| 2026-11-29 | full suite after merging `main` (extraction `ad5771e`) into mvs-baseline, same environment | 103 passed |
 
 (Kaggle runs: none recorded yet.)
