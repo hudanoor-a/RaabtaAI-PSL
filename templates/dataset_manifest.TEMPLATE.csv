@@ -1,0 +1,2 @@
+dataset_name,clip_id,signer_id,sentence_id,repetition_id,source_path,source_checksum,gloss_sequence,urdu_text,face_covered,recording_session
+psl,03_12_02,3,12,2,Signer3/sentence12_take2.mp4,<sha256 or empty>,,,unknown,<session or empty>

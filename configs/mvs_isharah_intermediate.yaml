@@ -1,0 +1,25 @@
+# Experiment 3, step 2 (optional): PSL-baseline encoder -> NEW Isharah head -> Isharah intermediate training.
+# Then run configs/mvs_psl_transfer.yaml with source_checkpoint_path = this experiment's best.pt and
+# experiment.name=MVS-3_PSL_ISHARAH_PSL. Negative transfer / forgetting must be reported if PSL gets worse.
+
+experiment:
+  name: MVS-3_ISHARAH_INTERMEDIATE
+  training_mode: isharah_intermediate
+  output_root: /kaggle/working/raabta_mvs
+
+data:
+  dataset_name: isharah
+  manifest_path: null            # PLACEHOLDER
+  split_manifest_path: null      # PLACEHOLDER
+  feature_schema: mvs_core
+  cache_folder: /kaggle/working/raabta_mvs/cache
+
+transfer:
+  source_checkpoint_path: null   # PLACEHOLDER: .../MVS-1_PSL_SCRATCH/checkpoints/best.pt
+  normalization_statistics: source
+  head_warmup: {epochs: 0, freeze_encoder: true, classifier_learning_rate: 0.001}
+  full_finetuning: {maximum_epochs: 20, encoder_learning_rate: 0.00005, classifier_learning_rate: 0.0003, weight_decay: 0.0001,
+                    gradient_clip_norm: 1.0, early_stopping_patience: 6, scheduler_patience: 4}
+
+training:
+  session_deadline_minutes: 690
