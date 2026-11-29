@@ -12,15 +12,8 @@ used by training, evaluation and inference.
       -> LayerNorm, Dropout
       -> classification head (Dropout 0.20, Linear 256 -> vocabulary size + blank)
       -> log-softmax: log_probabilities [T', B, C], output_lengths [B]
-No separate learned anatomical streams, no graph convolution, no attention fusion, no auxiliary CTC.
-
-Modular spatial encoder. `SPATIAL_ENCODER_BUILDERS` maps a name to a builder(configuration, input_dimension,
-feature_schema_description) returning a module with `forward(features [B, T, D], padding_mask [B, T] True=padded)
--> [B, T, H]` and an `output_dimension` attribute. A graph encoder (CTR-GCN) can reshape the global coordinates
-using `feature_schema_description["group_column_ranges"]["global_coordinates"]` (joint-major layout) and
-`joint_selection.bone_edges` as its adjacency; it must keep the per-frame interface so the temporal encoder,
-CTC head, checkpoints and transfer code stay unchanged. Encoder weights (spatial + temporal) are what transfer
-learning moves between datasets; the head never is.
+The linear projection is the default. The optional CTR-GCN front end produces the same per-frame
+embedding interface and shares the temporal encoder, CTC head, and downstream machinery.
 """
 
 from __future__ import annotations
@@ -29,8 +22,13 @@ import torch
 from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
+from raabta_mvs.graph_encoder import CTRGCNSpatialEncoder
+
 DEFAULT_MODEL_CONFIGURATION = {
     "spatial_encoder": "linear_projection",
+    "graph_topology": "compact_89_v1",
+    "graph_channels": [64, 128],
+    "graph_dropout": 0.1,
     "projection_dimension": 256,
     "projection_dropout": 0.20,
     "temporal_channels": 256,
@@ -74,12 +72,10 @@ def build_linear_projection_spatial_encoder(configuration: dict, input_dimension
     return LinearProjectionSpatialEncoder(input_dimension, configuration["projection_dimension"], configuration["projection_dropout"])
 
 
-def build_reserved_graph_encoder(configuration: dict, input_dimension: int, feature_schema_description: dict | None) -> nn.Module:
-    raise NotImplementedError("spatial_encoder 'ctr_gcn' is reserved for the next stage (out of MVS scope); implement a module with "
-                              "forward(features [B,T,D], padding_mask [B,T]) -> [B,T,H] and output_dimension, then register it here.")
-
-
-SPATIAL_ENCODER_BUILDERS = {"linear_projection": build_linear_projection_spatial_encoder, "ctr_gcn": build_reserved_graph_encoder}
+SPATIAL_ENCODER_BUILDERS = {
+    "linear_projection": build_linear_projection_spatial_encoder,
+    "ctr_gcn": CTRGCNSpatialEncoder,
+}
 
 
 class TemporalConvolutionBlock(nn.Module):

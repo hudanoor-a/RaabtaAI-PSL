@@ -80,6 +80,8 @@ for item in describe_attached_inputs():
     print(f"  {item['folder']}: {item['files']}")
 '''
 
+VERIFICATION_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"validate-data-before-mvs"')
+
 SAVE_AND_RESUME = '''## Artifacts, saving and resuming
 
 * Everything is written under `/kaggle/working`, which survives **only in a saved notebook version** (Save Version → Save & Run All).
@@ -296,6 +298,62 @@ print(json.dumps(json.loads(MANIFEST.with_name(MANIFEST.stem + "_summary.json").
     ])
 
 
+def build_validate_data_before_mvs() -> dict:
+    return notebook([
+        markdown('''
+# Audit and prepare existing poses for MVS
+
+CPU is enough. Attach the private combined pose version for each dataset you have. Start with Isharah and leave PSL and
+ArabSign roots empty. Use `previous` for the preserved extraction and record the Kaggle dataset version in `input_version`.
+Use the directory above the signer or clip folders, with a layout that preserves signer and clip IDs.
+
+Supply verified annotations as UTF-8 CSV/TSV/JSONL, or for Isharah and ArabSign supply a YAML column mapping based on
+`templates/isharah_annotation_mapping.TEMPLATE.yaml`. The mapping's `path` is absolute or relative to the YAML file.
+Canonical ArabSign rows use `dataset_name=arsl`. PSL needs verified sentence-level glosses and Urdu.
+An optional `expected_inventory` CSV based on `templates/dataset_manifest.TEMPLATE.csv` identifies missing clips with
+no pose or extraction record. Without annotations the notebook still produces an integrity audit and pose manifest.
+'''),
+        markdown("## Settings"),
+        code(VERIFICATION_REPOSITORY_SETTINGS + '''
+DATASETS = {
+    "isharah": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
+    "psl": {"pose_roots": [], "input_version": None, "annotations": []},
+    "arsl": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
+}
+# Optional keys per dataset: expected_inventory, clip_name_pattern, frozen_split, seed, extraction_label.
+OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data"
+'''),
+        code(BOOTSTRAP),
+        code(DISCOVERY + '''
+from prepare_verified_mvs_data import prepare_dataset, write_json
+
+output = Path(OUTPUT_FOLDER)
+output.mkdir(parents=True, exist_ok=True)
+results = {}
+for name, settings in DATASETS.items():
+    if not settings["pose_roots"]:
+        results[name] = {"status": "awaiting_poses"}
+        continue
+    try:
+        results[name] = prepare_dataset(name, settings, REPOSITORY, output / name, COMMIT)
+    except Exception as error:
+        results[name] = {"status": "failed", "error": str(error)}
+write_json(output / "preparation_report.json", {"repository_commit": COMMIT, "datasets": results})
+for name, result in results.items():
+    print(name, result["status"], result.get("error", ""))
+if all(result["status"] == "awaiting_poses" for result in results.values()):
+    raise ValueError("Add at least one combined pose dataset and set its pose_roots.")
+if any(result["status"] == "failed" for result in results.values()):
+    raise RuntimeError("Review preparation_report.json and each dataset's integrity.json.")
+'''),
+        markdown('''
+Each prepared dataset folder contains its JSONL manifest, frozen split, readiness report and feature cache. PSL also has
+`psl_sentence_bank.jsonl`. Save the split as an input for future runs using `frozen_split`. Use the original clip IDs across
+extraction versions so the split can be reused byte for byte. Review known extraction failures before approving the data.
+''' + "\n" + SAVE_AND_RESUME),
+    ])
+
+
 def build_validate_training() -> dict:
     return notebook([
         markdown('''
@@ -309,10 +367,9 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS + '''
-CONFIG_FILE = "configs/mvs_training.yaml"   # the configuration the training notebook will use
-TRAINING_MODE = "psl_scratch"
-MANIFEST_PATH = None                        # from prepare_mvs_dataset.ipynb, e.g. "/kaggle/input/<data-output>/manifests/psl_improved.jsonl"
+        code(VERIFICATION_REPOSITORY_SETTINGS + '''
+DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
+MANIFEST_PATH = None                        # from validate_data_before_mvs.ipynb, e.g. .../isharah/isharah_previous.jsonl
 SPLIT_MANIFEST_PATH = None
 SENTENCE_BANK_PATH = None
 POSE_PATH_REMAPPING = {}
@@ -321,7 +378,7 @@ BATCH_SIZE = 16
 EXTRA_OVERRIDES = []                        # e.g. ["model.temporal_strides=[1,1]"]
 RUN_UNIT_TESTS = True
 RUN_SYNTHETIC_SMOKE_TEST = True
-OVERFIT_CLIPS, OVERFIT_STEPS = 8, 60
+OVERFIT_CLIPS, OVERFIT_STEPS = 4, 150
 SESSION_BUDGET_HOURS = 11.5
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_preflight"
 '''),
@@ -329,11 +386,15 @@ OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_preflight"
         code(BOOTSTRAP + '''
 import torch
 print("torch", torch.__version__, "| CUDA", torch.cuda.is_available(), "|", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "no GPU")
+if not torch.cuda.is_available():
+    raise RuntimeError("Select a GPU accelerator for the verification run.")
+torch.set_num_threads(min(4, torch.get_num_threads()))
 '''),
         markdown("## 3. Unit tests (downstream package; extraction tests need MediaPipe and run in the extraction environment)"),
         code('''
 if RUN_UNIT_TESTS:
-    tests = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/mvs"], cwd=REPOSITORY, capture_output=True, text=True)
+    tests = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/mvs"], cwd=REPOSITORY,
+                           env=dict(os.environ, OMP_NUM_THREADS="4", MKL_NUM_THREADS="4"), capture_output=True, text=True)
     print(tests.stdout[-4000:], tests.stderr[-2000:])
     if tests.returncode != 0:
         raise RuntimeError("unit tests failed")
@@ -342,7 +403,7 @@ if RUN_UNIT_TESTS:
         code('''
 if RUN_SYNTHETIC_SMOKE_TEST:
     import run_smoke_test
-    smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test", epochs=6)
+    smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test", epochs=6, spatial_encoder="ctr_gcn", pose_visuals=False)
     print(json.dumps(smoke, indent=1, ensure_ascii=False, default=str)[:3000])
     if not smoke["preflight_passed"] or smoke["training"]["status"] != "completed":
         raise RuntimeError("synthetic smoke test failed")
@@ -350,20 +411,28 @@ if RUN_SYNTHETIC_SMOKE_TEST:
         markdown("## 5. Preflight on the real data"),
         code(DISCOVERY + '''
 from raabta_mvs.configuration import load_training_configuration
+from raabta_mvs.configuration import save_configuration
 from raabta_mvs.training_preflight import run_preflight
-if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH:
-    raise ValueError("Set MANIFEST_PATH and SPLIT_MANIFEST_PATH (outputs of prepare_mvs_dataset.ipynb).")
+if DATASET not in ("psl", "isharah"):
+    raise ValueError("Choose psl or isharah.")
+if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH or (DATASET == "psl" and not SENTENCE_BANK_PATH):
+    raise ValueError("Set the prepared manifest and frozen split, plus the verified sentence bank for PSL.")
+if OVERFIT_CLIPS < 1 or OVERFIT_STEPS < 2:
+    raise ValueError("Choose at least one overfit clip and at least two steps.")
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH})
 if problems:
     raise FileNotFoundError("\\n".join(problems))
-overrides = [f"experiment.training_mode={TRAINING_MODE}", f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}",
+config_file = "configs/mvs_training.yaml" if DATASET == "psl" else "configs/mvs_isharah_pretraining.yaml"
+overrides = [f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}",
              f"data.feature_schema={FEATURE_SCHEMA}", f"data.batch_size={BATCH_SIZE}", f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}",
              f"data.cache_folder={OUTPUT_FOLDER}/cache", f"experiment.output_root={OUTPUT_FOLDER}"]
 if SENTENCE_BANK_PATH:
     overrides.append(f"data.sentence_bank_path={SENTENCE_BANK_PATH}")
-if TRAINING_MODE in ("isharah_pretraining", "isharah_intermediate"):
-    overrides.append("data.dataset_name=isharah")
-configuration = load_training_configuration(REPOSITORY / CONFIG_FILE, overrides + EXTRA_OVERRIDES)
+configuration = load_training_configuration(REPOSITORY / config_file, overrides + EXTRA_OVERRIDES + [
+    "model.spatial_encoder=ctr_gcn", "training.device=cuda",
+])
+Path(OUTPUT_FOLDER).mkdir(parents=True, exist_ok=True)
+save_configuration(configuration, Path(OUTPUT_FOLDER) / "resolved_config.yaml")
 report = run_preflight(configuration, Path(OUTPUT_FOLDER) / "real_data", OVERFIT_CLIPS, OVERFIT_STEPS, SESSION_BUDGET_HOURS)
 '''),
         markdown("## 6. Result"),
@@ -371,11 +440,27 @@ report = run_preflight(configuration, Path(OUTPUT_FOLDER) / "real_data", OVERFIT
 for check in report["checks"]:
     print(f"{check['status']:5s} {check['check']}")
 print("report:", Path(OUTPUT_FOLDER) / "real_data" / "preflight_report.json")
-if not report["passed"]:
+overfit_passed = any(check["check"] == "short overfit on real training clips" and check["status"] == "PASS" for check in report["checks"])
+passed = report["passed"] and overfit_passed
+from prepare_verified_mvs_data import write_json
+write_json(Path(OUTPUT_FOLDER) / "verification.json", {
+    "repository_commit": COMMIT, "dataset": DATASET, "spatial_encoder": "ctr_gcn", "gpu": torch.cuda.get_device_name(0),
+    "preflight_passed": passed, "task_8_ready": passed and DATASET == "psl" and RUN_UNIT_TESTS and RUN_SYNTHETIC_SMOKE_TEST,
+    "unit_tests_run": RUN_UNIT_TESTS, "synthetic_smoke_run": RUN_SYNTHETIC_SMOKE_TEST,
+    "data": next((check["details"] for check in report["checks"] if check["check"] == "manifest, split and data readiness"), {}),
+})
+if not passed:
     raise RuntimeError("preflight FAILED: fix the failing checks before full training")
-print("PREFLIGHT PASSED", report["counts"], "- WARN items are listed above; read them before training.")
+print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 '''),
-        markdown(SAVE_AND_RESUME),
+        markdown('''
+## Fix and rerun
+
+Use the failing cell log and `real_data/preflight_report.json` to fix the repository through Codex. Review and merge
+the fixes into `main`, rerun this notebook with `REPOSITORY_COMMIT` set to that full main SHA, and record the SHA, frozen
+split hash and input versions. Use that verified SHA and the same PSL inputs, batch size, feature schema and model overrides
+in `train_psl_baseline.ipynb`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
+''' + "\n" + SAVE_AND_RESUME),
     ])
 
 
@@ -387,7 +472,7 @@ Checkpoints: `best.pt` (lowest validation WER, ties by validation loss), `last.p
 Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEADLINE_MINUTES`); resume in a new session.
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS + f'''
+        code((VERIFICATION_REPOSITORY_SETTINGS if mode == "psl_scratch" else REPOSITORY_SETTINGS) + f'''
 EXPERIMENT_NAME = "{experiment}"
 TRAINING_MODE = "{mode}"                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate
 CONFIG_FILE = "{config_file}"
@@ -405,7 +490,7 @@ SEED = 20261125
 SOURCE_CHECKPOINT_PATH = None            # {source_hint}
 RESUME_CHECKPOINT_PATH = None            # .../{experiment}/checkpoints/last.pt from a saved earlier version (exact resume)
 SMOKE_TEST = False                       # True: 2 epochs on <= 64 clips per partition (pipeline check only)
-EXTRA_OVERRIDES = []                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation
+EXTRA_OVERRIDES = {['model.spatial_encoder=ctr_gcn'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
 SESSION_LIMIT_HOURS = 12.0               # Kaggle's current limit (not a guarantee)
 SHUTDOWN_RESERVE_MINUTES = 30            # kept free for the final checkpoint and evaluation
@@ -616,6 +701,7 @@ if LAUNCH_GRADIO:
 NOTEBOOKS = {
     "validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "prepare_mvs_dataset.ipynb": build_prepare_dataset,
+    "validate_data_before_mvs.ipynb": build_validate_data_before_mvs,
     "validate_training_pipeline.ipynb": build_validate_training,
     "train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
