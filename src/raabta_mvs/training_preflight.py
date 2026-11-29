@@ -28,6 +28,7 @@ import torch
 from raabta_mvs.batch_collation import collate_batch
 from raabta_mvs.checkpointing import load_checkpoint, save_checkpoint
 from raabta_mvs.ctc_decoding import greedy_decode
+from raabta_mvs.ctc_decoding import greedy_decode
 from raabta_mvs.dataset import MVSDataset, fit_standardizer
 from raabta_mvs.experiment_pipeline import (MinimumInputFrames, build_data_loader, build_sentence_bank, check_ctc_feasibility,
                                             prepare_experiment_data, set_seeds)
@@ -131,7 +132,13 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
 
     model = run_check(report, "model configuration and feature schema", lambda: (
         "PASS", {"spatial_encoder": model_configuration["spatial_encoder"]}, build_model()))
+    def build_model():
+        return RaabtaMVS(data.schema.dimension, vocabulary.size_including_blank, model_configuration, data.schema.describe()).to(device)
+
+    model = run_check(report, "model configuration and feature schema", lambda: (
+        "PASS", {"spatial_encoder": model_configuration["spatial_encoder"]}, build_model()))
     autocast_dtype, use_scaler = select_mixed_precision(configuration["training"]["mixed_precision"], device)
+    if batch is None or model is None:
     if batch is None or model is None:
         return finish(report, output_folder)
 
@@ -148,6 +155,10 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         scaler = torch.amp.GradScaler(device.type, enabled=use_scaler)
         scaler.scale(loss).backward()
         scaler.unscale_(optimizer)
+        optimizer = build_optimizer(model, TrainingPhase("gradient_check", 1, 1e-4, 1e-4, 0.0, 1.0, 1, None), configuration["training"])
+        scaler = torch.amp.GradScaler(device.type, enabled=use_scaler)
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1e9)
         seconds = time.perf_counter() - started
         expected = model.compute_output_lengths(lengths)
@@ -158,8 +169,12 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         if torch.isfinite(norm):
             scaler.step(optimizer)
         scaler.update()
+        if torch.isfinite(norm):
+            scaler.step(optimizer)
+        scaler.update()
         model.zero_grad(set_to_none=True)
         ok = details["finite"] and details["output_lengths_match_formula"] and math.isfinite(details["loss"]) and math.isfinite(details["gradient_norm"])
+        return ("PASS" if ok and valid > 0 and invalid == 0 else "FAIL"), details, details
         return ("PASS" if ok and valid > 0 and invalid == 0 else "FAIL"), details, details
 
     forward = run_check(report, "model forward, CTC loss and backward", forward_backward)
@@ -181,6 +196,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
     def overfit():
         subset = MVSDataset(training_entries[:overfit_clips], data.store, data.schema, standardizer, vocabulary, None, configuration["experiment"]["seed"])
         tiny = collate_batch([subset[i] for i in range(len(subset))])
+        test_model = build_model()
         test_model = build_model()
         optimizer = build_optimizer(test_model, TrainingPhase("overfit", 1, 1e-3, 1e-3, 0.0, 1.0, 1, None), configuration["training"])
         losses = []
@@ -213,6 +229,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         optimizer = build_optimizer(model, TrainingPhase("check", 1, 1e-4, 1e-4, 0.0, 1.0, 1, None), configuration["training"])
         save_checkpoint(path, model, {"note": "preflight", "feature_schema": data.schema.describe()}, optimizer=optimizer, epoch=1, global_step=1)
         loaded = load_checkpoint(path, device)
+        copy = build_model()
         copy = build_model()
         copy.load_state_dict(loaded["model_state_dict"])
         model.eval()

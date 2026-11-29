@@ -379,7 +379,8 @@ BATCH_SIZE = 16
 EXTRA_OVERRIDES = []                        # e.g. ["model.temporal_strides=[1,1]"]
 RUN_UNIT_TESTS = True
 RUN_SYNTHETIC_SMOKE_TEST = True
-OVERFIT_CLIPS, OVERFIT_STEPS = 4, 150
+SYNTHETIC_ENCODERS = ["linear_projection", "ctr_gcn"]
+OVERFIT_CLIPS, OVERFIT_STEPS = 8, 60
 SESSION_BUDGET_HOURS = 11.5
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_preflight"
 '''),
@@ -404,10 +405,12 @@ if RUN_UNIT_TESTS:
         code('''
 if RUN_SYNTHETIC_SMOKE_TEST:
     import run_smoke_test
-    smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test", epochs=6, spatial_encoder="ctr_gcn", pose_visuals=False)
-    print(json.dumps(smoke, indent=1, ensure_ascii=False, default=str)[:3000])
-    if not smoke["preflight_passed"] or smoke["training"]["status"] != "completed":
-        raise RuntimeError("synthetic smoke test failed")
+    for encoder in SYNTHETIC_ENCODERS:
+        smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test" / encoder, epochs=6, spatial_encoder=encoder, spatial_encoder="ctr_gcn", pose_visuals=False)
+        print(json.dumps(smoke, indent=1, ensure_ascii=False, default=str)[:3000])
+        if (not smoke["preflight_passed"] or smoke["training"]["status"] != "completed"
+                or smoke["inference_status"] not in ("accepted", "rejected")):
+            raise RuntimeError(f"synthetic smoke test failed for {encoder}")
 '''),
         markdown("## 5. Preflight on the real data"),
         code(DISCOVERY + '''
