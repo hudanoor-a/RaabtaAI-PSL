@@ -1,0 +1,151 @@
+"""Training configuration: defaults, strict validation (unknown keys and invalid ranges are refused), overrides.
+
+Pipeline position: scripts/train_mvs.py, evaluate_mvs.py, preflight_training.py and the notebooks load a YAML file
+(configs/mvs_*.yaml) with `load_training_configuration(path, overrides)`. An override is `section.key=value`
+(value parsed as YAML), e.g. `training.maximum_epochs=2` or `data.feature_schema=mvs_enhanced`. The resolved
+configuration is written to resolved_config.yaml in the experiment folder and hashed into every checkpoint.
+
+All values are starting hyperparameters, not claimed optimal values.
+"""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import yaml
+
+from raabta_mvs.data_augmentation import DEFAULT_AUGMENTATION
+from raabta_mvs.model import DEFAULT_MODEL_CONFIGURATION
+from raabta_mvs.pose_preprocessing import DEFAULT_PREPROCESSING
+from raabta_mvs.sentence_matching import DEFAULT_REJECTION
+
+TRAINING_MODES = ("psl_scratch", "isharah_pretraining", "psl_transfer", "isharah_intermediate")
+DEFAULT_TRAINING_CONFIGURATION = {
+    "experiment": {"name": "MVS-1_PSL_SCRATCH", "training_mode": "psl_scratch", "seed": 20261125, "deterministic": True,
+                   "output_root": "/kaggle/working/raabta_mvs", "smoke_test": False},
+    "data": {"dataset_name": "psl", "manifest_path": None, "split_manifest_path": None, "fold_index": 0, "sentence_bank_path": None,
+             "feature_schema": "mvs_core", "allowed_training_quality_tiers": ["A", "B"], "allow_mixed_extraction_versions": False,
+             "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
+             "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
+             "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None},
+    "preprocessing": copy.deepcopy(DEFAULT_PREPROCESSING),
+    "standardization": {"enabled": True, "minimum_standard_deviation": 0.0001, "clipping_standard_deviations": 5.0},
+    "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
+    "model": copy.deepcopy(DEFAULT_MODEL_CONFIGURATION),
+    "ctc": {"blank_index": 0, "reduction": "mean", "zero_infinity": True},
+    "training": {"maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
+                 "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
+                 "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
+                 "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
+                 "session_deadline_minutes": None},
+    "transfer": {"source_checkpoint_path": None, "normalization_statistics": "source",
+                 "head_warmup": {"epochs": 3, "freeze_encoder": True, "classifier_learning_rate": 0.001},
+                 "full_finetuning": {"maximum_epochs": 50, "encoder_learning_rate": 0.00005, "classifier_learning_rate": 0.0003,
+                                     "weight_decay": 0.0001, "gradient_clip_norm": 1.0, "early_stopping_patience": 12, "scheduler_patience": 4}},
+    "decoding": {"beam_search": {"enabled": True, "beam_width": 10, "token_pruning_top_k": 20}},
+    "rejection": copy.deepcopy(DEFAULT_REJECTION),
+    "checkpointing": {"save_best": True, "save_last": True, "save_every_n_epochs": 5, "keep_periodic_checkpoints": 2},
+}
+DATASET_FOR_MODE = {"psl_scratch": "psl", "isharah_pretraining": "isharah", "psl_transfer": "psl", "isharah_intermediate": "isharah"}
+FREE_FORM_KEYS = {("preprocessing",), ("augmentation",), ("model",)}   # validated by their own modules
+
+
+class TrainingConfigurationError(ValueError):
+    """Invalid training configuration (every problem is listed)."""
+
+
+def merge_strictly(defaults: dict, values: dict, path: str, problems: list[str]) -> dict:
+    merged = copy.deepcopy(defaults)
+    for key, value in (values or {}).items():
+        where = f"{path}.{key}" if path else key
+        if key not in defaults:
+            problems.append(f"unknown key {where}")
+            continue
+        if isinstance(defaults[key], dict) and defaults[key] and isinstance(value, dict):
+            merged[key] = merge_strictly(defaults[key], value, where, problems)
+        else:
+            merged[key] = value
+    return merged
+
+
+def validate_training_configuration(configuration: dict) -> list[str]:
+    problems = []
+    experiment, data, training = configuration["experiment"], configuration["data"], configuration["training"]
+    if experiment["training_mode"] not in TRAINING_MODES:
+        problems.append(f"experiment.training_mode must be one of {TRAINING_MODES}")
+    elif data["dataset_name"] != DATASET_FOR_MODE[experiment["training_mode"]]:
+        problems.append(f"training_mode {experiment['training_mode']} trains on {DATASET_FOR_MODE[experiment['training_mode']]}, "
+                        f"but data.dataset_name is {data['dataset_name']}")
+    if experiment["training_mode"] in ("psl_transfer", "isharah_intermediate") and not configuration["transfer"]["source_checkpoint_path"]:
+        problems.append(f"{experiment['training_mode']} needs transfer.source_checkpoint_path")
+    for name in ("batch_size", "validation_batch_size"):
+        if not isinstance(data[name], int) or data[name] < 1:
+            problems.append(f"data.{name} must be a positive integer")
+    if not isinstance(data["num_workers"], int) or data["num_workers"] < 0:
+        problems.append("data.num_workers must be >= 0")
+    if not set(data["allowed_training_quality_tiers"]) <= {"A", "B", "C"} or not data["allowed_training_quality_tiers"]:
+        problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
+    if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:
+        problems.append("data.maximum_invalid_alignment_fraction must be in [0, 1)")
+    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience"):
+        if not isinstance(training[name], int) or training[name] < (0 if name == "scheduler_patience" else 1):
+            problems.append(f"training.{name} must be a positive integer")
+    for name in ("learning_rate", "minimum_learning_rate", "adam_epsilon"):
+        if not isinstance(training[name], (int, float)) or training[name] <= 0:
+            problems.append(f"training.{name} must be > 0")
+    if training["optimizer"] != "adamw":
+        problems.append("training.optimizer: only adamw is implemented")
+    if training["scheduler"] not in ("reduce_on_plateau", "none"):
+        problems.append("training.scheduler must be reduce_on_plateau or none")
+    if training["mixed_precision"] not in ("auto", "bf16", "fp16", "none"):
+        problems.append("training.mixed_precision must be auto, bf16, fp16 or none")
+    if training["monitor"] != "validation_wer":
+        problems.append("training.monitor must be validation_wer (checkpoints are never selected on training loss)")
+    if not 0 < training["scheduler_factor"] < 1:
+        problems.append("training.scheduler_factor must be in (0, 1)")
+    if configuration["ctc"] != {"blank_index": 0, "reduction": "mean", "zero_infinity": True}:
+        problems.append("ctc must be {blank_index: 0, reduction: mean, zero_infinity: true} (invalid alignments are counted and excluded explicitly)")
+    if configuration["transfer"]["normalization_statistics"] not in ("source", "target"):
+        problems.append("transfer.normalization_statistics must be source or target")
+    for name, value in configuration["model"].items():
+        if name.endswith("dropout") and not 0 <= value < 1:
+            problems.append(f"model.{name} must be in [0, 1)")
+    from raabta_mvs.feature_extraction import FEATURE_PRESETS
+    if data["feature_schema"] not in FEATURE_PRESETS:
+        problems.append(f"data.feature_schema must be one of {sorted(FEATURE_PRESETS)}")
+    return problems
+
+
+def parse_override(text: str) -> tuple[list[str], object]:
+    if "=" not in text:
+        raise TrainingConfigurationError(f"override {text!r} must look like section.key=value")
+    key, value = text.split("=", 1)
+    return key.strip().split("."), yaml.safe_load(value)
+
+
+def apply_overrides(values: dict, overrides: list[str]) -> dict:
+    values = copy.deepcopy(values)
+    for override in overrides or []:
+        keys, value = parse_override(override)
+        target = values
+        for key in keys[:-1]:
+            target = target.setdefault(key, {})
+        target[keys[-1]] = value
+    return values
+
+
+def load_training_configuration(path: str | Path | None, overrides: list[str] | None = None) -> dict:
+    values = yaml.safe_load(Path(path).read_text(encoding="utf-8")) if path else {}
+    values = apply_overrides(values or {}, overrides or [])
+    problems: list[str] = []
+    configuration = merge_strictly(DEFAULT_TRAINING_CONFIGURATION, values, "", problems)
+    if not problems:
+        problems = validate_training_configuration(configuration)
+    if problems:
+        raise TrainingConfigurationError("invalid training configuration:\n  " + "\n  ".join(problems))
+    return configuration
+
+
+def save_configuration(configuration: dict, path: Path) -> None:
+    Path(path).write_text(yaml.safe_dump(configuration, sort_keys=False, allow_unicode=True), encoding="utf-8")

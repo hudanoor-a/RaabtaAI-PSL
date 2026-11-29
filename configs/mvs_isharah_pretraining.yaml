@@ -1,0 +1,25 @@
+# Isharah supervised CTC pretraining (source model for Experiment 2). Isharah glosses are Saudi Sign Language:
+# separate vocabulary and head. Isharah frame folders have an unknown frame rate: original frame indices are kept.
+# Values not listed here are the defaults of src/raabta_mvs/configuration.py (identical to configs/mvs_training.yaml).
+
+experiment:
+  name: ISHARAH_PRETRAINING
+  training_mode: isharah_pretraining
+  output_root: /kaggle/working/raabta_mvs
+
+data:
+  dataset_name: isharah
+  manifest_path: null            # PLACEHOLDER: Isharah manifest with annotations (via configs/isharah_annotation_mapping.yaml)
+  split_manifest_path: null      # PLACEHOLDER: signer-independent Isharah train/validation split
+  feature_schema: mvs_core       # MUST equal the PSL target's feature schema for encoder transfer
+  cache_folder: /kaggle/working/raabta_mvs/cache
+
+training:
+  maximum_epochs: 60
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  gradient_clip_norm: 1.0
+  gradient_accumulation_steps: 1
+  early_stopping_patience: 10
+  scheduler_patience: 4
+  session_deadline_minutes: 690

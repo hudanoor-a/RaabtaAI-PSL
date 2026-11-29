@@ -1,0 +1,8 @@
+# Isharah's annotation format is not in this repository: describe the real file here instead of assuming it.
+path: /kaggle/input/<isharah-annotations>/<file>.csv     # PLACEHOLDER
+delimiter: ","                                          # "	" for TSV
+gloss_separator: " "
+columns:
+  clip_id: <column holding the clip identifier, or remove>      # PLACEHOLDER (must match the pose clip IDs, e.g. 00_0001)
+  sentence_id: <column holding the sentence identifier>          # PLACEHOLDER
+  gloss_sequence: <column holding the gloss string>              # PLACEHOLDER
