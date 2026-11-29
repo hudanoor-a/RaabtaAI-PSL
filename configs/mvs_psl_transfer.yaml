@@ -1,0 +1,25 @@
+# Experiment 2 (MVS-2_ISHARAH_TO_PSL): encoder from the Isharah checkpoint, NEW PSL head, same PSL split as Experiment 1.
+# Phase 1: head warm-up (encoder frozen); phase 2: full fine-tuning with encoder/classifier learning rates.
+# Also the last step of Experiment 3 (source = the Isharah-intermediate checkpoint; rename the experiment).
+
+experiment:
+  name: MVS-2_ISHARAH_TO_PSL
+  training_mode: psl_transfer
+  output_root: /kaggle/working/raabta_mvs
+
+data:
+  dataset_name: psl
+  manifest_path: null            # PLACEHOLDER: same PSL manifest as Experiment 1
+  split_manifest_path: null      # PLACEHOLDER: same PSL split file as Experiment 1
+  feature_schema: mvs_core
+  cache_folder: /kaggle/working/raabta_mvs/cache
+
+transfer:
+  source_checkpoint_path: null   # PLACEHOLDER: .../ISHARAH_PRETRAINING/checkpoints/best.pt
+  normalization_statistics: source   # keep the source statistics; `target` = target-statistics adaptation experiment
+  head_warmup: {epochs: 3, freeze_encoder: true, classifier_learning_rate: 0.001}
+  full_finetuning: {maximum_epochs: 50, encoder_learning_rate: 0.00005, classifier_learning_rate: 0.0003, weight_decay: 0.0001,
+                    gradient_clip_norm: 1.0, early_stopping_patience: 12, scheduler_patience: 4}
+
+training:
+  session_deadline_minutes: 690

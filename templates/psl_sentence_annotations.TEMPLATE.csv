@@ -1,0 +1,2 @@
+dataset_name,sentence_id,gloss_sequence,urdu_text,variant_id,is_training_default,verified_by,notes
+psl,01,"[""GLOSS_A"", ""GLOSS_B""]",<verified Urdu sentence 01>,default,true,<reviewer>,TEMPLATE ROW - replace with verified data; never derive glosses from Urdu text

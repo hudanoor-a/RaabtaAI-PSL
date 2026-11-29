@@ -1,0 +1,2 @@
+dataset_name,clip_id,gloss_sequence,urdu_text,verified_by,notes
+psl,03_12_02,"[""GLOSS_A"", ""GLOSS_X"", ""GLOSS_B""]",,<reviewer>,TEMPLATE ROW - only for a verified signer variation of this one recording; urdu_text empty = the sentence's

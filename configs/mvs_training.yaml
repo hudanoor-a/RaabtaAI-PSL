@@ -1,0 +1,105 @@
+# Experiment 1 (MVS-1_PSL_SCRATCH): PSL-only baseline, all parameters from scratch, MVS-Core features (271 per frame).
+# Starting hyperparameters, not claimed optimal values. Unknown keys are rejected (src/raabta_mvs/configuration.py).
+# Paths marked PLACEHOLDER must be set (notebook settings cell or --override section.key=value).
+
+experiment:
+  name: MVS-1_PSL_SCRATCH
+  training_mode: psl_scratch
+  seed: 20261125
+  deterministic: true
+  output_root: /kaggle/working/raabta_mvs
+
+data:
+  dataset_name: psl
+  manifest_path: null            # PLACEHOLDER: scripts/build_dataset_manifest.py output (.jsonl)
+  split_manifest_path: null      # PLACEHOLDER: scripts/create_dataset_splits.py output (.json); same file for every PSL experiment
+  fold_index: 0
+  sentence_bank_path: null       # verified sentence bank (.jsonl, scripts/validate_annotations.py); null = derived from the manifest
+  feature_schema: mvs_core       # mvs_core (271) | mvs_enhanced (664) | r1 r3 r5 r6_xyz r7_no_face r8_no_recovery
+  allowed_training_quality_tiers: [A, B]   # Tier-A-only ablation: [A]
+  allow_mixed_extraction_versions: false
+  exclude_unreliable_normalization: true
+  pose_path_remapping: {}       # e.g. {/kaggle/input/old-slug: /kaggle/input/datasets/owner/old-slug} if mounts moved
+  batch_size: 16
+  validation_batch_size: 16
+  num_workers: 2
+  pin_memory: true
+  length_bucketing: true
+  bucket_size_multiplier: 50
+  cache_folder: /kaggle/working/raabta_mvs/cache
+  maximum_invalid_alignment_fraction: 0.02
+  training_wer_subset_size: 256
+
+preprocessing:
+  joint_selection: compact_89_landmarks
+  coordinate_dimensions: 2
+  minimum_body_joint_visibility: 0.5
+  use_recovered_hands: true
+  normalization: {origin: shoulder_midpoint, scale: median_valid_shoulder_width, minimum_shoulder_visibility: 0.5,
+                  minimum_valid_shoulder_frames: 5, epsilon: 0.000001, maximum_origin_fill_gap_in_frames: 15}
+  interpolation: {enabled: false, maximum_gap_in_frames: 2, maximum_gap_in_seconds: 0.10, maximum_hand_endpoint_distance_in_shoulder_widths: 1.0}
+  temporal: {target_frames_per_second: 20, unknown_frame_rate_policy: preserve_frame_indices, resampling_method: nearest,
+             use_container_frame_rate_when_timestamps_missing: true}
+  sequence_length: {minimum_sequence_frames: 8, maximum_sequence_frames: 600, above_maximum_policy: reject}
+
+standardization: {enabled: true, minimum_standard_deviation: 0.0001, clipping_standard_deviations: 5.0}
+
+augmentation:
+  enabled: true
+  spatial_scale: {probability: 0.5, minimum: 0.90, maximum: 1.10}
+  spatial_translation: {probability: 0.3, maximum_in_shoulder_widths: 0.03}
+  rotation: {probability: 0.3, maximum_degrees: 5}
+  coordinate_noise: {probability: 0.3, standard_deviation_in_shoulder_widths: 0.005}
+  temporal_speed: {probability: 0.4, minimum: 0.85, maximum: 1.15}
+  face_modality_dropout: {probability: 0.15}
+  short_hand_dropout: {probability: 0.10, maximum_gap_in_frames: 2}
+  horizontal_flip: {enabled: false}
+
+model:
+  spatial_encoder: linear_projection   # modular: a CTR-GCN encoder can be registered later (src/raabta_mvs/model.py)
+  projection_dimension: 256
+  projection_dropout: 0.20
+  temporal_channels: 256
+  temporal_kernel_sizes: [5, 5]
+  temporal_strides: [1, 2]             # [1, 1] if short clips fail the CTC feasibility check
+  temporal_dropout: 0.15
+  lstm_hidden_dimension: 128
+  lstm_num_layers: 2
+  lstm_bidirectional: true
+  lstm_dropout: 0.25
+  classifier_dropout: 0.20
+
+ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
+
+training:
+  maximum_epochs: 80
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  optimizer: adamw
+  adam_betas: [0.9, 0.999]
+  adam_epsilon: 0.00000001
+  gradient_clip_norm: 1.0
+  gradient_accumulation_steps: 1       # memory-constrained: batch_size 8 + accumulation 2
+  mixed_precision: auto                # bf16 where supported, else fp16 with gradient scaling, fp32 on CPU
+  scheduler: reduce_on_plateau
+  scheduler_factor: 0.5
+  scheduler_patience: 4
+  minimum_learning_rate: 0.000001
+  early_stopping_patience: 12
+  early_stopping_minimum_delta: 0.001
+  monitor: validation_wer
+  device: auto
+  session_deadline_minutes: 690        # Kaggle: save last.pt and stop before a 12-hour session ends (not a platform guarantee)
+
+decoding:
+  beam_search: {enabled: true, beam_width: 10, token_pruning_top_k: 20}
+
+rejection:
+  reject_quality_tiers: [C]
+  reject_unreliable_normalization: true
+  minimum_best_log_probability_per_output_frame: null   # calibrated on validation (evaluate_mvs.py --calibrate-rejection)
+  minimum_top_two_score_margin: null
+  maximum_normalized_greedy_edit_distance: null
+  length_normalization: none
+
+checkpointing: {save_best: true, save_last: true, save_every_n_epochs: 5, keep_periodic_checkpoints: 2}

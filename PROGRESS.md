@@ -1,0 +1,42 @@
+# Progress
+
+Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`). All work below is **uncommitted and unpushed** — the
+notebooks clone `mvs-baseline` from GitHub, so it must be committed and pushed before any Kaggle run.
+
+## Done (verified locally: Windows, Python 3.12 venv, CPU, torch 2.15 CPU, mediapipe 0.10.21)
+
+- Repository audit, baseline tests at faacf89: **41 passed** (docs/implementation_plan.md).
+- Extraction package, config, notebook, CLI and their tests: **unchanged** (identical to faacf89). Drafted improvements
+  parked as an unapplied, untested patch in `proposals/` (applies cleanly).
+- `raabta_mvs` downstream package: pose reading (current clip folders + earlier flat .npy), inferred masks, extraction
+  validation (per clip / signer / dataset / combined, paired, visuals), manifests, annotation validation, vocabulary,
+  splits (signer-independent, 4-fold, unseen-sentence) with leakage checks, normalisation, resampling, features
+  (271 / 664 / R1–R8), standardisation, augmentation, cache, collation, modular RaabtaMVS model, training loop,
+  checkpoints and exact resume, encoder transfer and phases, greedy/beam decoding, CTC sentence matching, rejection and
+  calibration, metrics, evaluation, inference (pose file; video through the unchanged extraction CLI), optional TTS,
+  training preflight.
+- 14 CLI scripts (all `--help` checked), 4 training configs + validation spec, templates.
+- 8 generated notebooks incl. `validate_pose_extraction.ipynb` and `validate_training_pipeline.ipynb`; every one was
+  executed end to end headlessly on synthetic data (repository "attached" mode; clone mode not exercised locally).
+- Tests: **95 passed** in total (41 original + 54 new, including one that reads REAL output of the frozen extraction).
+- Synthetic smoke test passes end to end (train → resume → validation calibration → test → inference → comparison).
+- Documentation: README, docs/*, the five tracking files.
+
+## Pending (team)
+
+1. Commit and push `mvs-baseline`; set `REPOSITORY_COMMIT` in notebooks to the pushed SHA.
+2. Run `validate_pose_extraction.ipynb` on previous vs improved PSL / ArabSign / Isharah (by Tuesday evening).
+3. Provide verified PSL annotations (sentence-level + any clip overrides) and the Urdu sentence bank; describe the
+   Isharah annotation format (template in `templates/`).
+4. `prepare_mvs_dataset.ipynb` → `validate_training_pipeline.ipynb` on GPU → `train_psl_baseline.ipynb` (Tuesday night).
+5. Review the extraction results, then decide on `proposals/` (and the hand-recovery manual review sheet).
+
+## Blocked / not verified
+
+- No real-data training, evaluation, latency or recovery measurement has been run (no annotations or GPU here).
+- Kaggle-only behaviour not verified: GitHub clone via `GIT_ASKPASS` with the secret, Kaggle mount paths, GPU AMP paths
+  (FP16 scaler / BF16) — only the CPU FP32 path ran locally.
+- `requirements-extraction.lock.txt` not generated (TLS interception on the development machine); command in
+  docs/kaggle_workflow.md.
+- Extraction-side requirements of the brief (Part A) suspended by the freeze; E1–E5 extraction experiments on hold.
+- Gradio demo written but not launched (gradio not installed locally).
