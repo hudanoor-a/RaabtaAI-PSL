@@ -1,5 +1,11 @@
 # Kaggle workflow
 
+For the provisional graph run, use `data.feature_schema=mvs_core` and set
+`EXTRA_OVERRIDES = ["model.spatial_encoder=ctr_gcn"]` in the PSL training and preflight notebooks.
+For Isharah, set `model.spatial_encoder: ctr_gcn` in the training configuration used for that run.
+Use a separate output folder and a unique run ID for each model. Transfer inherits the encoder
+architecture from the source checkpoint. The handover's 89-joint ordering remains provisional.
+
 ## Existing poses to Task 8
 
 Import `notebooks/validate_data_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
