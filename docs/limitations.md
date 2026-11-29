@@ -11,8 +11,8 @@
 - No real PSL training or evaluation has been run yet; only synthetic smoke tests (which verify the code, not recognition).
 - The 89-joint schema is provisional; masks are inferred (no extraction stores them); earlier extractions lack frame size,
   frame rate and hand provenance (handled conservatively and flagged).
-- The extraction is frozen at `faacf89`: its known issues (distances in non-aspect-corrected normalised units,
+- Extraction (`ad5771e`, from `main`): the issues found at `faacf89` (distances in non-aspect-corrected normalised units,
   wrist-only duplicate rejection, per-run calibration that includes held-out signers, signer-wide rejection, no masks or
-  timestamps, branch-based cloning) remain until the proposals in `proposals/` are reviewed and applied.
+  timestamps, branch-based cloning) were not addressed by `ad5771e` as far as its diff shows; the `proposals/` patch targets `faacf89` and no longer applies.
 - Rejection thresholds are only calibrated on known-sentence validation clips unless unknown-input clips are collected.
 - Kaggle behaviours not verified: persistence of secrets/outputs across automatically pushed versions.

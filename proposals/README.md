@@ -3,6 +3,10 @@
 `extraction_improvements_not_applied.patch` holds pose-extraction changes drafted before the team froze the extraction
 (an improved extraction from commit `faacf89` is running and must be reviewed first). **Nothing here is active code.**
 
+**Stale since `main` merged PR #2 (`ad5771e`):** the patch no longer applies (`git apply --check` fails on
+`configs/pose_extraction.yaml` and `configuration.py`). Keep it as a reference; any change taken from it must be
+re-done against the current extraction.
+
 Contents (against `faacf89`): versioned landmark schema; per-clip artifacts with explicit validity masks, timestamps,
 atomic writes and a completion marker; aspect-ratio-corrected recovery geometry; corroborated duplicate detection
 (wrist + IoU / landmark similarity + handedness); cost-based left/right assignment with an unmatched option and a bounded

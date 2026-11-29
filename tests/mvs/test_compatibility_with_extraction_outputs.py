@@ -1,4 +1,4 @@
-"""The downstream reader reads what the FROZEN extraction (faacf89) really writes (real MediaPipe; skipped without it)."""
+"""The downstream reader reads what the extraction in this repository really writes (real MediaPipe; skipped without it)."""
 
 import copy
 from pathlib import Path
