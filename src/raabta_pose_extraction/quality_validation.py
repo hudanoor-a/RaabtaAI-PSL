@@ -3,6 +3,13 @@
 All percentages of hands and face are over frames WITH a pose (a frame without a pose cannot
 hold hands or a face in MediaPipe Holistic); the pose percentage is over all frames.
 
+Signing span. Isharah clips start and end with the signer at rest, hands lowered and often out of
+the 256 x 256 frame. On the first full run (signer 00, 2026-11-29) 73% of the frames without any
+hand were in those leading and trailing stretches, so a hand gate over the whole clip measured how
+long the signer rested, not how well hands were found. The hand gate therefore counts only the
+signing span: from the first to the last frame with a hand (inclusive). A clip with no hand at all
+has no span and is counted separately (clips_without_any_hand), so it cannot hide from the gate.
+
 Pose outliers catch a pose that jumped to another person, a poster or a mirror: a frame is an
 outlier when its shoulder midpoint is far from the clip's median shoulder midpoint, or its
 shoulder width is far from the clip's median width (thresholds in configs/pose_extraction.yaml).
@@ -76,18 +83,23 @@ def measure_clip_quality(raw_clip: np.ndarray, hand_source: np.ndarray | None, o
     outliers = find_pose_outlier_frames(raw_clip, outlier_settings["maximum_shoulder_midpoint_offset_in_shoulder_widths"],
                                         tuple(outlier_settings["shoulder_width_ratio_range"]))
     denominator = max(pose_frames, 1)
+    hand_frame_indices = np.flatnonzero(hands.any(axis=1))
+    signing_span_frames = (int(with_pose[hand_frame_indices[0]:hand_frame_indices[-1] + 1].sum())
+                           if hand_frame_indices.size else 0)
     return {
         "frame_count": frame_count,
         "pose_frames": pose_frames,
         "left_hand_frames": int(hands[:, 0].sum()),
         "right_hand_frames": int(hands[:, 1].sum()),
         "any_hand_frames": int(hands.any(axis=1).sum()),
+        "signing_span_frames": signing_span_frames,
         "both_hands_frames": int(hands.all(axis=1).sum()),
         "face_frames": int(face.sum()),
         "pose_outlier_frames": int(outliers.sum()),
         "recovered_hands": int((hand_source == HAND_SOURCE_RECOVERED).sum()) if hand_source is not None else 0,
         "pose_frame_percent": round(100 * pose_frames / max(frame_count, 1), 2),
         "any_hand_frame_percent": round(100 * hands.any(axis=1).sum() / denominator, 2),
+        "any_hand_in_signing_span_percent": round(100 * hands.any(axis=1).sum() / max(signing_span_frames, 1), 2),
         "both_hands_frame_percent": round(100 * hands.all(axis=1).sum() / denominator, 2),
         "face_frame_percent": round(100 * face.sum() / denominator, 2),
         "pose_outlier_frame_percent": round(100 * outliers.sum() / denominator, 2),
@@ -95,12 +107,15 @@ def measure_clip_quality(raw_clip: np.ndarray, hand_source: np.ndarray | None, o
 
 
 def list_retry_reasons(quality: dict, retry_settings: dict) -> list[str]:
-    """Why a clip should be re-extracted with the enhanced settings (empty list = keep it)."""
+    """Why a clip should be re-extracted with the enhanced settings (empty list = keep it).
+
+    Few hands is NOT a reason: on signer 00 the enhanced pass re-extracted 346 clips for few hands
+    (26% of the run time), kept 104 of them with a median gain of 1.3 points, and did worse on the
+    other 242. Upscaling helps a weak pose, not hands that are lowered out of the frame.
+    """
     reasons = []
     if quality["pose_frame_percent"] < retry_settings["minimum_pose_frame_percent"]:
         reasons.append("pose_frames_low")
-    if quality["any_hand_frame_percent"] < retry_settings["minimum_any_hand_frame_percent"]:
-        reasons.append("hand_frames_low")
     if quality["pose_outlier_frame_percent"] > retry_settings["maximum_pose_outlier_frame_percent"]:
         reasons.append("pose_outliers_high")
     return reasons
@@ -145,9 +160,13 @@ def aggregate_by_signer(clip_reports: list[dict]) -> dict:
             for key in ("reference_pose_frames", "reference_any_hand_frames", "reference_face_frames"):
                 if key in comparison:
                     totals[group][key] += comparison[key]
+            if comparison:
+                totals[group]["reference_clips"] += 1
+                totals[group]["reference_frame_count_matches"] += int(comparison.get("frame_count_matches_reference", False))
             if comparison.get("median_wrist_offset_from_reference_in_shoulder_widths") is not None:
                 offsets[group].append(comparison["median_wrist_offset_from_reference_in_shoulder_widths"])
             totals[group]["clips"] += 1
+            totals[group]["clips_without_any_hand"] += int(quality["any_hand_frames"] == 0)
     summary = {}
     for group, values in totals.items():
         pose, frames = values["pose_frames"], max(values["frame_count"], 1)
@@ -156,11 +175,18 @@ def aggregate_by_signer(clip_reports: list[dict]) -> dict:
             "frames": int(values["frame_count"]),
             "pose_frame_percent": round(100 * pose / frames, 2),
             "any_hand_frame_percent": round(100 * values["any_hand_frames"] / max(pose, 1), 2),
+            "any_hand_in_signing_span_percent": round(100 * values["any_hand_frames"] / max(values["signing_span_frames"], 1), 2),
+            "clips_without_any_hand": int(values["clips_without_any_hand"]),
+            "clips_without_any_hand_percent": round(100 * values["clips_without_any_hand"] / max(values["clips"], 1), 2),
             "both_hands_frame_percent": round(100 * values["both_hands_frames"] / max(pose, 1), 2),
             "face_frame_percent": round(100 * values["face_frames"] / max(pose, 1), 2),
             "pose_outlier_frame_percent": round(100 * values["pose_outlier_frames"] / max(pose, 1), 2),
             "recovered_hands": int(values["recovered_hands"]),
         }
+        if values.get("reference_clips"):
+            entry["reference_clips"] = int(values["reference_clips"])
+            entry["frame_count_match_with_reference_percent"] = round(100 * values["reference_frame_count_matches"]
+                                                                      / values["reference_clips"], 2)
         if values.get("reference_pose_frames"):
             reference_pose = values["reference_pose_frames"]
             entry["reference_pose_frame_percent"] = round(100 * reference_pose / frames, 2)
@@ -198,6 +224,15 @@ def evaluate_dataset_gates(signer_summary: dict, gates: dict, has_reference: boo
         else:
             record("face_frame_percent", group, entry["face_frame_percent"], f">= {gates['minimum_face_frame_percent']}",
                    entry["face_frame_percent"] >= gates["minimum_face_frame_percent"])
+        if has_reference:
+            # Every clip must be compared with its original: a missing (or partly attached) reference dataset
+            # would otherwise let a signer pass on the few clips that happen to have one.
+            covered = round(100 * entry.get("reference_clips", 0) / max(entry["clips"], 1), 2)
+            limit = gates["minimum_clips_with_reference_percent"]
+            record("clips_with_reference_percent", group, covered, f">= {limit}", covered >= limit)
+            matched = entry.get("frame_count_match_with_reference_percent", 0.0)
+            limit = gates["minimum_frame_count_match_with_reference_percent"]
+            record("frame_count_match_with_reference_percent", group, matched, f">= {limit}", matched >= limit)
         if has_reference and "reference_any_hand_frame_percent" in entry:
             if gates["reference_any_hand_must_not_drop"]:
                 record("any_hand_not_below_reference", group, entry["any_hand_frame_percent"],
@@ -211,13 +246,21 @@ def evaluate_dataset_gates(signer_summary: dict, gates: dict, has_reference: boo
                 limit = gates["maximum_median_wrist_offset_from_reference_in_shoulder_widths"]
                 record("median_wrist_offset_from_reference", group, offset, f"<= {limit}", offset <= limit)
         else:
-            record("any_hand_frame_percent", group, entry["any_hand_frame_percent"], f">= {gates['minimum_any_hand_frame_percent']}",
-                   entry["any_hand_frame_percent"] >= gates["minimum_any_hand_frame_percent"])
+            limit = gates["minimum_any_hand_in_signing_span_percent"]
+            record("any_hand_in_signing_span_percent", group, entry["any_hand_in_signing_span_percent"], f">= {limit}",
+                   entry["any_hand_in_signing_span_percent"] >= limit)
+            limit = gates["maximum_clips_without_any_hand_percent"]
+            record("clips_without_any_hand_percent", group, entry["clips_without_any_hand_percent"], f"<= {limit}",
+                   entry["clips_without_any_hand_percent"] <= limit)
+            # Whole-clip hand coverage, resting frames included: reported for comparison, blocks nothing.
+            record("any_hand_frame_percent_whole_clip", group, entry["any_hand_frame_percent"], "reported only", True,
+                   blocking=False)
     overall = signer_summary.get("all", {})
     if has_reference and "reference_any_hand_frame_percent" in overall:
         gain = round(overall["any_hand_frame_percent"] - overall["reference_any_hand_frame_percent"], 2)
         record("overall_any_hand_gain_points", "all", gain, f">= {gates['minimum_overall_any_hand_gain_in_points']}",
                gain >= gates["minimum_overall_any_hand_gain_in_points"], blocking=False)
-    signer_passed = {group: all(result["passed"] for result in results if result["group"] == group) for group in signers}
+    signer_passed = {group: all(result["passed"] for result in results if result["group"] == group and result["blocking"])
+                     for group in signers}
     return {"passed": bool(signers) and all(signer_passed.values()), "signer_passed": signer_passed, "results": results,
             "face_covered_signers": face_covered}
