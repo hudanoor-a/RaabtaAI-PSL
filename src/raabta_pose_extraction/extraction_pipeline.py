@@ -426,6 +426,17 @@ def run_dataset_extraction(dataset_name: str, input_folders: list[Path], output_
         "hand_recovery_applied": recovery is not None,
         "mediapipe_version": describe_mediapipe_version(), "reference_clips_found": sum(1 for r in written if "reference_comparison" in r),
     }
+    write_run_outputs(output_root, dataset_name, staging, signer_outcomes, summary, reports,
+                      recovery.to_dictionary() if recovery is not None else None)
+    LOGGER.info("Dataset %s: %d signers passed %s, %d failed %s.", dataset_name, len(passed_signers), passed_signers,
+                len(failed_signers), failed_signers)
+    return summary
+
+
+def write_run_outputs(output_root: Path, dataset_name: str, staging: Path, signer_outcomes: dict, summary: dict,
+                      reports: list[dict], calibration: dict | None) -> None:
+    """Move each signer from the staging folder to <dataset>/ (passed) or <dataset>_FAILED_VALIDATION/ (failed),
+    and write the run files. Shared by the extraction and by the revalidation of an earlier output."""
     # Passing signers go to <dataset>/, failing signers to <dataset>_FAILED_VALIDATION/: the publishable
     # folder holds only signers that passed every gate, so a missing signer folder means that signer failed.
     # Only this run's signers are replaced, so several runs (signer groups) can share one output root.
@@ -463,13 +474,10 @@ def run_dataset_extraction(dataset_name: str, input_folders: list[Path], output_
         with (folder / "clip_reports.jsonl").open("a", encoding="utf-8") as handle:
             for report in reports:
                 handle.write(json.dumps(report) + "\n")
-        if recovery is not None:
-            (folder / "hand_recovery_calibration.json").write_text(json.dumps(recovery.to_dictionary(), indent=1), encoding="utf-8")
+        if calibration is not None:
+            (folder / "hand_recovery_calibration.json").write_text(json.dumps(calibration, indent=1), encoding="utf-8")
     summary["passed_folder"] = str(passed_folder) if passed_folder.exists() else None
     summary["failed_folder"] = str(failed_folder) if failed_folder.exists() else None
-    LOGGER.info("Dataset %s: %d signers passed %s, %d failed %s.", dataset_name, len(passed_signers), passed_signers,
-                len(failed_signers), failed_signers)
-    return summary
 
 
 def decide_signer_outcomes(clips: list[NamedClip], reports: list[dict], gates: dict, maximum_unwritten_clip_percent: float) -> dict:
