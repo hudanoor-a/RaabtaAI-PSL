@@ -20,6 +20,7 @@ from raabta_mvs.experiment_pipeline import prepare_experiment_data
 from raabta_mvs.pose_loading import (
     CLIP_REPORTS_FILE_NAME, discover_pose_clips, drop_failures_that_were_later_written, format_clip_identifier,
 )
+from raabta_pose_extraction.dataset_packaging import declared_signer
 
 
 def write_json(path, value):
@@ -57,6 +58,24 @@ def run_stages(name, settings, repository, output, audit):
                         int(row["signer_number"]), row["sentence_number"], row.get("repetition_number"), IDENTIFIER_WIDTHS[name],
                     ))
     available = {record.clip_id for record in records if record.status == "available"}
+    for record in records:
+        if record.status != "available":
+            continue
+        pose = Path(record.landmark_path)
+        root = next(Path(root) for root in roots if pose.is_relative_to(root))
+        try:
+            signer = declared_signer(name, root, pose)
+            if signer is not None and signer != record.signer_id:
+                problems.append(f"{pose}: signer directory indicates {signer}, clip indicates {record.signer_id}")
+        except ValueError as error:
+            problems.append(str(error))
+    if source_index := settings.get("pose_source_index"):
+        with Path(source_index).open(encoding="utf-8-sig", newline="") as handle:
+            indexed = [Path(row["output"]).stem for row in csv.DictReader(handle) if Path(row["output"]).parts[0] == name]
+        audit["missing_indexed_poses"] = sorted(set(indexed) - available)
+        audit["unindexed_poses"] = sorted(available - set(indexed))
+        if not indexed or len(set(indexed)) != len(indexed) or audit["missing_indexed_poses"] or audit["unindexed_poses"]:
+            problems.append("The packaging source index does not match the attached pose files.")
     audit["written_reports_without_pose"] = sorted(reported_written - available)
     if audit["written_reports_without_pose"]:
         problems.append("Extraction logs report written poses that are missing from the attachment.")

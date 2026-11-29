@@ -311,7 +311,8 @@ Supply verified annotations as UTF-8 CSV/TSV/JSONL, or for Isharah and ArabSign 
 `templates/isharah_annotation_mapping.TEMPLATE.yaml`. The mapping's `path` is absolute or relative to the YAML file.
 Canonical ArabSign rows use `dataset_name=arsl`. PSL needs verified sentence-level glosses and Urdu.
 An optional `expected_inventory` CSV based on `templates/dataset_manifest.TEMPLATE.csv` identifies missing clips with
-no pose or extraction record. Without annotations the notebook still produces an integrity audit and pose manifest.
+no pose or extraction record. Set `pose_source_index` to the packaging run's `pose_sources.csv` if you have it, to check
+that every packaged pose made it into the Kaggle attachment. A pose-only run still produces an integrity audit and manifest.
 '''),
         markdown("## Settings"),
         code(VERIFICATION_REPOSITORY_SETTINGS + '''
@@ -320,7 +321,7 @@ DATASETS = {
     "psl": {"pose_roots": [], "input_version": None, "annotations": []},
     "arsl": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
 }
-# Optional keys per dataset: expected_inventory, clip_name_pattern, frozen_split, seed, extraction_label.
+# Optional keys per dataset: expected_inventory, pose_source_index, clip_name_pattern, frozen_split, seed, extraction_label.
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data"
 '''),
         code(BOOTSTRAP),
