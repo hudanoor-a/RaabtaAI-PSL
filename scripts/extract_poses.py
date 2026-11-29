@@ -8,6 +8,9 @@ Run in the pose-extraction environment (Python 3.12 venv, requirements.txt). Two
              recovery, per-clip checks, enhanced re-extraction of failing clips, reference
              comparison, gates per signer, review images; passing signers in <dataset>/, failing
              signers in <dataset>_FAILED_VALIDATION/ (exit code 0 only when every signer passed).
+  revalidate re-check an earlier extraction (--earlier-output) against the current gates without
+             extracting again (src/raabta_pose_extraction/earlier_output_revalidation.py); same
+             output layout and exit codes as extract.
 
 Examples:
   python scripts/extract_poses.py discover --dataset-name psl --input-folder /kaggle/input/.../psl-videos
@@ -95,8 +98,29 @@ def run_extract(arguments) -> int:
                                                "status_counts", "passed_signers", "failed_signers", "passed_folder",
                                                "failed_folder")}
     printable["failed_gates"] = [gate for gate in summary["gates"]["results"] if not gate["passed"] and gate["blocking"]]
-    printable["informational_gates"] = [gate for gate in summary["gates"]["results"] if not gate["blocking"]]
+    printable["reported_only"] = [gate for gate in summary["gates"]["results"] if not gate["blocking"]]
     printable["face_covered_signers"] = summary["gates"]["face_covered_signers"]
+    printable["all_signers"] = summary["signers"].get("all")
+    print(json.dumps(printable, indent=1))
+    return 0 if summary["passed"] else 2
+
+
+def run_revalidate(arguments) -> int:
+    from raabta_pose_extraction.earlier_output_revalidation import revalidate_earlier_signers
+    from raabta_pose_extraction.extraction_pipeline import select_clips
+    if not arguments.earlier_output:
+        print("ERROR: revalidate needs at least one --earlier-output folder.")
+        return 1
+    configuration = load_extraction_configuration(arguments.config)
+    named, _ = name_clips(scan_dataset_folders([Path(folder) for folder in arguments.input_folder]),
+                          arguments.clip_name_pattern, configuration["naming"][arguments.dataset_name])
+    clips = select_clips(named, arguments.signers, None, configuration["runtime"]["seed"])
+    summary = revalidate_earlier_signers(arguments.dataset_name, clips, [Path(f) for f in arguments.earlier_output],
+                                         Path(arguments.output_root), configuration)
+    printable = {key: summary[key] for key in ("dataset_name", "revalidated_from_earlier_output", "clips_selected",
+                                               "clips_written", "status_counts", "passed_signers", "failed_signers")}
+    printable["failed_gates"] = [gate for gate in summary["gates"]["results"] if not gate["passed"] and gate["blocking"]]
+    printable["reported_only"] = [gate for gate in summary["gates"]["results"] if not gate["blocking"]]
     printable["all_signers"] = summary["signers"].get("all")
     print(json.dumps(printable, indent=1))
     return 0 if summary["passed"] else 2
@@ -104,7 +128,7 @@ def run_extract(arguments) -> int:
 
 def parse_arguments(arguments=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("discover", "extract"))
+    parser.add_argument("command", choices=("discover", "extract", "revalidate"))
     parser.add_argument("--dataset-name", required=True, choices=DATASET_NAMES)
     parser.add_argument("--input-folder", required=True, action="append",
                         help="A folder holding the videos or frame folders; repeat it when a dataset is split over several folders.")
@@ -120,13 +144,15 @@ def parse_arguments(arguments=None) -> argparse.Namespace:
     parser.add_argument("--calibration-file", help="Reuse the hand-recovery calibration of an earlier session of this dataset.")
     parser.add_argument("--worker-processes", type=int)
     parser.add_argument("--summary-file", help="discover: also write the clips per signer to this JSON file.")
+    parser.add_argument("--earlier-output", action="append", default=[],
+                        help="revalidate: an earlier output folder (repeatable) holding the selected signers.")
     return parser.parse_args(arguments)
 
 
 def main(arguments=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parsed = parse_arguments(arguments)
-    return {"discover": run_discover, "extract": run_extract}[parsed.command](parsed)
+    return {"discover": run_discover, "extract": run_extract, "revalidate": run_revalidate}[parsed.command](parsed)
 
 
 if __name__ == "__main__":

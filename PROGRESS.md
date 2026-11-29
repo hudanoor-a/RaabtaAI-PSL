@@ -19,8 +19,8 @@ Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed
 ## Done (verified locally: Windows, Python 3.12 venv, CPU, torch 2.15 CPU, mediapipe 0.10.21)
 
 - Repository audit, baseline tests at faacf89: **41 passed** (docs/implementation_plan.md).
-- Extraction package, config, notebook, CLI and their tests: **unchanged** (identical to faacf89). Drafted improvements
-  parked as an unapplied, untested patch in `proposals/` (applies cleanly).
+- Extraction package: the `ad5771e` version from `main` (PR #2), merged in unchanged; never modified by the MVS work.
+  The drafted improvements in `proposals/` targeted `faacf89` and no longer apply.
 - `raabta_mvs` downstream package: pose reading (current clip folders + earlier flat .npy), inferred masks, extraction
   validation (per clip / signer / dataset / combined, paired, visuals), manifests, annotation validation, vocabulary,
   splits (signer-independent, 4-fold, unseen-sentence) with leakage checks, normalisation, resampling, features
@@ -31,7 +31,8 @@ Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed
 - 14 CLI scripts (all `--help` checked), 4 training configs + validation spec, templates.
 - 8 generated notebooks incl. `validate_pose_extraction.ipynb` and `validate_training_pipeline.ipynb`; every one was
   executed end to end headlessly on synthetic data (repository "attached" mode; clone mode not exercised locally).
-- Tests: **95 passed** in total (41 original + 54 new, including one that reads REAL output of the frozen extraction).
+- Tests after merging `main`: **103 passed** (49 extraction tests from `main` + 54 MVS tests, including one that reads
+  REAL output of the extraction).
 - Synthetic smoke test passes end to end (train → resume → validation calibration → test → inference → comparison).
 - Documentation: README, docs/*, the five tracking files.
 

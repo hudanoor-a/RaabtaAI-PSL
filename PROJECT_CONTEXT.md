@@ -21,14 +21,14 @@ Final-year project: continuous Pakistani Sign Language (PSL) recognition with cl
 | Isharah-1000 | cross-lingual pretraining (Saudi SL) | own vocabulary and head; frame folders with unknown frame rate |
 | ArabSign (arsl) | extraction validation only | no ArSL training in the MVS |
 
-All three were extracted on Kaggle before. An improved extraction (commit `faacf89`) is running now; the three team
-members extract in parallel. Extraction + validation deadline: Tuesday evening; full training starts Tuesday night.
+All three were extracted on Kaggle before. The improved extraction was merged into `main` (PR #2, commit `ad5771e`: hand gate
+over the signing span, no hand retry, reuse of earlier extractions); the three team members extract in parallel. Extraction + validation deadline: Tuesday evening; full training starts Tuesday night.
 
 ## Repository architecture
 
 | Package / folder | Job |
 | --- | --- |
-| `src/raabta_pose_extraction/` | MediaPipe extraction, hand recovery, quality gates, Kaggle chain — **frozen at faacf89** until the running extraction is reviewed |
+| `src/raabta_pose_extraction/` | MediaPipe extraction, hand recovery, quality gates, Kaggle chain — version `ad5771e` from `main`; not modified by the MVS work |
 | `src/raabta_mvs/` | everything downstream (no MediaPipe import): pose reading, extraction validation, manifests, annotations, splits, preprocessing, features, model, training, transfer, decoding, sentence matching, evaluation, inference, preflight |
 | `scripts/` | command-line entry points (one per workflow step) |
 | `configs/` | `pose_extraction.yaml` (frozen), `mvs_*.yaml` training configurations |
