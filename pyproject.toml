@@ -1,8 +1,8 @@
 [project]
-name = "raabta-pose-extraction"
-version = "0.1.0"
-description = "One MediaPipe pose extraction for Isharah, ArSL and PSL, with hand recovery and validation gates."
-requires-python = ">=3.12,<3.13"
+name = "raabtaai-psl"
+version = "0.2.0"
+description = "Raabta AI: MediaPipe pose extraction (raabta_pose_extraction, Python 3.12) and the single-stream PSL recognition MVS (raabta_mvs)."
+requires-python = ">=3.10"   # extraction itself needs Python 3.12 (mediapipe 0.10.21); raabta_mvs runs on Kaggle's Python
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

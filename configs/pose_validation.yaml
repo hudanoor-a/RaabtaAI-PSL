@@ -1,0 +1,18 @@
+# Extraction validation specification (scripts/compare_pose_extractions.py; the notebook builds the same dictionary).
+# Roots are folders holding extracted poses (any depth). Either version may be omitted for a single-version report.
+output_folder: /kaggle/working/pose_validation
+maximum_clips_per_signer: null     # e.g. 20 for a quick seeded sample; null = every clip
+visual_examples_per_kind: 3
+seed: 20261125
+datasets:
+  psl:
+    previous_roots: []             # PLACEHOLDER e.g. [/kaggle/input/psl-pose-previous]
+    improved_roots: []             # PLACEHOLDER e.g. [/kaggle/input/pslpose-signer01, /kaggle/input/pslpose-signer02]
+    previous_clip_name_pattern: null
+    improved_clip_name_pattern: null
+  arsl:
+    previous_roots: []
+    improved_roots: []
+  isharah:
+    previous_roots: []             # original Isharah poses (NN_NNNN.npy)
+    improved_roots: []             # isharahpose-signerNN datasets
