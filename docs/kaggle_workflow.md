@@ -2,11 +2,36 @@
 
 For the provisional graph run, use `data.feature_schema=mvs_core` and set
 `EXTRA_OVERRIDES = ["model.spatial_encoder=ctr_gcn"]` in the PSL training and preflight notebooks.
-For Isharah, set `model.spatial_encoder: ctr_gcn` in the training configuration used for that run.
+The Isharah pretraining configuration selects CTR-GCN and CUDA.
 Use a separate output folder and a unique run ID for each model. Transfer inherits the encoder
 architecture from the source checkpoint. The handover's 89-joint ordering remains provisional.
 
 ## Existing poses to Task 8
+
+### Isharah training first
+
+Attach the same private combined Isharah **previous poses** used for preflight (the data-prep notebook records version
+`2.0.2`, pose root `/kaggle/input/datasets/hudanahmad/isharah/isharah`). Also attach the same version of
+`hudanahmad/isharah-validation-output` with `isharah_previous.jsonl` and `isharah_signer_independent.json`.
+The prepared manifest already contains the verified glosses. Leave `SENTENCE_BANK_PATH = None`. PSL, ArabSign and the
+preflight report files are unnecessary as training inputs.
+
+After merging the changes into `main`, import the merged `train_isharah_pretraining.ipynb` into Kaggle and select a
+Tesla T4. The notebook defaults to the GitHub `main` branch. Set `REPOSITORY_COMMIT` to the full SHA on `main` to
+pin that revision for this run and any resumed sessions. Enable Internet and the `github_token1` secret for the
+GitHub checkout. The notebook defaults target the preflight
+manifest and split (fold 0). Adjust their paths to the actual Kaggle mount if necessary, and use
+`POSE_PATH_REMAPPING = {old_prefix: new_prefix}` if the pose mount moved. Keep the verified batch size 16, `mvs_core`
+and `SMOKE_TEST = False`. Choose **Save Version → Save & Run All**.
+
+Expect 8,805 training clips, 975 validation clips, 271 input features and 681 classes including CTC blank. The preflight
+estimated 92 minutes per epoch and roughly 92 hours for the 60-epoch cap. Use the observed epoch duration in
+`logs/training_history.csv` to estimate subsequent sessions. After `stopped_for_session_deadline`, attach the saved
+output alongside the two data inputs and set `RESUME_CHECKPOINT_PATH` to the mounted
+`ISHARAH_PRETRAINING/checkpoints/last.pt`. Keep the same settings and use Save & Run All again. The notebook carries
+forward the checkpoint directory and logs. Use `best.pt` for downstream evaluation or transfer.
+
+### Data preparation and PSL qualification
 
 Import `notebooks/validation_before_mvs/validate_isharah_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
 

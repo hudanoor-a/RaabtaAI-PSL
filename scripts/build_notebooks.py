@@ -81,6 +81,8 @@ for item in describe_attached_inputs():
 '''
 
 VERIFICATION_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"validate-data-before-mvs"')
+ISHARAH_PREVIOUS_MANIFEST = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
+ISHARAH_FROZEN_SPLIT = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
 
 SAVE_AND_RESUME = '''## Artifacts, saving and resuming
 
@@ -270,14 +272,14 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"') + '''
+        code(REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"') + f'''
 DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
-MANIFEST_PATH = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
-SPLIT_MANIFEST_PATH = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
+MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST)}
+SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT)}
 SENTENCE_BANK_PATH = None
 RUN_UNIT_TESTS = True
 RUN_SYNTHETIC_SMOKE_TEST = True
-POSE_PATH_REMAPPING = {}
+POSE_PATH_REMAPPING = {{}}
 FEATURE_SCHEMA = "mvs_core"
 BATCH_SIZE = 16
 EXTRA_OVERRIDES = []                        # e.g. ["model.temporal_strides=[1,1]"]
@@ -371,6 +373,36 @@ in `training/train_psl_baseline.ipynb`. Start Task 8 when `verification.json` re
 
 
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str) -> dict:
+    is_isharah_pretraining = mode == "isharah_pretraining"
+    repository_settings = REPOSITORY_SETTINGS
+    if is_isharah_pretraining:
+        repository_settings = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"')
+    elif mode == "psl_scratch":
+        repository_settings = VERIFICATION_REPOSITORY_SETTINGS
+    isharah_input_guard = '''
+# Compare the original manifest paths before any mount remapping.
+from raabta_mvs.dataset_manifest import compute_manifest_hash, load_manifest
+from raabta_mvs.dataset_splitting import load_split_manifest
+entries = [entry for entry in load_manifest(MANIFEST_PATH) if entry["dataset_name"] == "isharah"]
+split = load_split_manifest(SPLIT_MANIFEST_PATH)
+if compute_manifest_hash(entries) != EXPECTED_MANIFEST_HASH or split["split_hash"] != EXPECTED_SPLIT_HASH:
+    raise ValueError("Attach the same Isharah manifest and frozen split used for preflight.")
+del entries, split
+''' if is_isharah_pretraining else ""
+    isharah_resume = '''
+if RESUME_CHECKPOINT_PATH:
+    import shutil
+    checkpoint = Path(RESUME_CHECKPOINT_PATH)
+    previous_folder = checkpoint.parent.parent
+    if previous_folder.resolve() != EXPERIMENT_FOLDER.resolve():
+        if (EXPERIMENT_FOLDER / "checkpoints").exists() or (EXPERIMENT_FOLDER / "logs").exists():
+            raise ValueError("Resume into a fresh output folder or use its local last.pt.")
+        if checkpoint.name != "last.pt" or not (checkpoint.parent / "best.pt").is_file() or not (previous_folder / "logs").is_dir():
+            raise ValueError("Attach the saved experiment output with last.pt, best.pt and logs.")
+        EXPERIMENT_FOLDER.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(checkpoint.parent, EXPERIMENT_FOLDER / "checkpoints")
+        shutil.copytree(previous_folder / "logs", EXPERIMENT_FOLDER / "logs")
+''' if is_isharah_pretraining else ""
     return notebook([
         markdown(f"# {title}\n\n{description}\n\n" + '''
 Training uses a GPU accelerator (Settings → Accelerator). Without a GPU only `SMOKE_TEST = True` runs (tiny, CPU).
@@ -378,12 +410,12 @@ Checkpoints: `best.pt` (lowest validation WER, ties by validation loss), `last.p
 Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEADLINE_MINUTES`); resume in a new session.
 '''),
         markdown("## 1. Settings"),
-        code((VERIFICATION_REPOSITORY_SETTINGS if mode == "psl_scratch" else REPOSITORY_SETTINGS) + f'''
+        code(repository_settings + f'''
 EXPERIMENT_NAME = "{experiment}"
 TRAINING_MODE = "{mode}"                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate
 CONFIG_FILE = "{config_file}"
-MANIFEST_PATH = None                     # from validate_isharah_before_mvs.ipynb output
-SPLIT_MANIFEST_PATH = None               # the SAME split file for every PSL experiment
+MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST) if is_isharah_pretraining else "None"}
+SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT) if is_isharah_pretraining else "None"}
 SENTENCE_BANK_PATH = None                # PSL verified sentence bank (.jsonl); None = derived from the manifest
 POSE_PATH_REMAPPING = {{}}
 FOLD_INDEX = 0
@@ -400,7 +432,11 @@ EXTRA_OVERRIDES = {['model.spatial_encoder=ctr_gcn'] if mode == 'psl_scratch' el
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
 SESSION_LIMIT_HOURS = 12.0               # Kaggle's current limit (not a guarantee)
 SHUTDOWN_RESERVE_MINUTES = 30            # kept free for the final checkpoint and evaluation
-'''),
+''' + ('''
+# Fingerprints from the verified Isharah previous-pose manifest and frozen split.
+EXPECTED_MANIFEST_HASH = "4e1617213a7c0b1451fc6bf50323cbd0a2cdbf5cd9ef785da065c0415cb3a867"
+EXPECTED_SPLIT_HASH = "c2f67bb2832c95b8d2f05e1a6709c9dcfb481d16f0a460385200177c72f77f99"
+''' if is_isharah_pretraining else "")),
         markdown("## 2. Environment"),
         code(BOOTSTRAP + '''
 import torch
@@ -420,13 +456,16 @@ if TRAINING_MODE in ("psl_transfer", "isharah_intermediate") and not (SOURCE_CHE
     problems.append(f"{TRAINING_MODE} needs SOURCE_CHECKPOINT_PATH")
 if problems:
     raise ValueError("\\n".join(problems))
-elapsed_minutes = (time.time() - NOTEBOOK_STARTED_AT) / 60
-deadline_minutes = SESSION_LIMIT_HOURS * 60 - SHUTDOWN_RESERVE_MINUTES - elapsed_minutes
+''' + isharah_input_guard + '''
+SESSION_DEADLINE_AT = NOTEBOOK_STARTED_AT + (SESSION_LIMIT_HOURS * 60 - SHUTDOWN_RESERVE_MINUTES) * 60
+if SESSION_DEADLINE_AT <= time.time():
+    raise ValueError("No training time remains after reserving shutdown time.")
 overrides = [f"experiment.name={EXPERIMENT_NAME}", f"experiment.training_mode={TRAINING_MODE}", f"experiment.seed={SEED}",
              f"experiment.output_root={OUTPUT_ROOT}", f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}",
              f"data.fold_index={FOLD_INDEX}", f"data.feature_schema={FEATURE_SCHEMA}", f"data.batch_size={BATCH_SIZE}",
              f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}", f"data.cache_folder={OUTPUT_ROOT}/cache",
-             f"training.gradient_accumulation_steps={GRADIENT_ACCUMULATION_STEPS}", f"training.session_deadline_minutes={deadline_minutes:.0f}"]
+             f"training.gradient_accumulation_steps={GRADIENT_ACCUMULATION_STEPS}",
+             f"training.session_deadline_minutes={SESSION_LIMIT_HOURS * 60 - SHUTDOWN_RESERVE_MINUTES}"]
 if SENTENCE_BANK_PATH:
     overrides.append(f"data.sentence_bank_path={SENTENCE_BANK_PATH}")
 if SOURCE_CHECKPOINT_PATH:
@@ -444,9 +483,10 @@ print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1
         markdown("## 4. Train"),
         code('''
 from raabta_mvs.experiment_pipeline import run_experiment
-result = run_experiment(configuration, resume_checkpoint_path=RESUME_CHECKPOINT_PATH)
-print(json.dumps(result["summary"], indent=1))
 EXPERIMENT_FOLDER = Path(OUTPUT_ROOT) / EXPERIMENT_NAME
+''' + isharah_resume + '''
+result = run_experiment(configuration, resume_checkpoint_path=RESUME_CHECKPOINT_PATH, session_deadline_at=SESSION_DEADLINE_AT)
+print(json.dumps(result["summary"], indent=1))
 '''),
         markdown("## 5. Validation evaluation (and rejection calibration on validation only)"),
         code('''
