@@ -52,7 +52,8 @@ def main(arguments=None) -> int:
         metrics = evaluate_partition(best, configuration["data"]["manifest_path"], configuration["data"]["split_manifest_path"], "validation",
                                      folder / "evaluation", configuration["data"]["sentence_bank_path"], device=device,
                                      calibrate_rejection=not result["sentence_bank_source"].startswith("none"),
-                                     cache_folder=configuration["data"]["cache_folder"])
+                                     cache_folder=configuration["data"]["cache_folder"],
+                                     pose_path_remapping=configuration["data"]["pose_path_remapping"])
         print(json.dumps({"validation_wer_greedy": metrics["recognition_greedy"]["word_error_rate"],
                           "validation_sentence": (metrics.get("sentence") or {}).get("end_to_end_sentence_accuracy")}, indent=1))
     return 0 if result["summary"]["status"] in ("completed", "stopped_for_session_deadline") else 1
