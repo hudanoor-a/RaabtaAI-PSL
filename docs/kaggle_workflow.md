@@ -8,7 +8,7 @@ architecture from the source checkpoint. The handover's 89-joint ordering remain
 
 ## Existing poses to Task 8
 
-Import `notebooks/validate_data_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
+Import `notebooks/validation_before_mvs/validate_isharah_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
 
 | Run | Attach | Settings |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ version's output as an input of the next notebook (Add input → Notebook output
 | --- | --- | --- | --- | --- |
 | 0 | `pose_extraction.ipynb` (unchanged) | CPU, Internet on | frame/video datasets | see docs/extraction_reference.md |
 | 1 | `validate_pose_extraction.ipynb` | CPU | previous + improved pose datasets | `DATASETS[...]["previous_roots" / "improved_roots"]`, `MAXIMUM_CLIPS_PER_SIGNER` (20 for a quick pass) |
-| 2 | `prepare_mvs_dataset.ipynb` (PSL; again for Isharah) | CPU | pose datasets, annotation files | `DATASET_NAME`, `POSE_ROOTS`, `EXTRACTION_LABEL`, `ANNOTATION_FILES` / `ISHARAH_ANNOTATION_MAPPING` |
+| 2 | `validation_before_mvs/validate_isharah_before_mvs.ipynb` (Isharah, PSL and ArabSign in one run) | CPU | combined pose datasets, annotation files | `DATASETS` (pose roots, input version, annotations or annotation mapping per dataset) |
 | 3 | `validate_training_pipeline.ipynb` | GPU (T4/P100) | step 2 output + the same pose datasets | `MANIFEST_PATH`, `SPLIT_MANIFEST_PATH`, `SENTENCE_BANK_PATH` |
 | 4 | `train_psl_baseline.ipynb` | GPU | step 2 output + pose datasets | the three paths; `BATCH_SIZE` |
 | 5a | `train_isharah_pretraining.ipynb` | GPU | Isharah step 2 output + Isharah poses | paths |
