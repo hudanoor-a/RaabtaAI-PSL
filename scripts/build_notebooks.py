@@ -198,121 +198,14 @@ for name in selected:
     ])
 
 
-def build_prepare_dataset() -> dict:
-    return notebook([
-        markdown('''
-# Prepare an MVS dataset: manifest, annotations, sentence bank, signer-independent split, feature cache
-
-Runs once per dataset and extraction version (PSL; Isharah for transfer). Works with previously extracted poses
-(flat `.npy` files) and with the current extraction's clip folders. Annotations must be VERIFIED glosses (+ Urdu for PSL);
-nothing is inferred from Urdu text. Save the version and attach its output to the training notebooks.
-'''),
-        markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS + '''
-DATASET_NAME = "psl"                       # "psl" or "isharah"
-POSE_ROOTS = []                            # folders with extracted poses, e.g. ["/kaggle/input/pslpose-signer01", ...]
-EXTRACTION_LABEL = "improved"              # "previous" or "improved" (one extraction version per manifest)
-CLIP_NAME_PATTERN = None                   # only for flat .npy files whose names the default patterns cannot read
-ANNOTATION_FILES = []                      # verified annotation CSV/JSONL (templates/psl_sentence_annotations.TEMPLATE.csv)
-ISHARAH_ANNOTATION_MAPPING = None          # dict like templates/isharah_annotation_mapping.TEMPLATE.yaml, for Isharah
-SPLIT_PROTOCOL = "signer_independent"      # or grouped_cross_validation / unseen_sentence / unseen_signer_and_sentence
-CROSS_VALIDATION_FOLDS = 4
-VALIDATION_SIGNERS = None                  # None = adapted to the signer count (2 of 12)
-TEST_SIGNERS = None                        # None = adapted (3 of 12)
-SEED = 20261125
-BUILD_FEATURE_CACHE = True                 # pre-compute the compact sequences so training does not re-read raw poses
-FEATURE_CONFIG_FILE = "configs/mvs_training.yaml"
-OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data"
-'''),
-        markdown("## 2. Environment"),
-        code(BOOTSTRAP),
-        markdown("## 3. Input discovery and validation"),
-        code(DISCOVERY + '''
-problems = check_paths_exist({"POSE_ROOTS": POSE_ROOTS, "ANNOTATION_FILES": ANNOTATION_FILES})
-if not POSE_ROOTS:
-    problems.append("POSE_ROOTS is empty")
-if problems:
-    raise FileNotFoundError("\\n".join(problems) + "\\nExpected annotation columns: dataset_name, sentence_id | clip_id, gloss_sequence, urdu_text")
-OUTPUT = Path(OUTPUT_FOLDER)
-(OUTPUT / "manifests").mkdir(parents=True, exist_ok=True)
-(OUTPUT / "splits").mkdir(parents=True, exist_ok=True)
-MANIFEST = OUTPUT / "manifests" / f"{DATASET_NAME}_{EXTRACTION_LABEL}.jsonl"
-SENTENCE_BANK = OUTPUT / "manifests" / f"{DATASET_NAME}_sentence_bank.jsonl"
-SPLIT = OUTPUT / "splits" / f"{DATASET_NAME}_{SPLIT_PROTOCOL}.json"
-'''),
-        markdown("## 4. Annotations and sentence bank"),
-        code('''
-import yaml, validate_annotations
-mapping_file = None
-if ISHARAH_ANNOTATION_MAPPING:
-    mapping_file = OUTPUT / "isharah_annotation_mapping.yaml"
-    mapping_file.write_text(yaml.safe_dump(ISHARAH_ANNOTATION_MAPPING))
-elif ANNOTATION_FILES:
-    arguments = ["--dataset-name", DATASET_NAME, *sum([["--annotations", f] for f in ANNOTATION_FILES], [])]
-    if DATASET_NAME == "psl":
-        arguments += ["--write-sentence-bank", str(SENTENCE_BANK)]
-    else:
-        arguments += ["--no-urdu-required"]
-    if validate_annotations.main(arguments) != 0:
-        raise ValueError("annotations are invalid: fix the problems listed above")
-else:
-    print("No annotations: the manifest will support extraction validation only, not training.")
-'''),
-        markdown("## 5. Manifest (every intended clip, failures included)"),
-        code('''
-import build_dataset_manifest
-arguments = ["--dataset-name", DATASET_NAME, "--extraction-label", EXTRACTION_LABEL, "--output", str(MANIFEST),
-             *sum([["--pose-root", root] for root in POSE_ROOTS], [])]
-if CLIP_NAME_PATTERN:
-    arguments += ["--clip-name-pattern", CLIP_NAME_PATTERN]
-if mapping_file:
-    arguments += ["--isharah-annotation-mapping", str(mapping_file)]
-else:
-    arguments += sum([["--annotations", f] for f in ANNOTATION_FILES], [])
-if build_dataset_manifest.main(arguments) != 0:
-    raise RuntimeError("manifest building failed: see the problems above")
-'''),
-        markdown("## 6. Signer-independent split"),
-        code('''
-import create_dataset_splits
-arguments = ["--manifest", str(MANIFEST), "--dataset-name", DATASET_NAME, "--protocol", SPLIT_PROTOCOL, "--seed", str(SEED),
-             "--folds", str(CROSS_VALIDATION_FOLDS), "--output", str(SPLIT)]
-if VALIDATION_SIGNERS is not None:
-    arguments += ["--validation-signers", str(VALIDATION_SIGNERS)]
-if TEST_SIGNERS is not None:
-    arguments += ["--test-signers", str(TEST_SIGNERS)]
-create_dataset_splits.main(arguments)
-'''),
-        markdown("## 7. Feature cache and readiness report"),
-        code('''
-if BUILD_FEATURE_CACHE and (ANNOTATION_FILES or ISHARAH_ANNOTATION_MAPPING):
-    import prepare_mvs_features
-    prepare_mvs_features.main(["--config", str(REPOSITORY / FEATURE_CONFIG_FILE),
-                               "--override", f"experiment.training_mode={'psl_scratch' if DATASET_NAME == 'psl' else 'isharah_pretraining'}",
-                               "--override", f"data.dataset_name={DATASET_NAME}", "--override", f"data.manifest_path={MANIFEST}",
-                               "--override", f"data.split_manifest_path={SPLIT}", "--override", f"data.cache_folder={OUTPUT / 'cache'}"])
-print("manifest:", MANIFEST, "\\nsplit:", SPLIT, "\\nsentence bank:", SENTENCE_BANK if SENTENCE_BANK.exists() else None)
-print(json.dumps(json.loads(MANIFEST.with_name(MANIFEST.stem + "_summary.json").read_text()), indent=1, ensure_ascii=False)[:4000])
-'''),
-        markdown(SAVE_AND_RESUME),
-    ])
-
-
 def build_validate_data_before_mvs() -> dict:
     return notebook([
         markdown('''
 # Audit and prepare existing poses for MVS
 
-CPU is enough. Attach the private combined pose version for each dataset you have. Start with Isharah and leave PSL and
-ArabSign roots empty. Use `previous` for the preserved extraction and record the Kaggle dataset version in `input_version`.
-Use the directory above the signer or clip folders, with a layout that preserves signer and clip IDs.
+CPU is enough. Attach the private combined pose version for each dataset you have. Start with Isharah and leave PSL and ArabSign roots empty. Use previous for the preserved extraction and record the Kaggle dataset version in input_version. Use the directory above the signer or clip folders, with a layout that preserves signer and clip IDs.
 
-Supply verified annotations as UTF-8 CSV/TSV/JSONL, or for Isharah and ArabSign supply a YAML column mapping based on
-`templates/isharah_annotation_mapping.TEMPLATE.yaml`. The mapping's `path` is absolute or relative to the YAML file.
-Canonical ArabSign rows use `dataset_name=arsl`. PSL needs verified sentence-level glosses and Urdu.
-An optional `expected_inventory` CSV based on `templates/dataset_manifest.TEMPLATE.csv` identifies missing clips with
-no pose or extraction record. Set `pose_source_index` to the packaging run's `pose_sources.csv` if you have it, to check
-that every packaged pose made it into the Kaggle attachment. A pose-only run still produces an integrity audit and manifest.
+Supply verified annotations as UTF-8 CSV/TSV/JSONL, or for Isharah and ArabSign supply a YAML column mapping based on templates/isharah_annotation_mapping.TEMPLATE.yaml. The mapping's path is absolute or relative to the YAML file. Canonical ArabSign rows use dataset_name=arsl. PSL needs verified sentence-level glosses and Urdu. An optional expected_inventory CSV based on templates/dataset_manifest.TEMPLATE.csv identifies missing clips with no pose or extraction record. Set pose_source_index to the packaging run's pose_sources.csv if you have it, to check that every packaged pose made it into the Kaggle attachment. A pose-only run still produces an integrity audit and manifest.
 '''),
         markdown("## Settings"),
         code(VERIFICATION_REPOSITORY_SETTINGS + '''
@@ -321,6 +214,15 @@ DATASETS = {
     "psl": {"pose_roots": [], "input_version": None, "annotations": []},
     "arsl": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
 }
+DATASETS["isharah"]["pose_roots"] = ["/kaggle/input/datasets/hudanahmad/isharah/isharah"]
+DATASETS["isharah"]["input_version"] = "2.0.2"
+annotation_dir = "/kaggle/input/datasets/hudanahmad/annotation"
+DATASETS["isharah"]["annotations"] = [
+    f"{annotation_dir}/isharah_si_annotations.jsonl"
+]
+DATASETS["isharah"]["frozen_split"] = (
+    f"{annotation_dir}/isharah_signer_independent.json"
+)
 # Optional keys per dataset: expected_inventory, pose_source_index, clip_name_pattern, frozen_split, seed, extraction_label.
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data"
 '''),
@@ -344,9 +246,8 @@ for name, result in results.items():
     print(name, result["status"], result.get("error", ""))
 if all(result["status"] == "awaiting_poses" for result in results.values()):
     raise ValueError("Add at least one combined pose dataset and set its pose_roots.")
-failures = [f"{name}: {result['error']}" for name, result in results.items() if result["status"] == "failed"]
-if failures:
-    raise RuntimeError("Dataset preparation failed.\\n" + "\\n".join(failures) + "\\nSee preparation_report.json and integrity.json.")
+if any(result["status"] == "failed" for result in results.values()):
+    raise RuntimeError("Review preparation_report.json and each dataset's integrity.json.")
 '''),
         markdown('''
 Each prepared dataset folder contains its JSONL manifest, frozen split, readiness report and feature cache. PSL also has
@@ -371,7 +272,7 @@ so a Save & Run All shows the problem.
         markdown("## 1. Settings"),
         code(VERIFICATION_REPOSITORY_SETTINGS + '''
 DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
-MANIFEST_PATH = None                        # from validate_data_before_mvs.ipynb, e.g. .../isharah/isharah_previous.jsonl
+MANIFEST_PATH = None                        # from validate_isharah_before_mvs.ipynb, e.g. .../isharah/isharah_previous.jsonl
 SPLIT_MANIFEST_PATH = None
 SENTENCE_BANK_PATH = None
 POSE_PATH_REMAPPING = {}
@@ -481,7 +382,7 @@ Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEAD
 EXPERIMENT_NAME = "{experiment}"
 TRAINING_MODE = "{mode}"                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate
 CONFIG_FILE = "{config_file}"
-MANIFEST_PATH = None                     # from prepare_mvs_dataset.ipynb output
+MANIFEST_PATH = None                     # from validate_isharah_before_mvs.ipynb output
 SPLIT_MANIFEST_PATH = None               # the SAME split file for every PSL experiment
 SENTENCE_BANK_PATH = None                # PSL verified sentence bank (.jsonl); None = derived from the manifest
 POSE_PATH_REMAPPING = {{}}
@@ -514,7 +415,7 @@ from raabta_mvs.configuration import load_training_configuration, save_configura
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH,
                               "SOURCE_CHECKPOINT_PATH": SOURCE_CHECKPOINT_PATH, "RESUME_CHECKPOINT_PATH": RESUME_CHECKPOINT_PATH})
 if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH:
-    problems.append("MANIFEST_PATH and SPLIT_MANIFEST_PATH are required (prepare_mvs_dataset.ipynb)")
+    problems.append("MANIFEST_PATH and SPLIT_MANIFEST_PATH are required (validate_isharah_before_mvs.ipynb)")
 if TRAINING_MODE in ("psl_transfer", "isharah_intermediate") and not (SOURCE_CHECKPOINT_PATH or RESUME_CHECKPOINT_PATH):
     problems.append(f"{TRAINING_MODE} needs SOURCE_CHECKPOINT_PATH")
 if problems:
@@ -705,8 +606,7 @@ if LAUNCH_GRADIO:
 
 NOTEBOOKS = {
     "validate_pose_extraction.ipynb": build_validate_pose_extraction,
-    "prepare_mvs_dataset.ipynb": build_prepare_dataset,
-    "validate_data_before_mvs.ipynb": build_validate_data_before_mvs,
+    "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
     "validate_training_pipeline.ipynb": build_validate_training,
     "train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
@@ -738,6 +638,7 @@ def main(arguments=None) -> int:
             if not path.exists() or path.read_text(encoding="utf-8") != text:
                 different.append(name)
         else:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
     if different:
         print("notebooks differ from scripts/build_notebooks.py:", different)
