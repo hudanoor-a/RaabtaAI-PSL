@@ -43,7 +43,7 @@ Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed
 2. Run `validate_pose_extraction.ipynb` on previous vs improved PSL / ArabSign / Isharah (by Tuesday evening).
 3. Provide verified PSL annotations (sentence-level + any clip overrides) and the Urdu sentence bank; describe the
    Isharah annotation format (template in `templates/`).
-4. `prepare_mvs_dataset.ipynb` → `validate_training_pipeline.ipynb` on GPU → `train_psl_baseline.ipynb` (Tuesday night).
+4. `validation_before_mvs/validate_isharah_before_mvs.ipynb` → `validate_training_pipeline.ipynb` on GPU → `train_psl_baseline.ipynb` (Tuesday night).
 5. Review the extraction results, then decide on `proposals/` (and the hand-recovery manual review sheet).
 
 ## Blocked / not verified
