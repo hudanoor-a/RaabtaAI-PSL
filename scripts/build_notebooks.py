@@ -365,7 +365,7 @@ print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 Use the failing cell log and `real_data/preflight_report.json` to fix the repository through Codex. Review and merge
 the fixes into `main`, rerun this notebook with `REPOSITORY_COMMIT` set to that full main SHA, and record the SHA, frozen
 split hash and input versions. Use that verified SHA and the same PSL inputs, batch size, feature schema and model overrides
-in `train_psl_baseline.ipynb`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
+in `training/train_psl_baseline.ipynb`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
 ''' + "\n" + SAVE_AND_RESUME),
     ])
 
@@ -476,7 +476,7 @@ for plot in sorted((EXPERIMENT_FOLDER / "plots").glob("*.png")):
 
 **Resume** after a session deadline or crash: save this version, attach its output, set `RESUME_CHECKPOINT_PATH` to
 `.../checkpoints/last.pt` (same settings; a smaller batch with accumulation is allowed after out-of-memory) and Save & Run All.
-**Test set:** evaluate once, after model and settings are final, with `evaluate_mvs.ipynb`.
+**Test set:** evaluate once, after model and settings are final, with `evaluation/evaluate_mvs.ipynb`.
 ''' + "\n" + SAVE_AND_RESUME),
     ])
 
@@ -605,24 +605,24 @@ if LAUNCH_GRADIO:
 
 
 NOTEBOOKS = {
-    "validate_pose_extraction.ipynb": build_validate_pose_extraction,
+    "pose_extraction/validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
-    "validate_training_pipeline.ipynb": build_validate_training,
-    "train_psl_baseline.ipynb": lambda: build_training_notebook(
+    "validation_before_mvs/validate_training_pipeline.ipynb": build_validate_training,
+    "training/train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "not used in this mode"),
-    "train_isharah_pretraining.ipynb": lambda: build_training_notebook(
+    "training/train_isharah_pretraining.ipynb": lambda: build_training_notebook(
         "Isharah supervised CTC pretraining (source for Experiment 2)",
         "Saudi Sign Language glosses: own vocabulary and head. Unknown Isharah frame rate: frame indices kept (reported).",
         "isharah_pretraining", "ISHARAH_PRETRAINING", "configs/mvs_isharah_pretraining.yaml", "not used in this mode"),
-    "finetune_psl_transfer.ipynb": lambda: build_training_notebook(
+    "training/finetune_psl_transfer.ipynb": lambda: build_training_notebook(
         "Experiment 2 (and 3): transfer the encoder to PSL and fine-tune",
         "Encoder from SOURCE_CHECKPOINT_PATH, new PSL head; head warm-up (encoder frozen) then full fine-tuning. Same PSL split as Experiment 1.\n"
         "Experiment 3: first run this notebook with TRAINING_MODE = \"isharah_intermediate\", CONFIG_FILE = \"configs/mvs_isharah_intermediate.yaml\" "
         "and the PSL baseline as source; then again in psl_transfer mode with that result as source and EXPERIMENT_NAME = \"MVS-3_PSL_ISHARAH_PSL\".",
         "psl_transfer", "MVS-2_ISHARAH_TO_PSL", "configs/mvs_psl_transfer.yaml", ".../ISHARAH_PRETRAINING/checkpoints/best.pt"),
-    "evaluate_mvs.ipynb": build_evaluate,
-    "inference_demo.ipynb": build_inference,
+    "evaluation/evaluate_mvs.ipynb": build_evaluate,
+    "inference/inference_demo.ipynb": build_inference,
 }
 
 

@@ -14,9 +14,9 @@ Import `notebooks/validation_before_mvs/validate_isharah_before_mvs.ipynb` into 
 | --- | --- | --- |
 | Data prep now | Combined Isharah pose dataset. For supervised prep, also attach verified gloss annotations and their YAML mapping, or canonical annotations. | Set `DATASETS["isharah"]["pose_roots"]` to the mounted pose directory and `input_version` to the Kaggle version. Set `annotation_mapping` to the YAML path or `annotations` to a list of canonical files. Leave PSL and `arsl` roots empty. |
 | Data prep when PSL arrives | Combined PSL pose dataset and verified PSL sentence annotations with gloss sequences and Urdu. Add a verified clip override file if needed. | Set the PSL pose root, input version and `annotations`. ArabSign can run whenever its combined poses and annotations are available. Use `arsl` as its key and canonical annotation dataset name. |
-| GPU verification | Saved data prep output and the **same version** of the corresponding combined pose dataset. | Open `validate_training_pipeline.ipynb`, select GPU, and set `DATASET = "isharah"` for the first pass. Set `MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_previous.jsonl` and `SPLIT_MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_signer_independent.json`. Leave `SENTENCE_BANK_PATH = None`. |
+| GPU verification | Saved data prep output and the **same version** of the corresponding combined pose dataset. | Open `validation_before_mvs/validate_training_pipeline.ipynb`, select GPU, and set `DATASET = "isharah"` for the first pass. Set `MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_previous.jsonl` and `SPLIT_MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_signer_independent.json`. Leave `SENTENCE_BANK_PATH = None`. |
 | PSL GPU verification | Saved PSL prep output and the same PSL poses. | Set `DATASET = "psl"`. Use `…/raabta_mvs_data/psl/psl_previous.jsonl`, `…/raabta_mvs_data/psl/psl_signer_independent.json`, and `…/raabta_mvs_data/psl/psl_sentence_bank.jsonl`. |
-| Task 8 training | Same prepared PSL output and poses. | In `train_psl_baseline.ipynb`, use the verified full `main` SHA, PSL paths, GPU, and the verified feature schema, batch size and overrides. Keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. |
+| Task 8 training | Same prepared PSL output and poses. | In `training/train_psl_baseline.ipynb`, use the verified full `main` SHA, PSL paths, GPU, and the verified feature schema, batch size and overrides. Keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. |
 
 Use the actual paths shown in Kaggle's Input pane. The `raabta_mvs_data` directory may be at the mount root or below it depending on how you attached the output. If the pose mount differs between notebooks, use `POSE_PATH_REMAPPING` in verification and training. Both notebooks build their own writable caches from the attached poses.
 
@@ -43,14 +43,14 @@ version's output as an input of the next notebook (Add input → Notebook output
 | # | Notebook | Accelerator | Attach | Settings to change |
 | --- | --- | --- | --- | --- |
 | 0 | `pose_extraction.ipynb` (unchanged) | CPU, Internet on | frame/video datasets | see docs/extraction_reference.md |
-| 1 | `validate_pose_extraction.ipynb` | CPU | previous + improved pose datasets | `DATASETS[...]["previous_roots" / "improved_roots"]`, `MAXIMUM_CLIPS_PER_SIGNER` (20 for a quick pass) |
+| 1 | `pose_extraction/validate_pose_extraction.ipynb` | CPU | previous + improved pose datasets | `DATASETS[...]["previous_roots" / "improved_roots"]`, `MAXIMUM_CLIPS_PER_SIGNER` (20 for a quick pass) |
 | 2 | `validation_before_mvs/validate_isharah_before_mvs.ipynb` (Isharah, PSL and ArabSign in one run) | CPU | combined pose datasets, annotation files | `DATASETS` (pose roots, input version, annotations or annotation mapping per dataset) |
-| 3 | `validate_training_pipeline.ipynb` | GPU (T4/P100) | step 2 output + the same pose datasets | `MANIFEST_PATH`, `SPLIT_MANIFEST_PATH`, `SENTENCE_BANK_PATH` |
-| 4 | `train_psl_baseline.ipynb` | GPU | step 2 output + pose datasets | the three paths; `BATCH_SIZE` |
-| 5a | `train_isharah_pretraining.ipynb` | GPU | Isharah step 2 output + Isharah poses | paths |
-| 5b | `finetune_psl_transfer.ipynb` | GPU | PSL step 2 output, PSL poses, step 5a output | `SOURCE_CHECKPOINT_PATH` = `.../ISHARAH_PRETRAINING/checkpoints/best.pt` |
-| 6 | `evaluate_mvs.ipynb` | GPU or CPU | experiment outputs | `CHECKPOINT_PATH`, `PARTITION = "test"`, `REJECTION_CALIBRATION_FILE` |
-| 7 | `inference_demo.ipynb` | CPU | a checkpoint, a pose file or video | `CHECKPOINT_PATH`, `POSE_FILE` or `VIDEO_FILE` |
+| 3 | `validation_before_mvs/validate_training_pipeline.ipynb` | GPU (T4/P100) | step 2 output + the same pose datasets | `MANIFEST_PATH`, `SPLIT_MANIFEST_PATH`, `SENTENCE_BANK_PATH` |
+| 4 | `training/train_psl_baseline.ipynb` | GPU | step 2 output + pose datasets | the three paths; `BATCH_SIZE` |
+| 5a | `training/train_isharah_pretraining.ipynb` | GPU | Isharah step 2 output + Isharah poses | paths |
+| 5b | `training/finetune_psl_transfer.ipynb` | GPU | PSL step 2 output, PSL poses, step 5a output | `SOURCE_CHECKPOINT_PATH` = `.../ISHARAH_PRETRAINING/checkpoints/best.pt` |
+| 6 | `evaluation/evaluate_mvs.ipynb` | GPU or CPU | experiment outputs | `CHECKPOINT_PATH`, `PARTITION = "test"`, `REJECTION_CALIBRATION_FILE` |
+| 7 | `inference/inference_demo.ipynb` | CPU | a checkpoint, a pose file or video | `CHECKPOINT_PATH`, `POSE_FILE` or `VIDEO_FILE` |
 
 Pilot before full runs: in step 0 use `--clips-per-signer 10` (existing option); in steps 3–4 `SMOKE_TEST = True`
 runs 2 epochs on ≤ 64 clips per partition.
