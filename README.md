@@ -8,7 +8,7 @@ The three extraction notebooks below produce the inputs for the combined pose da
 | PSL | [pose-estimation-psl.ipynb](notebooks/pose_extraction/pose-estimation-psl.ipynb) | Export or attach the full Colab run's `pose_raw/psl` folder from Drive. |
 | ArSL | [pose-estimation-arabsign.ipynb](notebooks/pose_extraction/pose-estimation-arabsign.ipynb) | Attach each `Arabsign-NN-poses` folder with its `train` and `test` subfolders. |
 
-Run [combine_pose_datasets.ipynb](notebooks/pose_extraction/combine_pose_datasets.ipynb) on Kaggle.
+Run [combine_isharah_pose_datasets.ipynb](notebooks/pose_extraction/combine_isharah_pose_datasets.ipynb) on Kaggle.
 Use `INPUT_ROOTS` for custom mount names, or `DATASETS` to combine one language at a time. The
 combiner copies Isharah and ArSL arrays and extracts PSL's `keypoints` arrays from the NPZ archives.
 It writes one folder per language, for example `isharah/signer12/sentence0001/12_0001.npy`.
