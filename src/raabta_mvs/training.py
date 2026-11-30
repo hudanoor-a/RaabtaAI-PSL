@@ -268,6 +268,12 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
         LOGGER.info("phase %s: epochs %d..%d", phase.name, phase_epoch + 1, phase.maximum_epochs)
         while phase_epoch < phase.maximum_epochs:
             epoch_started = time.time()
+            if context.session_deadline_at is not None and epoch_started >= context.session_deadline_at:
+                if global_step == 0:
+                    raise RuntimeError("The session deadline expired before the first epoch. Increase the session budget.")
+                status = "stopped_for_session_deadline"
+                LOGGER.warning("session deadline reached before starting epoch %d", epoch + 1)
+                break
             context.train_dataset.set_epoch(epoch)
             context.train_sampler.set_epoch(epoch)
             if device.type == "cuda":
@@ -328,7 +334,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,
                             phase_state.epochs_without_improvement)
                 break
-            if context.session_deadline_at is not None and time.time() + 1.2 * row["epoch_duration_seconds"] > context.session_deadline_at:
+            more_epochs = phase_epoch < phase.maximum_epochs or phase_index + 1 < len(phases)
+            if more_epochs and context.session_deadline_at is not None and time.time() + 1.2 * row["epoch_duration_seconds"] > context.session_deadline_at:
                 status = "stopped_for_session_deadline"
                 LOGGER.warning("session deadline: last.pt saved at epoch %d; resume with --resume-checkpoint", epoch)
                 break
