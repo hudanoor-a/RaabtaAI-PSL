@@ -270,19 +270,19 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(VERIFICATION_REPOSITORY_SETTINGS + '''
+        code(REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"') + '''
 DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
-MANIFEST_PATH = None                        # from validate_isharah_before_mvs.ipynb, e.g. .../isharah/isharah_previous.jsonl
-SPLIT_MANIFEST_PATH = None
+MANIFEST_PATH = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
+SPLIT_MANIFEST_PATH = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
 SENTENCE_BANK_PATH = None
+RUN_UNIT_TESTS = True
+RUN_SYNTHETIC_SMOKE_TEST = True
 POSE_PATH_REMAPPING = {}
 FEATURE_SCHEMA = "mvs_core"
 BATCH_SIZE = 16
 EXTRA_OVERRIDES = []                        # e.g. ["model.temporal_strides=[1,1]"]
-RUN_UNIT_TESTS = True
-RUN_SYNTHETIC_SMOKE_TEST = True
 SYNTHETIC_ENCODERS = ["linear_projection", "ctr_gcn"]
-OVERFIT_CLIPS, OVERFIT_STEPS = 8, 60
+OVERFIT_CLIPS, OVERFIT_STEPS = 4, 300
 SESSION_BUDGET_HOURS = 11.5
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_preflight"
 '''),
@@ -607,7 +607,7 @@ if LAUNCH_GRADIO:
 NOTEBOOKS = {
     "pose_extraction/validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
-    "validation_before_mvs/validate_training_pipeline.ipynb": build_validate_training,
+    "validation_before_mvs/validate_training_pipeline_on_isharah.ipynb": build_validate_training,
     "training/train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "not used in this mode"),
