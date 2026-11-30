@@ -10,12 +10,12 @@ instructions. Later instructions take precedence. Status of each item: PROGRESS.
    until its results are reviewed; preserve existing implementations and landmark schemas.
 3. Continue the downstream MVS pipeline; it must be testable on the **previously extracted** PSL/ArabSign/Isharah poses
    (compatible schema) before the improved datasets finish.
-4. `notebooks/validate_pose_extraction.ipynb`: configurable previous/improved roots for PSL, ArabSign, Isharah;
+4. `notebooks/pose_extraction/validate_pose_extraction.ipynb`: configurable previous/improved roots for PSL, ArabSign, Isharah;
    per-dataset and combined comparison; paired clip-level comparison, integrity, detection metrics, missing frames,
    anatomical consistency, temporal stability, hand identity, visual comparison, computational efficiency where the
    metadata allows; per-clip / per-signer / dataset CSV+JSON; detected vs recovered vs interpolated kept distinct;
    unavailable metrics are never fabricated.
-5. `notebooks/validate_training_pipeline.ipynb`: comprehensive preflight before full training.
+5. `notebooks/validation_before_mvs/validate_training_pipeline.ipynb`: comprehensive preflight before full training.
 6. Spatial encoder modular for later CTR-GCN integration.
 7. Priorities: correctness, reproducibility, Kaggle Save & Run All, automated tests, clear configuration, reliable
    checkpointing — over optional features.

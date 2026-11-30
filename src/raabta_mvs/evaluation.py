@@ -1,6 +1,6 @@
 """Evaluate a checkpoint on a split partition: recognition, closed-set sentence, Urdu text, robustness, computation.
 
-Pipeline position: scripts/evaluate_mvs.py and notebooks/evaluate_mvs.ipynb, after training.
+Pipeline position: scripts/evaluate_mvs.py and notebooks/evaluation/evaluate_mvs.ipynb, after training.
 
 Protocol: the checkpoint's own preprocessing, feature schema, normalisation statistics and vocabulary are used (never
 rebuilt). EVERY intended clip of the partition is evaluated: a clip whose extraction failed, is unreadable or violates
