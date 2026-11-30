@@ -19,4 +19,4 @@ The live record of runs and results is [EXPERIMENTS.md](../EXPERIMENTS.md). This
 | MVS-3_PSL_ISHARAH_PSL | `train_mvs.py --config configs/mvs_psl_transfer.yaml --override experiment.name=MVS-3_PSL_ISHARAH_PSL --override transfer.source_checkpoint_path=…/MVS-3_ISHARAH_INTERMEDIATE/checkpoints/best.pt` |
 
 Extraction comparisons E1–E5 (standard Holistic … improved recovery) need the frozen extraction to change and are on
-hold; today's comparison is previous vs improved (`validate_pose_extraction.ipynb`).
+hold; today's comparison is previous vs improved (`pose_extraction/validate_pose_extraction.ipynb`).

@@ -1,6 +1,6 @@
 """Run the extraction validation for any subset of PSL, ArabSign (arsl) and Isharah, one by one and combined.
 
-Pipeline position: notebooks/validate_pose_extraction.ipynb and scripts/compare_pose_extractions.py. See
+Pipeline position: notebooks/pose_extraction/validate_pose_extraction.ipynb and scripts/compare_pose_extractions.py. See
 pose_extraction_comparison.py for the metrics. Outputs (in specification.output_folder):
   <dataset>/<dataset>_per_clip.csv, _paired_per_clip.csv, _per_signer.csv, _paired_per_signer.csv, _dataset_level.csv,
   <dataset>/<dataset>_summary.json, <dataset>/integrity.json, <dataset>/visual_comparisons/*.png
