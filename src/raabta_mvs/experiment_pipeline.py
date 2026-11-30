@@ -206,6 +206,9 @@ def set_seeds(seed: int, deterministic: bool) -> None:
 def run_experiment(configuration: dict, resume_checkpoint_path: str | None = None, initialize_from_checkpoint_path: str | None = None,
                    session_deadline_at: float | None = None) -> dict:
     experiment, data_configuration = configuration["experiment"], configuration["data"]
+    deadline = session_deadline_at
+    if deadline is None and configuration["training"]["session_deadline_minutes"]:
+        deadline = time.time() + 60 * configuration["training"]["session_deadline_minutes"]
     set_seeds(experiment["seed"], experiment["deterministic"])
     device = select_device(configuration["training"]["device"])
     output_folder = Path(experiment["output_root"]) / experiment["name"]
@@ -218,6 +221,9 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     data = prepare_experiment_data(configuration, ("train", "validation"))
     schema_description = data.schema.describe()
     if resume is not None:
+        if (resume["metadata"]["split_manifest_hash"], resume["metadata"]["fold_index"]) != (
+                data.split_manifest["split_hash"], data_configuration["fold_index"]):
+            raise ExperimentDataError("resume requires the checkpoint's frozen split and fold.")
         vocabulary = GlossVocabulary.from_description(resume["metadata"]["vocabulary"])
         check_vocabulary_compatibility(build_vocabulary(data_configuration["dataset_name"], [e["gloss_sequence"] for e in data.training_entries]), vocabulary)
     else:
@@ -286,9 +292,6 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
               (resume is not None and mode in ("psl_transfer", "isharah_intermediate")) else build_scratch_phases(configuration["training"]))
     if initialize_from_checkpoint_path:
         metadata["initialized_from"] = {"path": initialize_from_checkpoint_path, "identity": compute_checkpoint_identity(initialize_from_checkpoint_path)}
-    deadline = session_deadline_at
-    if deadline is None and configuration["training"]["session_deadline_minutes"]:
-        deadline = time.time() + 60 * configuration["training"]["session_deadline_minutes"]
     LOGGER.info("%s: %d training clips, %d validation clips, %d features, %d classes, %d trainable parameters, device %s",
                 experiment["name"], len(training_entries), len(data.validation_entries), data.schema.dimension, vocabulary.size_including_blank,
                 metadata["trainable_parameters"], device)
