@@ -308,7 +308,7 @@ if RUN_UNIT_TESTS:
 if RUN_SYNTHETIC_SMOKE_TEST:
     import run_smoke_test
     for encoder in SYNTHETIC_ENCODERS:
-        smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test" / encoder, epochs=6, spatial_encoder=encoder, spatial_encoder="ctr_gcn", pose_visuals=False)
+        smoke = run_smoke_test.run_smoke_test(Path(OUTPUT_FOLDER) / "smoke_test" / encoder, epochs=6, spatial_encoder=encoder, pose_visuals=False)
         print(json.dumps(smoke, indent=1, ensure_ascii=False, default=str)[:3000])
         if (not smoke["preflight_passed"] or smoke["training"]["status"] != "completed"
                 or smoke["inference_status"] not in ("accepted", "rejected")):
