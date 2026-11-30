@@ -128,7 +128,7 @@ It checks that the earlier run used compatible Holistic and hand-recovery settin
 Tests: `python -m pytest -q -p no:cacheprovider`. The test photo `tests/data/person_upper_body.png` is scikit-image's public-domain astronaut image.
 | 0 | `pose_extraction.ipynb` (existing, unchanged) | frame/video datasets |
 | 1 | `validate_pose_extraction.ipynb` — previous vs improved, PSL / ArabSign / Isharah + combined | pose datasets (CPU) |
-| 2 | `prepare_mvs_dataset.ipynb` — manifest, annotation validation, sentence bank, split, feature cache | poses + verified annotations |
+| 2 | `validation_before_mvs/validate_isharah_before_mvs.ipynb` — pose integrity audit, annotation validation, manifest, sentence bank, frozen split, feature cache | poses + verified annotations |
 | 3 | `validate_training_pipeline.ipynb` — unit tests, synthetic smoke test, real-data preflight | step 2 output, GPU |
 | 4 | `train_psl_baseline.ipynb` — Experiment 1 (MVS-1_PSL_SCRATCH) | step 2 output, GPU |
 | 5 | `train_isharah_pretraining.ipynb` then `finetune_psl_transfer.ipynb` — Experiment 2 (and 3) | Isharah annotations |
