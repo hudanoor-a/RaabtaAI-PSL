@@ -344,8 +344,9 @@ for name, result in results.items():
     print(name, result["status"], result.get("error", ""))
 if all(result["status"] == "awaiting_poses" for result in results.values()):
     raise ValueError("Add at least one combined pose dataset and set its pose_roots.")
-if any(result["status"] == "failed" for result in results.values()):
-    raise RuntimeError("Review preparation_report.json and each dataset's integrity.json.")
+failures = [f"{name}: {result['error']}" for name, result in results.items() if result["status"] == "failed"]
+if failures:
+    raise RuntimeError("Dataset preparation failed.\\n" + "\\n".join(failures) + "\\nSee preparation_report.json and integrity.json.")
 '''),
         markdown('''
 Each prepared dataset folder contains its JSONL manifest, frozen split, readiness report and feature cache. PSL also has
