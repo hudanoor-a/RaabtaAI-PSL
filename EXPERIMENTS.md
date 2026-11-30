@@ -21,7 +21,7 @@ generated metrics files. Do not enter numbers that were not produced by a run.
 | ID | What | Config | Depends on |
 | --- | --- | --- | --- |
 | VAL-EXTRACT | previous vs improved extraction, PSL / ArabSign / Isharah + combined | `notebooks/pose_extraction/validate_pose_extraction.ipynb` | extracted datasets |
-| PREFLIGHT | training preflight on real data | `notebooks/validation_before_mvs/validate_training_pipeline.ipynb` | manifest, split, annotations |
+| PREFLIGHT | training preflight on real data | `notebooks/validation_before_mvs/validate_training_pipeline_on_isharah.ipynb` | manifest, split, annotations |
 | MVS-1_PSL_SCRATCH | PSL-only baseline, MVS-Core | `configs/mvs_training.yaml` | PREFLIGHT |
 | ISHARAH_PRETRAIN | Isharah supervised CTC pretraining | `configs/mvs_isharah_pretraining.yaml` | Isharah annotations |
 | MVS-2_ISHARAH_TO_PSL | encoder transfer + PSL fine-tune | `configs/mvs_psl_transfer.yaml` | ISHARAH_PRETRAIN |

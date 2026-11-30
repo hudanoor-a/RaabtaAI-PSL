@@ -129,7 +129,7 @@ Tests: `python -m pytest -q -p no:cacheprovider`. The test photo `tests/data/per
 | 0 | `pose_extraction.ipynb` (existing, unchanged) | frame/video datasets |
 | 1 | `pose_extraction/validate_pose_extraction.ipynb` — previous vs improved, PSL / ArabSign / Isharah + combined | pose datasets (CPU) |
 | 2 | `validation_before_mvs/validate_isharah_before_mvs.ipynb` — pose integrity audit, annotation validation, manifest, sentence bank, frozen split, feature cache | poses + verified annotations |
-| 3 | `validation_before_mvs/validate_training_pipeline.ipynb` — unit tests, synthetic smoke test, real-data preflight | step 2 output, GPU |
+| 3 | `validation_before_mvs/validate_training_pipeline_on_isharah.ipynb` — unit tests, synthetic smoke test, real-data preflight | step 2 output, GPU |
 | 4 | `training/train_psl_baseline.ipynb` — Experiment 1 (MVS-1_PSL_SCRATCH) | step 2 output, GPU |
 | 5 | `training/train_isharah_pretraining.ipynb` then `training/finetune_psl_transfer.ipynb` — Experiment 2 (and 3) | Isharah annotations |
 | 6 | `evaluation/evaluate_mvs.ipynb` — test evaluation (once) and experiment comparison | checkpoints |

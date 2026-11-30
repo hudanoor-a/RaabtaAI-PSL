@@ -15,7 +15,7 @@ instructions. Later instructions take precedence. Status of each item: PROGRESS.
    anatomical consistency, temporal stability, hand identity, visual comparison, computational efficiency where the
    metadata allows; per-clip / per-signer / dataset CSV+JSON; detected vs recovered vs interpolated kept distinct;
    unavailable metrics are never fabricated.
-5. `notebooks/validation_before_mvs/validate_training_pipeline.ipynb`: comprehensive preflight before full training.
+5. `notebooks/validation_before_mvs/validate_training_pipeline_on_isharah.ipynb`: comprehensive preflight before full training.
 6. Spatial encoder modular for later CTR-GCN integration.
 7. Priorities: correctness, reproducibility, Kaggle Save & Run All, automated tests, clear configuration, reliable
    checkpointing — over optional features.
