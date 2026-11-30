@@ -1,6 +1,6 @@
 """Preflight checks on the REAL configuration and data before a full training run.
 
-Pipeline position: notebooks/validation_before_mvs/validate_training_pipeline.ipynb and scripts/preflight_training.py, run before Save &
+Pipeline position: notebooks/validation_before_mvs/validate_training_pipeline_on_isharah.ipynb and scripts/preflight_training.py, run before Save &
 Run All of a training notebook. Each check records PASS, WARN or FAIL with details; a failing check does not hide the
 others (unless a later check depends on its output). Nothing here writes into the experiment folder that training
 will use: outputs go to <output_folder> (default <output_root>/<experiment>_preflight).
