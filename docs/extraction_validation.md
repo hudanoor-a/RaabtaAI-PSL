@@ -1,4 +1,4 @@
-# Extraction validation (`validate_pose_extraction.ipynb`, `scripts/compare_pose_extractions.py`)
+# Extraction validation (`pose_extraction/validate_pose_extraction.ipynb`, `scripts/compare_pose_extractions.py`)
 
 Compares a **previous** and an **improved** extraction for PSL, ArabSign (`arsl`) and Isharah, each separately and
 combined. Reads pose files only; the extraction is not run or changed. Either version may be missing (single-version

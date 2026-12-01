@@ -1,6 +1,6 @@
 """Validate extracted poses and compare a PREVIOUS extraction with an IMPROVED one (PSL, ArabSign, Isharah).
 
-Pipeline position: notebooks/validate_pose_extraction.ipynb and scripts/compare_pose_extractions.py. Reads
+Pipeline position: notebooks/pose_extraction/validate_pose_extraction.ipynb and scripts/compare_pose_extractions.py. Reads
 only extracted pose files (pose_loading.py); never runs or modifies the extraction. numpy (+ matplotlib for
 the optional figures).
 
