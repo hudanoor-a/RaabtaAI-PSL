@@ -1,6 +1,6 @@
 """End-to-end inference: a complete video or a pre-extracted pose file -> glosses -> verified Urdu sentence (or rejection).
 
-Pipeline position: scripts/run_inference.py, notebooks/inference_demo.ipynb and scripts/run_demo.py.
+Pipeline position: scripts/run_inference.py, notebooks/inference/inference_demo.ipynb and scripts/run_demo.py.
 
     pose file : read (no MediaPipe) -> checkpoint preprocessing -> RaabtaMVS -> greedy glosses -> CTC sentence-bank scoring
                 -> rejection decision -> Urdu text -> optional speech

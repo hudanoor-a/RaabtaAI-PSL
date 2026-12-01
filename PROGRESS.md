@@ -29,7 +29,7 @@ Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed
   calibration, metrics, evaluation, inference (pose file; video through the unchanged extraction CLI), optional TTS,
   training preflight.
 - 14 CLI scripts (all `--help` checked), 4 training configs + validation spec, templates.
-- 8 generated notebooks incl. `validate_pose_extraction.ipynb` and `validate_training_pipeline.ipynb`; every one was
+- 8 generated notebooks incl. `pose_extraction/validate_pose_extraction.ipynb` and `validation_before_mvs/validate_training_pipeline_on_isharah.ipynb`; every one was
   executed end to end headlessly on synthetic data (repository "attached" mode; clone mode not exercised locally).
 - Tests after merging `main`: **103 passed** (49 extraction tests from `main` + 54 MVS tests, including one that reads
   REAL output of the extraction).
@@ -40,10 +40,10 @@ Updated 2026-11-29. Branch `mvs-baseline` (from `faacf89`), committed and pushed
 
 1. On Kaggle: add the `github_token1` secret; for an exact rerun set `REPOSITORY_COMMIT` to the SHA a previous run
    printed (recorded in EXPERIMENTS.md).
-2. Run `validate_pose_extraction.ipynb` on previous vs improved PSL / ArabSign / Isharah (by Tuesday evening).
+2. Run `pose_extraction/validate_pose_extraction.ipynb` on previous vs improved PSL / ArabSign / Isharah (by Tuesday evening).
 3. Provide verified PSL annotations (sentence-level + any clip overrides) and the Urdu sentence bank; describe the
    Isharah annotation format (template in `templates/`).
-4. `validation_before_mvs/validate_isharah_before_mvs.ipynb` → `validate_training_pipeline.ipynb` on GPU → `train_psl_baseline.ipynb` (Tuesday night).
+4. `validation_before_mvs/validate_isharah_before_mvs.ipynb` → `validation_before_mvs/validate_training_pipeline_on_isharah.ipynb` on GPU → `training/train_psl_baseline.ipynb` (Tuesday night).
 5. Review the extraction results, then decide on `proposals/` (and the hand-recovery manual review sheet).
 
 ## Blocked / not verified

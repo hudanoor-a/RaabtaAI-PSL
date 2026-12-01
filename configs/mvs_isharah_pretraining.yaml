@@ -9,12 +9,16 @@ experiment:
 
 data:
   dataset_name: isharah
-  manifest_path: null            # PLACEHOLDER: Isharah manifest with annotations (via configs/isharah_annotation_mapping.yaml)
-  split_manifest_path: null      # PLACEHOLDER: signer-independent Isharah train/validation split
+  manifest_path: null            # prepared Isharah manifest with verified gloss annotations
+  split_manifest_path: null      # frozen signer-independent Isharah split
   feature_schema: mvs_core       # MUST equal the PSL target's feature schema for encoder transfer
   cache_folder: /kaggle/working/raabta_mvs/cache
 
+model:
+  spatial_encoder: ctr_gcn
+
 training:
+  device: cuda
   maximum_epochs: 60
   learning_rate: 0.0003
   weight_decay: 0.0001
