@@ -125,13 +125,19 @@ def describe_unseen_sentence_glosses(entries: list[dict], clips: dict) -> dict:
 
 def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str, seed: int, fold_count: int = 4,
                           validation_signers: int | None = None, test_signers: int | None = None,
-                          held_out_sentence_fraction: float = 0.2) -> dict:
+                          held_out_sentence_fraction: float = 0.2, *, signer_partitions: dict | None = None) -> dict:
     """Entries = dataset manifest entries of ONE dataset (every intended clip, failed ones included)."""
     entries = [entry for entry in entries if entry["dataset_name"] == dataset_name]
     if not entries:
         raise SplitError(f"no manifest entries for dataset {dataset_name}.")
     held_out = choose_held_out_sentences(entries, seed, held_out_sentence_fraction) if protocol in ("unseen_sentence", "unseen_signer_and_sentence") else None
-    if protocol == "grouped_cross_validation":
+    if signer_partitions is not None:
+        if (protocol != "signer_independent" or set(signer_partitions) != set(PARTITIONS)
+                or any(not signers for signers in signer_partitions.values())
+                or set().union(*signer_partitions.values()) != {entry["signer_id"] for entry in entries}):
+            raise SplitError("Explicit signer partitions must assign every signer to a nonempty train, validation or test split.")
+        partitions = [{name: sorted(signers) for name, signers in signer_partitions.items()} | {"fold_index": 0}]
+    elif protocol == "grouped_cross_validation":
         partitions = build_cross_validation_folds(entries, seed, fold_count, validation_signers or 2)
     elif protocol == "unseen_sentence":
         signers = sorted({entry["signer_id"] for entry in entries})

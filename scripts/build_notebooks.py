@@ -80,7 +80,7 @@ for item in describe_attached_inputs():
     print(f"  {item['folder']}: {item['files']}")
 '''
 
-VERIFICATION_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"validate-data-before-mvs"')
+MAIN_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"')
 ISHARAH_PREVIOUS_MANIFEST = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
 ISHARAH_FROZEN_SPLIT = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
 
@@ -209,11 +209,12 @@ CPU is enough. Attach the private combined pose version for each dataset you hav
 
 Supply verified annotations as UTF-8 CSV/TSV/JSONL, or for Isharah and ArabSign supply a YAML column mapping based on templates/isharah_annotation_mapping.TEMPLATE.yaml. The mapping's path is absolute or relative to the YAML file. Canonical ArabSign rows use dataset_name=arsl. PSL needs verified sentence-level glosses and Urdu. An optional expected_inventory CSV based on templates/dataset_manifest.TEMPLATE.csv identifies missing clips with no pose or extraction record. Set pose_source_index to the packaging run's pose_sources.csv if you have it, to check that every packaged pose made it into the Kaggle attachment. A pose-only run still produces an integrity audit and manifest.
 '''),
+        markdown("For PSL, attach the reviewed baseline `psl_manifest_with_poses.csv` and set `DATASETS['psl']['baseline_manifest']` to its path to import annotations and the signer split. Leave `annotations` empty and clear the Isharah pose roots for a PSL-only run."),
         markdown("## Settings"),
-        code(VERIFICATION_REPOSITORY_SETTINGS + '''
+        code(MAIN_REPOSITORY_SETTINGS + '''
 DATASETS = {
     "isharah": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
-    "psl": {"pose_roots": [], "input_version": None, "annotations": []},
+    "psl": {"pose_roots": [], "input_version": None, "annotations": [], "baseline_manifest": None},
     "arsl": {"pose_roots": [], "input_version": None, "annotation_mapping": None},
 }
 DATASETS["isharah"]["pose_roots"] = ["/kaggle/input/datasets/hudanahmad/isharah/isharah"]
@@ -272,7 +273,7 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"') + f'''
+        code(MAIN_REPOSITORY_SETTINGS + f'''
 DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
 MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST)}
 SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT)}
@@ -375,10 +376,8 @@ in `training/train_psl_baseline.ipynb`. Start Task 8 when `verification.json` re
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str) -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
     repository_settings = REPOSITORY_SETTINGS
-    if is_isharah_pretraining:
-        repository_settings = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"')
-    elif mode == "psl_scratch":
-        repository_settings = VERIFICATION_REPOSITORY_SETTINGS
+    if mode in ("isharah_pretraining", "psl_scratch"):
+        repository_settings = MAIN_REPOSITORY_SETTINGS
     isharah_input_guard = '''
 # Compare the original manifest paths before any mount remapping.
 from raabta_mvs.dataset_manifest import compute_manifest_hash, load_manifest
@@ -389,7 +388,7 @@ if compute_manifest_hash(entries) != EXPECTED_MANIFEST_HASH or split["split_hash
     raise ValueError("Attach the same Isharah manifest and frozen split used for preflight.")
 del entries, split
 ''' if is_isharah_pretraining else ""
-    isharah_resume = '''
+    restore_resume_artifacts = '''
 if RESUME_CHECKPOINT_PATH:
     import shutil
     checkpoint = Path(RESUME_CHECKPOINT_PATH)
@@ -402,7 +401,7 @@ if RESUME_CHECKPOINT_PATH:
         EXPERIMENT_FOLDER.mkdir(parents=True, exist_ok=True)
         shutil.copytree(checkpoint.parent, EXPERIMENT_FOLDER / "checkpoints")
         shutil.copytree(previous_folder / "logs", EXPERIMENT_FOLDER / "logs")
-''' if is_isharah_pretraining else ""
+''' if mode in ("isharah_pretraining", "psl_scratch") else ""
     return notebook([
         markdown(f"# {title}\n\n{description}\n\n" + '''
 Training uses a GPU accelerator (Settings → Accelerator). Without a GPU only `SMOKE_TEST = True` runs (tiny, CPU).
@@ -484,7 +483,7 @@ print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1
         code('''
 from raabta_mvs.experiment_pipeline import run_experiment
 EXPERIMENT_FOLDER = Path(OUTPUT_ROOT) / EXPERIMENT_NAME
-''' + isharah_resume + '''
+''' + restore_resume_artifacts + '''
 result = run_experiment(configuration, resume_checkpoint_path=RESUME_CHECKPOINT_PATH, session_deadline_at=SESSION_DEADLINE_AT)
 print(json.dumps(result["summary"], indent=1))
 '''),
