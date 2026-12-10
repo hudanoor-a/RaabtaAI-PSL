@@ -81,6 +81,18 @@ for item in describe_attached_inputs():
 '''
 
 MAIN_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"')
+PSL_LATEST_SETTINGS = '\n'.join(line for line in MAIN_REPOSITORY_SETTINGS.splitlines()
+                                if not line.startswith("REPOSITORY_COMMIT")).replace(
+    '        # used only when REPOSITORY_COMMIT is None', ''
+) + '\n'
+PSL_LATEST_BOOTSTRAP = BOOTSTRAP.replace(
+    '    repository = Path("/tmp/RaabtaAI-PSL")',
+    '    from tempfile import mkdtemp\n    repository = Path(mkdtemp(prefix="raabta-psl-")) / "repo"',
+).replace('target = REPOSITORY_COMMIT or subprocess.run', 'target = subprocess.run')
+RESTORE_PSL_ARCHIVE = '''
+from psl_baseline_inputs import restore_psl_archive_if_needed
+restore_psl_archive_if_needed(MANIFEST_PATH)
+'''
 ISHARAH_PREVIOUS_MANIFEST = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
 ISHARAH_FROZEN_SPLIT = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
 
@@ -264,36 +276,22 @@ def build_prepare_psl() -> dict:
     return notebook([
         markdown("""# Prepare PSL data for RaabtaAI
 
-Use a CPU session. Add these saved notebook outputs, then copy the mounted paths from Kaggle's Input pane.
+Use a CPU session and attach the saved MSKA `mska-psl-dataset-restructuring` output (or its
+published pose dataset) and CoSign `cosign_psl_01_input_audit` output. The notebook finds the poses,
+`pose_sources.csv` when present, and the audited CoSign manifest automatically. The equivalent
+Conformer/MSLR manifest also works. Attach one baseline manifest source.
+For subsequent preparations, attach the saved PSL prep output to reuse its frozen split.
 
-* **MSKA `mska-psl-dataset-restructuring`:** set `POSE_ROOT` to the output's `psl_pose_release/psl`
-  directory containing the per-take `(T, 1662)` arrays. Set `POSE_SOURCE_INDEX_PATH` to the sibling
-  `psl_pose_release/pose_sources.csv` for a packaging check.
-* **CoSign `cosign_psl_01_input_audit`:** set `BASELINE_MANIFEST_PATH` to its
-  `cosign_psl_inputs/psl_manifest.csv`. This is the audited copy of the input manifest.
-  The identical CSV-format `psl_manifest_with_poses.txt` from the saved Conformer/MSLR run also works.
-
-`POSE_DATASET_VERSION` records the version of the attached pose input for reproducibility. For notebook
-output, enter the saved notebook version label, such as `"mska-psl-dataset-restructuring v3"` if the
-attached version really is v3. For a Kaggle dataset attachment, enter its dataset version instead."""),
-        code(MAIN_REPOSITORY_SETTINGS + '''
-POSE_ROOT = None                        # mounted directory containing the PSL signer folders
-POSE_DATASET_VERSION = None             # attached pose notebook version or Kaggle dataset version
-BASELINE_MANIFEST_PATH = None           # mounted CoSign psl_manifest.csv or equivalent baseline manifest
-POSE_SOURCE_INDEX_PATH = None           # optional pose_sources.csv from the same pose package
-FROZEN_SPLIT_PATH = None                # reuse the saved PSL split on subsequent preparations
-OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data/psl"
-'''),
-        code(BOOTSTRAP),
+The notebook checks out the latest `main` and prints the SHA it used."""),
+        code(PSL_LATEST_SETTINGS),
+        code(PSL_LATEST_BOOTSTRAP),
         code('''
+from psl_baseline_inputs import discover_psl_preparation_inputs
 from prepare_verified_mvs_data import prepare_dataset
 
-if not POSE_ROOT or POSE_DATASET_VERSION is None or not BASELINE_MANIFEST_PATH:
-    raise ValueError("Set POSE_ROOT, POSE_DATASET_VERSION and BASELINE_MANIFEST_PATH.")
-settings = {"pose_roots": [POSE_ROOT], "input_version": POSE_DATASET_VERSION,
-            "baseline_manifest": BASELINE_MANIFEST_PATH, "pose_source_index": POSE_SOURCE_INDEX_PATH,
-            "frozen_split": FROZEN_SPLIT_PATH}
-output = Path(OUTPUT_FOLDER)
+settings = discover_psl_preparation_inputs()
+print(json.dumps(settings, indent=2))
+output = Path("/kaggle/working/raabta_mvs_data/psl")
 result = prepare_dataset("psl", settings, REPOSITORY, output, COMMIT)
 if result["status"] != "prepared":
     raise RuntimeError(f"PSL preparation status: {result['status']}. Review {output / 'integrity.json'}.")
@@ -302,8 +300,7 @@ print("Training inputs:", *(str(output / name) for name in
       ("psl_previous.jsonl", "psl_signer_independent.json", "psl_sentence_bank.jsonl")), sep="\\n")
 '''),
         markdown("""Save & Run All. Check `integrity.json` and `readiness.json`. Attach the saved output and the
-same raw pose package in `preflight_psl_training.ipynb`. Reuse `psl_signer_independent.json`
-as `FROZEN_SPLIT_PATH` on subsequent preparations."""),
+same pose package in `preflight_psl_training.ipynb`."""),
     ])
 
 
@@ -338,7 +335,7 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(MAIN_REPOSITORY_SETTINGS + "\n" + dataset_settings.lstrip("\n") + '''RUN_UNIT_TESTS = True
+        code((PSL_LATEST_SETTINGS if psl_only else MAIN_REPOSITORY_SETTINGS) + "\n" + dataset_settings.lstrip("\n") + '''RUN_UNIT_TESTS = True
 RUN_SYNTHETIC_SMOKE_TEST = True
 POSE_PATH_REMAPPING = {}
 FEATURE_SCHEMA = "mvs_core"
@@ -350,7 +347,7 @@ SESSION_BUDGET_HOURS = 11.5
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_preflight"
 '''),
         markdown("## 2. Environment"),
-        code(BOOTSTRAP + '''
+        code((PSL_LATEST_BOOTSTRAP if psl_only else BOOTSTRAP) + '''
 import torch
 print("torch", torch.__version__, "| CUDA", torch.cuda.is_available(), "|", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "no GPU")
 if not torch.cuda.is_available():
@@ -389,7 +386,7 @@ if OVERFIT_CLIPS < 1 or OVERFIT_STEPS < 2:
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH})
 if problems:
     raise FileNotFoundError("\\n".join(problems))
-config_file = ''' + config_expression + '''
+''' + (RESTORE_PSL_ARCHIVE if psl_only else "") + '''config_file = ''' + config_expression + '''
 overrides = [f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}",
              f"data.feature_schema={FEATURE_SCHEMA}", f"data.batch_size={BATCH_SIZE}", f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}",
              f"data.cache_folder={OUTPUT_FOLDER}/cache", f"experiment.output_root={OUTPUT_FOLDER}"]
@@ -420,14 +417,19 @@ if not passed:
     raise RuntimeError("preflight FAILED: fix the failing checks before full training")
 print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 '''),
-        markdown(f'''
+        markdown(("""## Result and next step
+
+Review `real_data/preflight_report.json` and the SHA printed by the notebook. Once
+`verification.json` reports `task_8_ready: true`, use the same inputs and settings in
+`training/train_psl_from_scratch.ipynb`. Rerun preflight if `main` changes the training pipeline.
+""" if psl_only else f'''
 ## Fix and rerun
 
 Use the failing cell log and `real_data/preflight_report.json` to fix the repository through Codex. Review and merge
 the fixes into `main`, rerun this notebook with `REPOSITORY_COMMIT` set to that full main SHA, and record the SHA, frozen
 split hash and input versions. Use that verified SHA and the same PSL inputs, batch size, feature schema and model overrides
 in `training/{training_notebook}`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
-''' + "\n" + SAVE_AND_RESUME),
+''') + "\n" + SAVE_AND_RESUME),
     ])
 
 
@@ -437,6 +439,8 @@ def build_training_notebook(title: str, description: str, mode: str, experiment:
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
         repository_settings = MAIN_REPOSITORY_SETTINGS
+    if psl_only:
+        repository_settings = PSL_LATEST_SETTINGS
     mode_comment = "" if psl_only else "                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate"
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
@@ -503,7 +507,7 @@ EXPECTED_MANIFEST_HASH = "4e1617213a7c0b1451fc6bf50323cbd0a2cdbf5cd9ef785da065c0
 EXPECTED_SPLIT_HASH = "c2f67bb2832c95b8d2f05e1a6709c9dcfb481d16f0a460385200177c72f77f99"
 ''' if is_isharah_pretraining else "")),
         markdown("## 2. Environment"),
-        code(BOOTSTRAP + '''
+        code((PSL_LATEST_BOOTSTRAP if psl_only else BOOTSTRAP) + '''
 import torch
 GPU = torch.cuda.is_available()
 print("torch", torch.__version__, "| GPU:", torch.cuda.get_device_name(0) if GPU else "none")
@@ -519,7 +523,7 @@ if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH''' + sentence_bank_required + f'
     problems.append("{required_inputs} are required ({prep_notebook})")''' + transfer_guard + '''
 if problems:
     raise ValueError("\\n".join(problems))
-''' + isharah_input_guard + '''
+''' + isharah_input_guard + (RESTORE_PSL_ARCHIVE if psl_only else "") + '''
 SESSION_DEADLINE_AT = NOTEBOOK_STARTED_AT + (SESSION_LIMIT_HOURS * 60 - SHUTDOWN_RESERVE_MINUTES) * 60
 if SESSION_DEADLINE_AT <= time.time():
     raise ValueError("No training time remains after reserving shutdown time.")
