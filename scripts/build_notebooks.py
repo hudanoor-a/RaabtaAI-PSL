@@ -264,14 +264,22 @@ def build_prepare_psl() -> dict:
     return notebook([
         markdown("""# Prepare PSL data for RaabtaAI
 
-Use a CPU session. Attach the matching previous PSL raw pose package and the reviewed
-`psl_manifest_with_poses.csv`. Set the paths below from Kaggle's Input pane. The CSV supplies
-glosses, Urdu text and signer assignments. The pose package must contain the matching per-take
-`(T, 1662)` arrays. Optionally point to its `pose_sources.csv` for an additional inventory check."""),
+Use a CPU session. Add these saved notebook outputs, then copy the mounted paths from Kaggle's Input pane.
+
+* **MSKA `mska-psl-dataset-restructuring`:** set `POSE_ROOT` to the output's `psl_pose_release/psl`
+  directory containing the per-take `(T, 1662)` arrays. Set `POSE_SOURCE_INDEX_PATH` to the sibling
+  `psl_pose_release/pose_sources.csv` for a packaging check.
+* **CoSign `cosign_psl_01_input_audit`:** set `BASELINE_MANIFEST_PATH` to its
+  `cosign_psl_inputs/psl_manifest.csv`. This is the audited copy of the input manifest.
+  The identical CSV-format `psl_manifest_with_poses.txt` from the saved Conformer/MSLR run also works.
+
+`POSE_DATASET_VERSION` records the version of the attached pose input for reproducibility. For notebook
+output, enter the saved notebook version label, such as `"mska-psl-dataset-restructuring v3"` if the
+attached version really is v3. For a Kaggle dataset attachment, enter its dataset version instead."""),
         code(MAIN_REPOSITORY_SETTINGS + '''
 POSE_ROOT = None                        # mounted directory containing the PSL signer folders
-POSE_DATASET_VERSION = None             # record the attached dataset version
-BASELINE_MANIFEST_PATH = None           # mounted CoSign psl_manifest_with_poses.csv
+POSE_DATASET_VERSION = None             # attached pose notebook version or Kaggle dataset version
+BASELINE_MANIFEST_PATH = None           # mounted CoSign psl_manifest.csv or equivalent baseline manifest
 POSE_SOURCE_INDEX_PATH = None           # optional pose_sources.csv from the same pose package
 FROZEN_SPLIT_PATH = None                # reuse the saved PSL split on subsequent preparations
 OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data/psl"
