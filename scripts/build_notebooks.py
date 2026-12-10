@@ -260,11 +260,68 @@ extraction versions so the split can be reused byte for byte. Review known extra
     ])
 
 
-def build_validate_training() -> dict:
+def build_prepare_psl() -> dict:
     return notebook([
-        markdown('''
-# Validate the training pipeline before full training (preflight)
+        markdown("""# Prepare PSL data for RaabtaAI
 
+Use a CPU session. Attach the matching previous PSL raw pose package and the reviewed
+`psl_manifest_with_poses.csv`. Set the paths below from Kaggle's Input pane. The CSV supplies
+glosses, Urdu text and signer assignments. The pose package must contain the matching per-take
+`(T, 1662)` arrays. Optionally point to its `pose_sources.csv` for an additional inventory check."""),
+        code(MAIN_REPOSITORY_SETTINGS + '''
+POSE_ROOT = None                        # mounted directory containing the PSL signer folders
+POSE_DATASET_VERSION = None             # record the attached dataset version
+BASELINE_MANIFEST_PATH = None           # mounted CoSign psl_manifest_with_poses.csv
+POSE_SOURCE_INDEX_PATH = None           # optional pose_sources.csv from the same pose package
+FROZEN_SPLIT_PATH = None                # reuse the saved PSL split on subsequent preparations
+OUTPUT_FOLDER = "/kaggle/working/raabta_mvs_data/psl"
+'''),
+        code(BOOTSTRAP),
+        code('''
+from prepare_verified_mvs_data import prepare_dataset
+
+if not POSE_ROOT or POSE_DATASET_VERSION is None or not BASELINE_MANIFEST_PATH:
+    raise ValueError("Set POSE_ROOT, POSE_DATASET_VERSION and BASELINE_MANIFEST_PATH.")
+settings = {"pose_roots": [POSE_ROOT], "input_version": POSE_DATASET_VERSION,
+            "baseline_manifest": BASELINE_MANIFEST_PATH, "pose_source_index": POSE_SOURCE_INDEX_PATH,
+            "frozen_split": FROZEN_SPLIT_PATH}
+output = Path(OUTPUT_FOLDER)
+result = prepare_dataset("psl", settings, REPOSITORY, output, COMMIT)
+if result["status"] != "prepared":
+    raise RuntimeError(f"PSL preparation status: {result['status']}. Review {output / 'integrity.json'}.")
+print("PSL prepared", result["split_signers"], result["split_hash"])
+print("Training inputs:", *(str(output / name) for name in
+      ("psl_previous.jsonl", "psl_signer_independent.json", "psl_sentence_bank.jsonl")), sep="\\n")
+'''),
+        markdown("""Save & Run All. Check `integrity.json` and `readiness.json`. Attach the saved output and the
+same raw pose package in `preflight_psl_training.ipynb`. Reuse `psl_signer_independent.json`
+as `FROZEN_SPLIT_PATH` on subsequent preparations."""),
+    ])
+
+
+def build_validate_training(psl_only: bool = False) -> dict:
+    dataset_settings = '''
+DATASET = "psl"
+MANIFEST_PATH = None                    # psl_previous.jsonl from prepare_psl_training_data.ipynb
+SPLIT_MANIFEST_PATH = None               # psl_signer_independent.json
+SENTENCE_BANK_PATH = None                # psl_sentence_bank.jsonl
+''' if psl_only else f'''DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
+MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST)}
+SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT)}
+SENTENCE_BANK_PATH = None
+'''
+    dataset_guard = '' if psl_only else '''if DATASET not in ("psl", "isharah"):
+    raise ValueError("Choose psl or isharah.")
+'''
+    config_expression = ('"configs/mvs_training.yaml"' if psl_only else
+                         '"configs/mvs_training.yaml" if DATASET == "psl" else "configs/mvs_isharah_pretraining.yaml"')
+    training_notebook = "train_psl_from_scratch.ipynb" if psl_only else "train_psl_baseline.ipynb"
+    return notebook([
+        markdown(('''
+# PSL GPU training preflight
+''' if psl_only else '''
+# Validate the training pipeline before full training (preflight)
+''') + '''
 Run this on the SAME accelerator and data as the training notebook. It runs (1) the repository's unit tests, (2) the
 synthetic end-to-end smoke test (implementation check only), and (3) preflight checks on the REAL configuration and data:
 environment and GPU, manifest/split leakage, data readiness and exclusions, vocabulary and OOV, CTC feasibility after the
@@ -273,14 +330,9 @@ clips, checkpoint save/load, an epoch-time estimate and the sentence bank. The n
 so a Save & Run All shows the problem.
 '''),
         markdown("## 1. Settings"),
-        code(MAIN_REPOSITORY_SETTINGS + f'''
-DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
-MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST)}
-SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT)}
-SENTENCE_BANK_PATH = None
-RUN_UNIT_TESTS = True
+        code(MAIN_REPOSITORY_SETTINGS + "\n" + dataset_settings.lstrip("\n") + '''RUN_UNIT_TESTS = True
 RUN_SYNTHETIC_SMOKE_TEST = True
-POSE_PATH_REMAPPING = {{}}
+POSE_PATH_REMAPPING = {}
 FEATURE_SCHEMA = "mvs_core"
 BATCH_SIZE = 16
 EXTRA_OVERRIDES = []                        # e.g. ["model.temporal_strides=[1,1]"]
@@ -322,16 +374,14 @@ if RUN_SYNTHETIC_SMOKE_TEST:
 from raabta_mvs.configuration import load_training_configuration
 from raabta_mvs.configuration import save_configuration
 from raabta_mvs.training_preflight import run_preflight
-if DATASET not in ("psl", "isharah"):
-    raise ValueError("Choose psl or isharah.")
-if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH or (DATASET == "psl" and not SENTENCE_BANK_PATH):
+''' + dataset_guard + '''if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH or (DATASET == "psl" and not SENTENCE_BANK_PATH):
     raise ValueError("Set the prepared manifest and frozen split, plus the verified sentence bank for PSL.")
 if OVERFIT_CLIPS < 1 or OVERFIT_STEPS < 2:
     raise ValueError("Choose at least one overfit clip and at least two steps.")
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH})
 if problems:
     raise FileNotFoundError("\\n".join(problems))
-config_file = "configs/mvs_training.yaml" if DATASET == "psl" else "configs/mvs_isharah_pretraining.yaml"
+config_file = ''' + config_expression + '''
 overrides = [f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}",
              f"data.feature_schema={FEATURE_SCHEMA}", f"data.batch_size={BATCH_SIZE}", f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}",
              f"data.cache_folder={OUTPUT_FOLDER}/cache", f"experiment.output_root={OUTPUT_FOLDER}"]
@@ -362,22 +412,30 @@ if not passed:
     raise RuntimeError("preflight FAILED: fix the failing checks before full training")
 print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 '''),
-        markdown('''
+        markdown(f'''
 ## Fix and rerun
 
 Use the failing cell log and `real_data/preflight_report.json` to fix the repository through Codex. Review and merge
 the fixes into `main`, rerun this notebook with `REPOSITORY_COMMIT` set to that full main SHA, and record the SHA, frozen
 split hash and input versions. Use that verified SHA and the same PSL inputs, batch size, feature schema and model overrides
-in `training/train_psl_baseline.ipynb`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
+in `training/{training_notebook}`. Start Task 8 when `verification.json` reports `task_8_ready: true` and you have reviewed warnings.
 ''' + "\n" + SAVE_AND_RESUME),
     ])
 
 
-def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str) -> dict:
+def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str,
+                            psl_only: bool = False) -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
         repository_settings = MAIN_REPOSITORY_SETTINGS
+    mode_comment = "" if psl_only else "                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate"
+    prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
+    required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
+    sentence_bank_required = " or not SENTENCE_BANK_PATH" if psl_only else ""
+    transfer_guard = "" if psl_only else '''
+if TRAINING_MODE in ("psl_transfer", "isharah_intermediate") and not (SOURCE_CHECKPOINT_PATH or RESUME_CHECKPOINT_PATH):
+    problems.append(f"{TRAINING_MODE} needs SOURCE_CHECKPOINT_PATH")'''
     isharah_input_guard = '''
 # Compare the original manifest paths before any mount remapping.
 from raabta_mvs.dataset_manifest import compute_manifest_hash, load_manifest
@@ -411,7 +469,7 @@ Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEAD
         markdown("## 1. Settings"),
         code(repository_settings + f'''
 EXPERIMENT_NAME = "{experiment}"
-TRAINING_MODE = "{mode}"                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate
+TRAINING_MODE = "{mode}"{mode_comment}
 CONFIG_FILE = "{config_file}"
 MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST) if is_isharah_pretraining else "None"}
 SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT) if is_isharah_pretraining else "None"}
@@ -449,10 +507,8 @@ if not GPU and not SMOKE_TEST:
 from raabta_mvs.configuration import load_training_configuration, save_configuration
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH,
                               "SOURCE_CHECKPOINT_PATH": SOURCE_CHECKPOINT_PATH, "RESUME_CHECKPOINT_PATH": RESUME_CHECKPOINT_PATH})
-if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH:
-    problems.append("MANIFEST_PATH and SPLIT_MANIFEST_PATH are required (validate_isharah_before_mvs.ipynb)")
-if TRAINING_MODE in ("psl_transfer", "isharah_intermediate") and not (SOURCE_CHECKPOINT_PATH or RESUME_CHECKPOINT_PATH):
-    problems.append(f"{TRAINING_MODE} needs SOURCE_CHECKPOINT_PATH")
+if not MANIFEST_PATH or not SPLIT_MANIFEST_PATH''' + sentence_bank_required + f''':
+    problems.append("{required_inputs} are required ({prep_notebook})")''' + transfer_guard + '''
 if problems:
     raise ValueError("\\n".join(problems))
 ''' + isharah_input_guard + '''
@@ -647,6 +703,11 @@ NOTEBOOKS = {
     "pose_extraction/validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
     "validation_before_mvs/validate_training_pipeline_on_isharah.ipynb": build_validate_training,
+    "validation_before_mvs/prepare_psl_training_data.ipynb": build_prepare_psl,
+    "validation_before_mvs/preflight_psl_training.ipynb": lambda: build_validate_training(psl_only=True),
+    "training/train_psl_from_scratch.ipynb": lambda: build_training_notebook(
+        "Train RaabtaAI on PSL from scratch", "Attach the previous PSL poses and the prepared PSL manifest, frozen split and sentence bank. Use the same commit and settings as the PSL GPU preflight.",
+        "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training", psl_only=True),
     "training/train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "not used in this mode"),
