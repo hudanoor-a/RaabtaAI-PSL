@@ -1,10 +1,11 @@
 """Read the take-level PSL baseline CSV as MVS annotations and signer assignments."""
 
+import csv
 import re
 from pathlib import Path, PurePosixPath
 
 from build_dataset_manifest import IDENTIFIER_WIDTHS
-from raabta_mvs.annotation_loading import load_annotation_rows, read_rows
+from raabta_mvs.annotation_loading import load_annotation_rows
 from raabta_mvs.pose_loading import DEFAULT_IDENTITY_PATTERNS, format_clip_identifier, parse_identity
 
 BASELINE_PARTITIONS = {"train": "train", "dev": "validation", "test": "test"}
@@ -23,7 +24,10 @@ def load_psl_baseline_manifest(path):
     path = Path(path)
     sentences, clips, signer_owner = {}, {}, {}
     signer_partitions = {name: set() for name in BASELINE_PARTITIONS.values()}
-    for number, row in enumerate(read_rows(path), start=2):
+    # The saved Conformer/MSLR output uses a .txt extension for the same CSV.
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    for number, row in enumerate(rows, start=2):
         where = f"{path.name} row {number}"
         signer_match = re.fullmatch(r"signer(\d+)", row.get("signer_id") or "")
         sentence_match = re.fullmatch(r"sentence(\d+)", row.get("sentence_id") or "")
