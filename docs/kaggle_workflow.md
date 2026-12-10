@@ -33,15 +33,19 @@ forward the checkpoint directory and logs. Use `best.pt` for downstream evaluati
 
 ### Data preparation and PSL qualification
 
-Import `notebooks/validation_before_mvs/validate_isharah_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and set `REPOSITORY_COMMIT` to the full SHA of the verification branch. Enable the secret in each notebook that uses GitHub. The attached-code option uses a private Kaggle dataset containing the repository tree and `REPOSITORY_SOURCE = "attached"`.
+Import `notebooks/validation_before_mvs/validate_isharah_before_mvs.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and pin the full `main` SHA containing the PSL importer in `REPOSITORY_COMMIT`. Use that SHA for preflight and training.
+
+For the PSL scratch comparison, attach the preserved raw PSL pose dataset with one `(T, 1662)` array per take and the reviewed CoSign `psl_manifest_with_poses.csv`. Set `DATASETS["psl"]["pose_roots"]`, `input_version`, and `baseline_manifest`, and set Isharah's pose roots to `[]`. Optionally set `pose_source_index` to the matching `pose_sources.csv`. The importer checks the clip inventory and reuses the baseline signer assignments. The published inputs for the next stage are the prepared manifest, frozen split and Urdu sentence bank under `raabta_mvs_data/psl/`. Use the existing `frozen_split` setting for subsequent preparations with the same clip inventory.
+
+Keep any baseline-specific landmark tensors, token IDs, standardization and temporal crops in those baseline runs. RaabtaAI derives its features, masks, vocabulary and training-only standardization from the raw poses and gloss strings. Use the packaged source index to trace take identities across models.
 
 | Run | Attach | Settings |
 | --- | --- | --- |
 | Data prep now | Combined Isharah pose dataset. For supervised prep, also attach verified gloss annotations and their YAML mapping, or canonical annotations. | Set `DATASETS["isharah"]["pose_roots"]` to the mounted pose directory and `input_version` to the Kaggle version. Set `annotation_mapping` to the YAML path or `annotations` to a list of canonical files. Leave PSL and `arsl` roots empty. |
-| Data prep when PSL arrives | Combined PSL pose dataset and verified PSL sentence annotations with gloss sequences and Urdu. Add a verified clip override file if needed. | Set the PSL pose root, input version and `annotations`. ArabSign can run whenever its combined poses and annotations are available. Use `arsl` as its key and canonical annotation dataset name. |
+| PSL data prep | Previous PSL raw poses and the reviewed baseline CSV, or canonical PSL annotations with the existing frozen split. | Set the PSL pose root, input version and `baseline_manifest` or `annotations`. |
 | GPU verification | Saved data prep output and the **same version** of the corresponding combined pose dataset. | Open `validation_before_mvs/validate_training_pipeline_on_isharah.ipynb`, select GPU, and set `DATASET = "isharah"` for the first pass. Set `MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_previous.jsonl` and `SPLIT_MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_signer_independent.json`. Leave `SENTENCE_BANK_PATH = None`. |
 | PSL GPU verification | Saved PSL prep output and the same PSL poses. | Set `DATASET = "psl"`. Use `…/raabta_mvs_data/psl/psl_previous.jsonl`, `…/raabta_mvs_data/psl/psl_signer_independent.json`, and `…/raabta_mvs_data/psl/psl_sentence_bank.jsonl`. |
-| Task 8 training | Same prepared PSL output and poses. | In `training/train_psl_baseline.ipynb`, use the verified full `main` SHA, PSL paths, GPU, and the verified feature schema, batch size and overrides. Keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. |
+| Task 8 training | Same prepared PSL output and poses. | In `training/train_psl_baseline.ipynb`, pin the same full `main` SHA, use the preflight paths and settings, and keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. Leave both checkpoint inputs empty for scratch training. |
 
 Use the actual paths shown in Kaggle's Input pane. The `raabta_mvs_data` directory may be at the mount root or below it depending on how you attached the output. If the pose mount differs between notebooks, use `POSE_PATH_REMAPPING` in verification and training. Both notebooks build their own writable caches from the attached poses.
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from build_dataset_manifest import IDENTIFIER_WIDTHS
+from psl_baseline_inputs import load_psl_baseline_manifest, psl_clip_identity
 from raabta_mvs.annotation_loading import (
     MissingAnnotationError, build_sentence_bank, find_unknown_override_clips, load_annotations,
     load_isharah_annotations, save_sentence_bank,
@@ -47,6 +48,9 @@ def run_stages(name, settings, repository, output, audit):
     frozen = settings.get("frozen_split") or (split_path if split_path.exists() else None)
     audit["stage"] = "input_preflight"
     annotations, split = preflight_inputs(name, settings, frozen)
+    baseline_clips, baseline_signers = None, None
+    if baseline_manifest := settings.get("baseline_manifest"):
+        annotations, baseline_clips, baseline_signers = load_psl_baseline_manifest(baseline_manifest)
 
     audit["stage"] = "pose_inventory"
     records, problems = discover_pose_clips(roots, name, label, settings.get("clip_name_pattern"), IDENTIFIER_WIDTHS[name])
@@ -78,6 +82,8 @@ def run_stages(name, settings, repository, output, audit):
     if source_index := settings.get("pose_source_index"):
         with Path(source_index).open(encoding="utf-8-sig", newline="") as handle:
             indexed = [Path(row["output"]).stem for row in csv.DictReader(handle) if Path(row["output"]).parts[0] == name]
+        if name == "psl":
+            indexed = [psl_clip_identity(stem)[0] for stem in indexed]
         audit["missing_indexed_poses"] = sorted(set(indexed) - available)
         audit["unindexed_poses"] = sorted(available - set(indexed))
         if not indexed or len(set(indexed)) != len(indexed) or audit["missing_indexed_poses"] or audit["unindexed_poses"]:
@@ -104,6 +110,17 @@ def run_stages(name, settings, repository, output, audit):
     if problems or not available:
         raise ValueError(f"Pose inventory check failed ({len(available)} available candidates): "
                          + ("; ".join(problems[:5]) if problems else "no pose files discovered."))
+
+    if baseline_clips is not None:
+        missing = sorted(baseline_clips.keys() - known)
+        unexpected = sorted(known - baseline_clips.keys())
+        audit.update(baseline_missing_clips=missing, baseline_unexpected_clips=unexpected)
+        if missing or unexpected:
+            raise ValueError(f"PSL baseline and pose inventories differ: {len(missing)} missing {missing[:5]}, "
+                             f"{len(unexpected)} unexpected {unexpected[:5]}. Attach the matching pose version.")
+        if split is not None and any(set(split["folds"][0]["signers"][name]) != signers
+                                     for name, signers in baseline_signers.items()):
+            raise ValueError("The frozen split and PSL baseline manifest assign different signer groups.")
 
     if split is not None:
         fold = split["folds"][0]
@@ -166,7 +183,8 @@ def run_stages(name, settings, repository, output, audit):
         if Path(frozen).resolve() != split_path.resolve():
             shutil.copyfile(frozen, split_path)
     else:
-        split = create_split_manifest(entries, name, "signer_independent", settings.get("seed", 20261125))
+        split = create_split_manifest(entries, name, "signer_independent", settings.get("seed", 20261125),
+                                      signer_partitions=baseline_signers)
         write_split_manifest(split, split_path)
     audit["split_hash"] = split["split_hash"]
     audit["split_signers"] = split["folds"][0]["signers"]
@@ -190,12 +208,15 @@ def run_stages(name, settings, repository, output, audit):
 def preflight_inputs(name, settings, frozen):
     annotation_files = settings.get("annotations") or []
     mapping_file = settings.get("annotation_mapping")
+    baseline_manifest = settings.get("baseline_manifest")
+    if baseline_manifest and (name != "psl" or annotation_files or mapping_file):
+        raise ValueError("baseline_manifest is a PSL-only alternative to annotations and annotation_mapping.")
     if annotation_files and mapping_file:
         raise ValueError("Choose canonical annotations or a source-column mapping.")
     if not isinstance(annotation_files, (list, tuple)) or not isinstance(settings["pose_roots"], (list, tuple)):
         raise ValueError("Set annotations and pose_roots to lists of paths.")
     files = {f"annotations[{index}]": path for index, path in enumerate(annotation_files)}
-    for key in ("annotation_mapping", "expected_inventory", "pose_source_index"):
+    for key in ("annotation_mapping", "baseline_manifest", "expected_inventory", "pose_source_index"):
         if settings.get(key):
             files[key] = settings[key]
     if frozen:
