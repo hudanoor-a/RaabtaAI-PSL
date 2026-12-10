@@ -89,6 +89,14 @@ def discover_prepared_psl_inputs(input_root="/kaggle/input"):
     return tuple(str(folder / name) for name in names)
 
 
+def discover_psl_resume_checkpoint(experiment_name, input_root="/kaggle/input"):
+    """Find the previous saved batch for this experiment."""
+    return str(_choose_attachment(f"saved {experiment_name} output with checkpoints/last.pt", [
+        folder / "last.pt" for folder, _, filenames in _attached_files(input_root)
+        if folder.name == "checkpoints" and folder.parent.name == experiment_name and "last.pt" in filenames
+    ], required=True))
+
+
 def psl_clip_identity(pose_path):
     stem = PurePosixPath(pose_path.replace("\\", "/")).stem
     identity = parse_identity(stem, DEFAULT_IDENTITY_PATTERNS)
