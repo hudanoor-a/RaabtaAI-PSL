@@ -80,6 +80,15 @@ def restore_psl_archive_if_needed(manifest_path):
             break
 
 
+def discover_prepared_psl_inputs(input_root="/kaggle/input"):
+    """Find the three artifacts from one saved PSL prep output."""
+    names = ("psl_previous.jsonl", "psl_signer_independent.json", "psl_sentence_bank.jsonl")
+    folder = _choose_attachment("saved PSL prep output containing " + ", ".join(names), [
+        folder for folder, _, filenames in _attached_files(input_root) if set(names).issubset(filenames)
+    ], required=True)
+    return tuple(str(folder / name) for name in names)
+
+
 def psl_clip_identity(pose_path):
     stem = PurePosixPath(pose_path.replace("\\", "/")).stem
     identity = parse_identity(stem, DEFAULT_IDENTITY_PATTERNS)
