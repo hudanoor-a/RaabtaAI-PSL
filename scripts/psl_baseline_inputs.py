@@ -1,7 +1,9 @@
 """Read the take-level PSL baseline CSV as MVS annotations and signer assignments."""
 
 import csv
+import os
 import re
+import zipfile
 from pathlib import Path, PurePosixPath
 
 from build_dataset_manifest import IDENTIFIER_WIDTHS
@@ -9,6 +11,73 @@ from raabta_mvs.annotation_loading import load_annotation_rows
 from raabta_mvs.pose_loading import DEFAULT_IDENTITY_PATTERNS, format_clip_identifier, parse_identity
 
 BASELINE_PARTITIONS = {"train": "train", "dev": "validation", "test": "test"}
+PSL_ARCHIVE_ROOT = Path("/kaggle/temp/raabta_psl_poses")
+
+
+def _attached_files(root):
+    for folder, directories, filenames in os.walk(root):
+        signer_dirs = [name for name in directories if re.fullmatch(r"signer\d+", name, re.IGNORECASE)]
+        directories[:] = sorted(set(directories) - set(signer_dirs))
+        yield Path(folder), signer_dirs, sorted(filenames)
+
+
+def _choose_attachment(description, candidates, required=False):
+    candidates = sorted(set(candidates))
+    if len(candidates) > 1:
+        raise ValueError(f"Attach one {description}. Found: {', '.join(map(str, candidates))}")
+    if not candidates and required:
+        raise FileNotFoundError(f"No {description} found under /kaggle/input.")
+    return candidates[0] if candidates else None
+
+
+def materialize_psl_archive(input_root="/kaggle/input"):
+    """Unpack the published PSL archive at the same path in each Kaggle session."""
+    marker = PSL_ARCHIVE_ROOT / ".archive_complete"
+    if marker.is_file():
+        return PSL_ARCHIVE_ROOT / marker.read_text(encoding="utf-8").strip()
+    archive = _choose_attachment("PSL psl.zip archive", [
+        folder / "psl.zip" for folder, _, filenames in _attached_files(input_root) if "psl.zip" in filenames
+    ], required=True)
+    PSL_ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as zipped:
+        zipped.extractall(PSL_ARCHIVE_ROOT)
+    root = _choose_attachment("PSL signer folder tree in psl.zip", [
+        folder for folder, signers, _ in _attached_files(PSL_ARCHIVE_ROOT) if signers
+    ], required=True)
+    marker.write_text(str(root.relative_to(PSL_ARCHIVE_ROOT)), encoding="utf-8")
+    return root
+
+
+def discover_psl_preparation_inputs(input_root="/kaggle/input"):
+    pose_roots, archives, manifests, splits = [], [], [], []
+    for folder, signers, filenames in _attached_files(input_root):
+        if signers and "psl" in folder.name.lower():
+            pose_roots.append(folder)
+        if "psl.zip" in filenames:
+            archives.append(folder / "psl.zip")
+        manifests.extend(folder / name for name in filenames
+                         if name in {"psl_manifest.csv", "psl_manifest_with_poses.csv", "psl_manifest_with_poses.txt"})
+        if "psl_signer_independent.json" in filenames:
+            splits.append(folder / "psl_signer_independent.json")
+    manifest = _choose_attachment("PSL baseline manifest", manifests, required=True)
+    root = _choose_attachment("unpacked PSL pose tree", pose_roots)
+    source = root or _choose_attachment("PSL psl.zip archive", archives, required=True)
+    if root is None:
+        root = materialize_psl_archive(input_root)
+    index = next((path for path in (source.parent / "pose_sources.csv", root / "pose_sources.csv") if path.is_file()), None)
+    split = _choose_attachment("frozen PSL split", splits)
+    return {"pose_roots": [str(root)], "pose_input_path": str(source), "baseline_manifest": str(manifest),
+            "pose_source_index": str(index) if index else None, "frozen_split": str(split) if split else None}
+
+
+def restore_psl_archive_if_needed(manifest_path):
+    from raabta_mvs.dataset_manifest import load_manifest
+
+    for entry in load_manifest(manifest_path):
+        path = entry.get("landmark_path")
+        if path and Path(path).is_relative_to(PSL_ARCHIVE_ROOT):
+            materialize_psl_archive()
+            break
 
 
 def psl_clip_identity(pose_path):
