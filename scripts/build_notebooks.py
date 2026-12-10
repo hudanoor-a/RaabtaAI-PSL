@@ -447,6 +447,35 @@ def build_training_notebook(title: str, description: str, mode: str, experiment:
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
     sentence_bank_required = " or not SENTENCE_BANK_PATH" if psl_only else ""
+    epoch_cap = "20" if psl_only else "None"
+    epoch_hint = "total epoch cap: 20, then 40, 60, 80" if psl_only else "None = configuration value"
+    resume_settings = ("RESUME_PREVIOUS_BATCH = False            # True after attaching the previous training batch output"
+                       if psl_only else f"RESUME_CHECKPOINT_PATH = None            # .../{experiment}/checkpoints/last.pt from a saved earlier version (exact resume)")
+    discover_resume = '''
+from psl_baseline_inputs import discover_psl_resume_checkpoint
+from raabta_mvs.checkpointing import load_checkpoint
+if type(MAXIMUM_EPOCHS) is not int or MAXIMUM_EPOCHS < 1:
+    raise ValueError("Set MAXIMUM_EPOCHS to a positive total epoch cap.")
+RESUME_CHECKPOINT_PATH = discover_psl_resume_checkpoint(EXPERIMENT_NAME) if RESUME_PREVIOUS_BATCH else None
+if RESUME_CHECKPOINT_PATH:
+    previous_epoch = load_checkpoint(RESUME_CHECKPOINT_PATH, "cpu")["epoch"]
+    if MAXIMUM_EPOCHS <= previous_epoch:
+        raise ValueError(f"Set MAXIMUM_EPOCHS above the checkpoint epoch ({previous_epoch}).")
+    print(f"Resuming from epoch {previous_epoch}; target epoch {MAXIMUM_EPOCHS}.")
+''' if psl_only else ""
+    resume_option = "RESUME_PREVIOUS_BATCH = True" if psl_only else "RESUME_CHECKPOINT_PATH"
+    resume_help = ("attach the saved output and set `RESUME_PREVIOUS_BATCH = True`. "
+                   "The notebook finds `last.pt` and carries forward the checkpoints and logs."
+                   if psl_only else
+                   "save this version, attach its output, set `RESUME_CHECKPOINT_PATH` to\n"
+                   "`.../checkpoints/last.pt` (same settings; a smaller batch with accumulation is allowed after out-of-memory) and Save & Run All.")
+    batch_instructions = '''
+For epoch batches, set `MAXIMUM_EPOCHS = 20` for the first saved run. Attach that run's output
+alongside the original inputs, set `RESUME_PREVIOUS_BATCH = True`, and increase the total cap to
+`40` to run epochs 21–40. Repeat with the latest output and caps `60` and `80`. If a session
+stops before its cap, resume from its saved output with the same cap. Validation early stopping
+can finish training before the cap.
+''' if psl_only else ""
     path_settings = "" if psl_only else f'''
 MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST) if is_isharah_pretraining else "None"}
 SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT) if is_isharah_pretraining else "None"}
@@ -483,7 +512,7 @@ if RESUME_CHECKPOINT_PATH:
 Training uses a GPU accelerator (Settings → Accelerator). Without a GPU only `SMOKE_TEST = True` runs (tiny, CPU).
 Checkpoints: `best.pt` (lowest validation WER, ties by validation loss), `last.pt` (every epoch), periodic copies.
 Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEADLINE_MINUTES`); resume in a new session.
-'''),
+''' + batch_instructions),
         markdown("## 1. Settings"),
         code(repository_settings + f'''
 EXPERIMENT_NAME = "{experiment}"
@@ -494,11 +523,11 @@ FOLD_INDEX = 0
 FEATURE_SCHEMA = "mvs_core"              # MUST match the source checkpoint's schema for transfer
 BATCH_SIZE = 16
 GRADIENT_ACCUMULATION_STEPS = 1          # out of GPU memory: BATCH_SIZE = 8, GRADIENT_ACCUMULATION_STEPS = 2
-MAXIMUM_EPOCHS = None                    # None = configuration value
+MAXIMUM_EPOCHS = {epoch_cap}                    # {epoch_hint}
 LEARNING_RATE = None                     # None = configuration value (scratch modes only)
 SEED = 20261125
 SOURCE_CHECKPOINT_PATH = None            # {source_hint}
-RESUME_CHECKPOINT_PATH = None            # .../{experiment}/checkpoints/last.pt from a saved earlier version (exact resume)
+{resume_settings}
 SMOKE_TEST = False                       # True: 2 epochs on <= 64 clips per partition (pipeline check only)
 EXTRA_OVERRIDES = {['model.spatial_encoder=ctr_gcn'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
@@ -518,7 +547,7 @@ if not GPU and not SMOKE_TEST:
     raise RuntimeError("No GPU: enable a GPU accelerator, or set SMOKE_TEST = True for a CPU pipeline check.")
 '''),
         markdown("## 3. Inputs and configuration"),
-        code(DISCOVERY + (DISCOVER_PREPARED_PSL if psl_only else "") + '''
+        code(DISCOVERY + (DISCOVER_PREPARED_PSL if psl_only else "") + discover_resume + '''
 from raabta_mvs.configuration import load_training_configuration, save_configuration
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH,
                               "SOURCE_CHECKPOINT_PATH": SOURCE_CHECKPOINT_PATH, "RESUME_CHECKPOINT_PATH": RESUME_CHECKPOINT_PATH})
@@ -569,23 +598,22 @@ if result["summary"]["status"] == "completed" and best.exists():
     print("validation WER (greedy):", metrics["recognition_greedy"]["word_error_rate"], "| beam:", (metrics["recognition_beam_search"] or {}).get("word_error_rate"))
     print("validation sentence:", {k: v for k, v in (metrics.get("sentence") or {}).items() if k != "per_sentence"})
 else:
-    print("Training stopped before completion (status", result["summary"]["status"], "): save this version, then resume with RESUME_CHECKPOINT_PATH.")
+    print("Training stopped before completion (status", result["summary"]["status"], "): save this version, then resume with ''' + resume_option + '''.")
 '''),
         code('''
 from IPython.display import Image, display
 for plot in sorted((EXPERIMENT_FOLDER / "plots").glob("*.png")):
     display(Image(filename=str(plot)))
 '''),
-        markdown('''
+        markdown(f'''
 ## Outputs and next steps
 
 `/kaggle/working/raabta_mvs/<EXPERIMENT_NAME>/`: `resolved_config.yaml`, `run_metadata.json`, `dataset_summary.json`, `vocabulary.json`,
-`feature_schema.json`, `normalization_statistics.json`, `split_manifest.json`, `sentence_bank.jsonl`, `checkpoints/{best,last}.pt`,
-`logs/training_history.{csv,jsonl}`, `evaluation/validation/` (metrics, predictions, per-signer, confusion matrix,
+`feature_schema.json`, `normalization_statistics.json`, `split_manifest.json`, `sentence_bank.jsonl`, `checkpoints/{{best,last}}.pt`,
+`logs/training_history.{{csv,jsonl}}`, `evaluation/validation/` (metrics, predictions, per-signer, confusion matrix,
 `rejection_calibration.json`), `plots/`.
 
-**Resume** after a session deadline or crash: save this version, attach its output, set `RESUME_CHECKPOINT_PATH` to
-`.../checkpoints/last.pt` (same settings; a smaller batch with accumulation is allowed after out-of-memory) and Save & Run All.
+**Resume** after a session deadline or crash: {resume_help}
 **Test set:** evaluate once, after model and settings are final, with `evaluation/evaluate_mvs.ipynb`.
 ''' + "\n" + SAVE_AND_RESUME),
     ])
