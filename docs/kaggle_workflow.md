@@ -37,6 +37,15 @@ Import `notebooks/validation_before_mvs/prepare_psl_training_data.ipynb` into a 
 
 For the PSL scratch comparison, attach the preserved raw PSL pose dataset with one `(T, 1662)` array per take and the reviewed CoSign `psl_manifest_with_poses.csv`. Set `POSE_ROOT`, `POSE_DATASET_VERSION`, and `BASELINE_MANIFEST_PATH`. Optionally set `POSE_SOURCE_INDEX_PATH` to the matching `pose_sources.csv`. The importer checks the clip inventory and reuses the baseline signer assignments. The saved inputs for the next stage are the prepared manifest, frozen split and Urdu sentence bank under `raabta_mvs_data/psl/`. Set `FROZEN_SPLIT_PATH` to reuse that split in subsequent preparations.
 
+For notebook-output attachments, use the saved **MSKA `mska-psl-dataset-restructuring`** version that contains
+`psl_pose_release/psl/` and `psl_pose_release/pose_sources.csv`. Use the saved **CoSign
+`cosign_psl_01_input_audit`** version that contains `cosign_psl_inputs/psl_manifest.csv` for the manifest.
+CoSign copies an upstream manifest into that output and records its source path as `manifest_at_audit`
+in `input_audit.json`. The original producing notebook is unidentified in the local files. The saved
+Conformer/MSLR output's `psl_manifest_with_poses.txt` is CSV-format and can also be attached.
+`POSE_DATASET_VERSION` is a provenance label recorded in `integrity.json`. Enter the version actually
+attached, using the saved notebook version for notebook output or the dataset version for a dataset.
+
 Keep any baseline-specific landmark tensors, token IDs, standardization and temporal crops in those baseline runs. RaabtaAI derives its features, masks, vocabulary and training-only standardization from the raw poses and gloss strings. Use the packaged source index to trace take identities across models.
 
 | Run | Attach | Settings |
