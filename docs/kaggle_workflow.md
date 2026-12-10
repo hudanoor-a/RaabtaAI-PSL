@@ -33,9 +33,9 @@ forward the checkpoint directory and logs. Use `best.pt` for downstream evaluati
 
 ### Data preparation and PSL qualification
 
-Import `notebooks/validation_before_mvs/prepare_psl_training_data.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on, enable `github_token1`, and pin the full `main` SHA containing the PSL notebooks in `REPOSITORY_COMMIT`. Use that SHA for preflight and training.
+Import `notebooks/validation_before_mvs/prepare_psl_training_data.ipynb` into a private Kaggle notebook with accelerator **None**. For a GitHub checkout, turn Internet on and enable `github_token1`. Each dedicated PSL notebook checks out the latest `main` and records the SHA.
 
-For the PSL scratch comparison, attach the preserved raw PSL pose dataset with one `(T, 1662)` array per take and the reviewed CoSign `psl_manifest_with_poses.csv`. Set `POSE_ROOT`, `POSE_DATASET_VERSION`, and `BASELINE_MANIFEST_PATH`. Optionally set `POSE_SOURCE_INDEX_PATH` to the matching `pose_sources.csv`. The importer checks the clip inventory and reuses the baseline signer assignments. The saved inputs for the next stage are the prepared manifest, frozen split and Urdu sentence bank under `raabta_mvs_data/psl/`. Set `FROZEN_SPLIT_PATH` to reuse that split in subsequent preparations.
+For the PSL scratch comparison, attach the preserved raw PSL pose package and one reviewed baseline manifest. The prep notebook discovers both, checks the clip inventory, and reuses the baseline signer assignments. It discovers `pose_sources.csv` alongside the pose package when present. The saved inputs for the next stage are the prepared manifest, frozen split and Urdu sentence bank under `raabta_mvs_data/psl/`. Attach the prior prep output to discover and reuse its frozen split.
 
 For notebook-output attachments, use the saved **MSKA `mska-psl-dataset-restructuring`** version that contains
 `psl_pose_release/psl/` and `psl_pose_release/pose_sources.csv`. Use the saved **CoSign
@@ -43,18 +43,18 @@ For notebook-output attachments, use the saved **MSKA `mska-psl-dataset-restruct
 CoSign copies an upstream manifest into that output and records its source path as `manifest_at_audit`
 in `input_audit.json`. The original producing notebook is unidentified in the local files. The saved
 Conformer/MSLR output's `psl_manifest_with_poses.txt` is CSV-format and can also be attached.
-`POSE_DATASET_VERSION` is a provenance label recorded in `integrity.json`. Enter the version actually
-attached, using the saved notebook version for notebook output or the dataset version for a dataset.
+The prep audit records the detected pose input path. Select the version in Kaggle's attachment picker.
+If the pose attachment supplies `psl.zip`, the PSL notebooks unpack it into session-local storage.
 
 Keep any baseline-specific landmark tensors, token IDs, standardization and temporal crops in those baseline runs. RaabtaAI derives its features, masks, vocabulary and training-only standardization from the raw poses and gloss strings. Use the packaged source index to trace take identities across models.
 
 | Run | Attach | Settings |
 | --- | --- | --- |
 | Data prep now | Combined Isharah pose dataset. For supervised prep, also attach verified gloss annotations and their YAML mapping, or canonical annotations. | Set `DATASETS["isharah"]["pose_roots"]` to the mounted pose directory and `input_version` to the Kaggle version. Set `annotation_mapping` to the YAML path or `annotations` to a list of canonical files. Leave PSL and `arsl` roots empty. |
-| PSL data prep | Previous PSL raw poses and the reviewed baseline CSV. | Use `prepare_psl_training_data.ipynb` and set the pose root, version and CSV path. |
+| PSL data prep | Previous PSL raw poses and the reviewed baseline CSV. | Use `prepare_psl_training_data.ipynb`. It discovers the attached files. |
 | GPU verification | Saved data prep output and the **same version** of the corresponding combined pose dataset. | Open `validation_before_mvs/validate_training_pipeline_on_isharah.ipynb`, select GPU, and set `DATASET = "isharah"` for the first pass. Set `MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_previous.jsonl` and `SPLIT_MANIFEST_PATH` to `…/raabta_mvs_data/isharah/isharah_signer_independent.json`. Leave `SENTENCE_BANK_PATH = None`. |
 | PSL GPU verification | Saved PSL prep output and the same PSL poses. | In `preflight_psl_training.ipynb`, set paths to `psl_previous.jsonl`, `psl_signer_independent.json`, and `psl_sentence_bank.jsonl`. |
-| Task 8 training | Same prepared PSL output and poses. | In `training/train_psl_from_scratch.ipynb`, pin the same full `main` SHA, use the preflight paths and settings, and keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. Leave both checkpoint inputs empty for scratch training. |
+| Task 8 training | Same prepared PSL output and poses. | In `training/train_psl_from_scratch.ipynb`, use the preflight paths and settings, and keep `model.spatial_encoder=ctr_gcn` in `EXTRA_OVERRIDES` and `SMOKE_TEST = False`. Leave both checkpoint inputs empty for scratch training. |
 
 Use the actual paths shown in Kaggle's Input pane. The `raabta_mvs_data` directory may be at the mount root or below it depending on how you attached the output. If the pose mount differs between notebooks, use `POSE_PATH_REMAPPING` in verification and training. Both notebooks build their own writable caches from the attached poses.
 
