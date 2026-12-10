@@ -93,6 +93,11 @@ RESTORE_PSL_ARCHIVE = '''
 from psl_baseline_inputs import restore_psl_archive_if_needed
 restore_psl_archive_if_needed(MANIFEST_PATH)
 '''
+DISCOVER_PREPARED_PSL = '''
+from psl_baseline_inputs import discover_prepared_psl_inputs
+MANIFEST_PATH, SPLIT_MANIFEST_PATH, SENTENCE_BANK_PATH = discover_prepared_psl_inputs()
+print("Prepared PSL inputs:", MANIFEST_PATH, SPLIT_MANIFEST_PATH, SENTENCE_BANK_PATH, sep="\\n")
+'''
 ISHARAH_PREVIOUS_MANIFEST = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_previous.jsonl"
 ISHARAH_FROZEN_SPLIT = "/kaggle/input/datasets/hudanahmad/isharah-validation-output/isharah_signer_independent.json"
 
@@ -307,9 +312,6 @@ same pose package in `preflight_psl_training.ipynb`."""),
 def build_validate_training(psl_only: bool = False) -> dict:
     dataset_settings = '''
 DATASET = "psl"
-MANIFEST_PATH = None                    # psl_previous.jsonl from prepare_psl_training_data.ipynb
-SPLIT_MANIFEST_PATH = None               # psl_signer_independent.json
-SENTENCE_BANK_PATH = None                # psl_sentence_bank.jsonl
 ''' if psl_only else f'''DATASET = "isharah"                         # use "psl" to qualify the Task 8 run
 MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST)}
 SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT)}
@@ -375,7 +377,7 @@ if RUN_SYNTHETIC_SMOKE_TEST:
             raise RuntimeError(f"synthetic smoke test failed for {encoder}")
 '''),
         markdown("## 5. Preflight on the real data"),
-        code(DISCOVERY + '''
+        code(DISCOVERY + (DISCOVER_PREPARED_PSL if psl_only else "") + '''
 from raabta_mvs.configuration import load_training_configuration
 from raabta_mvs.configuration import save_configuration
 from raabta_mvs.training_preflight import run_preflight
@@ -445,6 +447,10 @@ def build_training_notebook(title: str, description: str, mode: str, experiment:
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
     sentence_bank_required = " or not SENTENCE_BANK_PATH" if psl_only else ""
+    path_settings = "" if psl_only else f'''
+MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST) if is_isharah_pretraining else "None"}
+SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT) if is_isharah_pretraining else "None"}
+SENTENCE_BANK_PATH = None                # PSL verified sentence bank (.jsonl); None = derived from the manifest'''
     transfer_guard = "" if psl_only else '''
 if TRAINING_MODE in ("psl_transfer", "isharah_intermediate") and not (SOURCE_CHECKPOINT_PATH or RESUME_CHECKPOINT_PATH):
     problems.append(f"{TRAINING_MODE} needs SOURCE_CHECKPOINT_PATH")'''
@@ -482,10 +488,7 @@ Before a 12-hour session ends, training saves `last.pt` and stops (`SESSION_DEAD
         code(repository_settings + f'''
 EXPERIMENT_NAME = "{experiment}"
 TRAINING_MODE = "{mode}"{mode_comment}
-CONFIG_FILE = "{config_file}"
-MANIFEST_PATH = {json.dumps(ISHARAH_PREVIOUS_MANIFEST) if is_isharah_pretraining else "None"}
-SPLIT_MANIFEST_PATH = {json.dumps(ISHARAH_FROZEN_SPLIT) if is_isharah_pretraining else "None"}
-SENTENCE_BANK_PATH = None                # PSL verified sentence bank (.jsonl); None = derived from the manifest
+CONFIG_FILE = "{config_file}"{path_settings}
 POSE_PATH_REMAPPING = {{}}
 FOLD_INDEX = 0
 FEATURE_SCHEMA = "mvs_core"              # MUST match the source checkpoint's schema for transfer
@@ -515,7 +518,7 @@ if not GPU and not SMOKE_TEST:
     raise RuntimeError("No GPU: enable a GPU accelerator, or set SMOKE_TEST = True for a CPU pipeline check.")
 '''),
         markdown("## 3. Inputs and configuration"),
-        code(DISCOVERY + '''
+        code(DISCOVERY + (DISCOVER_PREPARED_PSL if psl_only else "") + '''
 from raabta_mvs.configuration import load_training_configuration, save_configuration
 problems = check_paths_exist({"MANIFEST_PATH": MANIFEST_PATH, "SPLIT_MANIFEST_PATH": SPLIT_MANIFEST_PATH, "SENTENCE_BANK_PATH": SENTENCE_BANK_PATH,
                               "SOURCE_CHECKPOINT_PATH": SOURCE_CHECKPOINT_PATH, "RESUME_CHECKPOINT_PATH": RESUME_CHECKPOINT_PATH})
