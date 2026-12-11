@@ -633,6 +633,68 @@ for plot in sorted((EXPERIMENT_FOLDER / "plots").glob("*.png")):
     ])
 
 
+def build_evaluate_psl_baseline() -> dict:
+    return notebook([
+        markdown("""# Evaluate the frozen RaabtaAI PSL baseline on test
+
+Attach the previous PSL pose dataset, the saved PSL data preparation output, and the full saved
+training output from the run that stopped at epoch 91. This notebook evaluates epoch 79's
+`best.pt` on the frozen test partition using the rejection settings saved by validation.
+Run on a Tesla T4 with Internet and `github_token1` enabled."""),
+        code(PSL_LATEST_SETTINGS + '''
+POSE_PATH_REMAPPING = {}               # keep empty when using the same pose mount
+'''),
+        code(PSL_LATEST_BOOTSTRAP),
+        code(DISCOVER_PREPARED_PSL + RESTORE_PSL_ARCHIVE + '''
+import torch
+from psl_baseline_inputs import discover_psl_checkpoint
+from raabta_mvs.annotation_loading import load_sentence_bank
+from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint
+from raabta_mvs.dataset_manifest import compute_manifest_hash, load_manifest, remap_pose_paths
+from raabta_mvs.dataset_splitting import load_split_manifest
+from raabta_mvs.evaluation import evaluate_partition
+from raabta_mvs.sentence_matching import load_rejection_settings
+
+if not torch.cuda.is_available():
+    raise RuntimeError("Select a GPU accelerator for PSL test evaluation.")
+experiment = "MVS-1_PSL_SCRATCH"
+checkpoint = Path(discover_psl_checkpoint(experiment, "best.pt"))
+saved = load_checkpoint(checkpoint, "cpu")
+metadata = saved["metadata"]
+if (saved["epoch"], metadata["experiment_name"], metadata["fold_index"]) != (79, experiment, 0):
+    raise ValueError("Attach the saved PSL baseline output containing epoch 79's best.pt for fold 0.")
+entries = remap_pose_paths([e for e in load_manifest(MANIFEST_PATH) if e["dataset_name"] == "psl"], POSE_PATH_REMAPPING)
+split = load_split_manifest(SPLIT_MANIFEST_PATH, entries)
+if (compute_manifest_hash(entries), split["split_hash"]) != (metadata["dataset_manifest_hash"], metadata["split_manifest_hash"]):
+    raise ValueError("Attach the same PSL manifest and frozen split used for baseline training.")
+if load_sentence_bank(SENTENCE_BANK_PATH) != metadata["sentence_bank"]:
+    raise ValueError("Attach the same PSL sentence bank used for baseline training.")
+del saved, entries
+
+calibration = checkpoint.parent.parent / "evaluation/validation/rejection_calibration.json"
+if not calibration.is_file():
+    raise FileNotFoundError(f"Attach the full training output with saved validation calibration: {calibration}")
+provenance = json.loads(calibration.read_text(encoding="utf-8")).get("provenance", {})
+expected = {"checkpoint_identity": compute_checkpoint_identity(checkpoint), "split_hash": split["split_hash"],
+            "partition": "validation"}
+if any(provenance.get(key) != value for key, value in expected.items()):
+    raise ValueError("Validation calibration does not match the selected best checkpoint and frozen split.")
+
+output = Path("/kaggle/working/raabta_mvs_psl_baseline_evaluation")
+metrics = evaluate_partition(checkpoint, MANIFEST_PATH, SPLIT_MANIFEST_PATH, "test", output,
+                             rejection_settings=load_rejection_settings(calibration),
+                             device="cuda", pose_path_remapping=POSE_PATH_REMAPPING)
+for key in ("intended_clips", "failed_inputs", "recognition_greedy", "recognition_beam_search",
+            "out_of_vocabulary", "rejection_thresholds_calibrated"):
+    print(key, json.dumps(metrics.get(key), ensure_ascii=False))
+print("sentence", json.dumps({k: v for k, v in (metrics.get("sentence") or {}).items() if k != "per_sentence"},
+                             ensure_ascii=False))
+print("Saved test metrics:", output / "test/metrics.json")
+'''),
+        markdown("Save & Run All. The saved `test/` folder contains metrics, clip predictions and per-signer reports."),
+    ])
+
+
 def build_evaluate() -> dict:
     return notebook([
         markdown('''
@@ -791,6 +853,7 @@ NOTEBOOKS = {
         "and the PSL baseline as source; then again in psl_transfer mode with that result as source and EXPERIMENT_NAME = \"MVS-3_PSL_ISHARAH_PSL\".",
         "psl_transfer", "MVS-2_ISHARAH_TO_PSL", "configs/mvs_psl_transfer.yaml", ".../ISHARAH_PRETRAINING/checkpoints/best.pt"),
     "evaluation/evaluate_mvs.ipynb": build_evaluate,
+    "evaluation/evaluate_psl_baseline_test.ipynb": build_evaluate_psl_baseline,
     "inference/inference_demo.ipynb": build_inference,
 }
 
