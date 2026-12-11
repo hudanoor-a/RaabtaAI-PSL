@@ -91,9 +91,13 @@ def discover_prepared_psl_inputs(input_root="/kaggle/input"):
 
 def discover_psl_resume_checkpoint(experiment_name, input_root="/kaggle/input"):
     """Find the previous saved batch for this experiment."""
-    return str(_choose_attachment(f"saved {experiment_name} output with checkpoints/last.pt", [
-        folder / "last.pt" for folder, _, filenames in _attached_files(input_root)
-        if folder.name == "checkpoints" and folder.parent.name == experiment_name and "last.pt" in filenames
+    return discover_psl_checkpoint(experiment_name, "last.pt", input_root)
+
+
+def discover_psl_checkpoint(experiment_name, filename, input_root="/kaggle/input"):
+    return str(_choose_attachment(f"saved {experiment_name} output with checkpoints/{filename}", [
+        folder / filename for folder, _, filenames in _attached_files(input_root)
+        if folder.name == "checkpoints" and folder.parent.name == experiment_name and filename in filenames
     ], required=True))
 
 
