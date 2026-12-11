@@ -769,6 +769,10 @@ NOTEBOOKS = {
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
         psl_only=True, psl_epoch_cap=50, psl_resume_epoch=20),
+    "training/resume_psl_epochs_51_to_80.ipynb": lambda: build_training_notebook(
+        "Continue RaabtaAI PSL training through epoch 80", "Resume the saved PSL scratch run from its epoch-50 checkpoint.",
+        "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=80, psl_resume_epoch=50),
     "training/train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "not used in this mode"),
