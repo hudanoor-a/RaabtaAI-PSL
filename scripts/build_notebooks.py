@@ -836,6 +836,12 @@ NOTEBOOKS = {
         "This notebook evaluates validation only.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
         psl_only=True, repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
+    "training/resume_psl_stja_epochs_21_to_60.ipynb": lambda: build_training_notebook(
+        "Continue the PSL joint-and-frame attention ablation through epoch 60",
+        "Resume the saved PSL STJA run from its epoch-20 checkpoint. This notebook evaluates validation only.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=60, psl_resume_epoch=20,
+        repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
