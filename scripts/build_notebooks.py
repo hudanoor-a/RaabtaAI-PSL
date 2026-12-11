@@ -436,7 +436,8 @@ in `training/{training_notebook}`. Start Task 8 when `verification.json` reports
 
 
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str,
-                            psl_only: bool = False) -> dict:
+                            psl_only: bool = False, psl_epoch_cap: int = 20,
+                            psl_resume_epoch: int | None = None) -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
@@ -447,10 +448,19 @@ def build_training_notebook(title: str, description: str, mode: str, experiment:
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
     sentence_bank_required = " or not SENTENCE_BANK_PATH" if psl_only else ""
-    epoch_cap = "20" if psl_only else "None"
-    epoch_hint = "total epoch cap: 20, then 40, 60, 80" if psl_only else "None = configuration value"
-    resume_settings = ("RESUME_PREVIOUS_BATCH = False            # True after attaching the previous training batch output"
+    epoch_cap = str(psl_epoch_cap) if psl_only else "None"
+    epoch_hint = ("total epoch cap for this continuation" if psl_resume_epoch is not None else
+                  "total epoch cap: 20, then 40, 60, 80" if psl_only else "None = configuration value")
+    resume_settings = ("RESUME_PREVIOUS_BATCH = True             # this notebook requires a saved PSL checkpoint"
+                       if psl_resume_epoch is not None else
+                       "RESUME_PREVIOUS_BATCH = False            # True after attaching the previous training batch output"
                        if psl_only else f"RESUME_CHECKPOINT_PATH = None            # .../{experiment}/checkpoints/last.pt from a saved earlier version (exact resume)")
+    resume_required = f'''
+if not RESUME_PREVIOUS_BATCH:
+    raise ValueError("Keep RESUME_PREVIOUS_BATCH enabled for this continuation.")
+if previous_epoch < {psl_resume_epoch}:
+    raise ValueError(f"Attach the saved epoch-{psl_resume_epoch} run or a later continuation. Found epoch {{previous_epoch}}.")
+''' if psl_resume_epoch is not None else ""
     discover_resume = '''
 from psl_baseline_inputs import discover_psl_resume_checkpoint
 from raabta_mvs.checkpointing import load_checkpoint
@@ -462,14 +472,18 @@ if RESUME_CHECKPOINT_PATH:
     if MAXIMUM_EPOCHS <= previous_epoch:
         raise ValueError(f"Set MAXIMUM_EPOCHS above the checkpoint epoch ({previous_epoch}).")
     print(f"Resuming from epoch {previous_epoch}; target epoch {MAXIMUM_EPOCHS}.")
-''' if psl_only else ""
+''' + resume_required if psl_only else ""
     resume_option = "RESUME_PREVIOUS_BATCH = True" if psl_only else "RESUME_CHECKPOINT_PATH"
     resume_help = ("attach the saved output and set `RESUME_PREVIOUS_BATCH = True`. "
                    "The notebook finds `last.pt` and carries forward the checkpoints and logs."
                    if psl_only else
                    "save this version, attach its output, set `RESUME_CHECKPOINT_PATH` to\n"
                    "`.../checkpoints/last.pt` (same settings; a smaller batch with accumulation is allowed after out-of-memory) and Save & Run All.")
-    batch_instructions = '''
+    batch_instructions = f'''
+Attach the same raw PSL poses, the saved PSL prep output and the saved epoch-{psl_resume_epoch} training output.
+The notebook discovers `last.pt` and resumes through epoch {psl_epoch_cap}. If a deadline stops the run before
+the cap, attach that newer output in place of the earlier training output and rerun with the same cap.
+''' if psl_resume_epoch is not None else '''
 For epoch batches, set `MAXIMUM_EPOCHS = 20` for the first saved run. Attach that run's output
 alongside the original inputs, set `RESUME_PREVIOUS_BATCH = True`, and increase the total cap to
 `40` to run epochs 21–40. Repeat with the latest output and caps `60` and `80`. If a session
@@ -751,6 +765,10 @@ NOTEBOOKS = {
     "training/train_psl_from_scratch.ipynb": lambda: build_training_notebook(
         "Train RaabtaAI on PSL from scratch", "Attach the previous PSL poses and the prepared PSL manifest, frozen split and sentence bank. Use the same commit and settings as the PSL GPU preflight.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training", psl_only=True),
+    "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
+        "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
+        "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=50, psl_resume_epoch=20),
     "training/train_psl_baseline.ipynb": lambda: build_training_notebook(
         "Experiment 1: PSL-only baseline (MVS-1_PSL_SCRATCH)", "All parameters from scratch on PSL training signers; the reference for transfer.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "not used in this mode"),
