@@ -437,13 +437,15 @@ in `training/{training_notebook}`. Start Task 8 when `verification.json` reports
 
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str,
                             psl_only: bool = False, psl_epoch_cap: int = 20,
-                            psl_resume_epoch: int | None = None) -> dict:
+                            psl_resume_epoch: int | None = None, repository_branch: str = "main",
+                            spatial_encoder: str = "ctr_gcn") -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
         repository_settings = MAIN_REPOSITORY_SETTINGS
     if psl_only:
-        repository_settings = PSL_LATEST_SETTINGS
+        repository_settings = PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"',
+                                                           f'REPOSITORY_BRANCH = "{repository_branch}"')
     mode_comment = "" if psl_only else "                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate"
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
@@ -543,7 +545,7 @@ SEED = 20261125
 SOURCE_CHECKPOINT_PATH = None            # {source_hint}
 {resume_settings}
 SMOKE_TEST = False                       # True: 2 epochs on <= 64 clips per partition (pipeline check only)
-EXTRA_OVERRIDES = {['model.spatial_encoder=ctr_gcn'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
+EXTRA_OVERRIDES = {[f'model.spatial_encoder={spatial_encoder}'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
 SESSION_LIMIT_HOURS = 12.0               # Kaggle's current limit (not a guarantee)
 SHUTDOWN_RESERVE_MINUTES = 30            # kept free for the final checkpoint and evaluation
@@ -827,6 +829,13 @@ NOTEBOOKS = {
     "training/train_psl_from_scratch.ipynb": lambda: build_training_notebook(
         "Train RaabtaAI on PSL from scratch", "Attach the previous PSL poses and the prepared PSL manifest, frozen split and sentence bank. Use the same commit and settings as the PSL GPU preflight.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training", psl_only=True),
+    "training/train_psl_stja_ablation.ipynb": lambda: build_training_notebook(
+        "Train the PSL joint-and-frame attention ablation",
+        "Attach the same version of the previous PSL poses and the same saved PSL prep output as the baseline. "
+        "Start from scratch at a 20-epoch cap. Compare the saved validation metrics with the baseline at matching training budgets. "
+        "This notebook evaluates validation only.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
