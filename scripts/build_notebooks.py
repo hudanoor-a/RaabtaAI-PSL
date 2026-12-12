@@ -640,15 +640,22 @@ for plot in sorted((EXPERIMENT_FOLDER / "plots").glob("*.png")):
     ])
 
 
-def build_evaluate_psl_baseline() -> dict:
+def build_evaluate_psl_baseline(stja: bool = False) -> dict:
+    model_name = "RaabtaAI PSL STJA ablation" if stja else "RaabtaAI PSL baseline"
+    run_description = "run that completed epoch 100" if stja else "run that stopped at epoch 91"
+    best_epoch = 69 if stja else 79
+    experiment = "MVS-1_PSL_STJA" if stja else "MVS-1_PSL_SCRATCH"
+    output_name = "raabta_mvs_psl_stja_evaluation" if stja else "raabta_mvs_psl_baseline_evaluation"
+    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "codex/psl-stja-ablation"')
+                if stja else PSL_LATEST_SETTINGS)
     return notebook([
-        markdown("""# Evaluate the frozen RaabtaAI PSL baseline on test
+        markdown(f"""# Evaluate the frozen {model_name} on test
 
 Attach the previous PSL pose dataset, the saved PSL data preparation output, and the full saved
-training output from the run that stopped at epoch 91. This notebook evaluates epoch 79's
+training output from the {run_description}. This notebook evaluates epoch {best_epoch}'s
 `best.pt` on the frozen test partition using the rejection settings saved by validation.
 Run on a Tesla T4 with Internet and `github_token1` enabled."""),
-        code(PSL_LATEST_SETTINGS + '''
+        code(settings + '''
 POSE_PATH_REMAPPING = {}               # keep empty when using the same pose mount
 '''),
         code(PSL_LATEST_BOOTSTRAP),
@@ -664,18 +671,18 @@ from raabta_mvs.sentence_matching import load_rejection_settings
 
 if not torch.cuda.is_available():
     raise RuntimeError("Select a GPU accelerator for PSL test evaluation.")
-experiment = "MVS-1_PSL_SCRATCH"
+experiment = ''' + json.dumps(experiment) + '''
 checkpoint = Path(discover_psl_checkpoint(experiment, "best.pt"))
 saved = load_checkpoint(checkpoint, "cpu")
 metadata = saved["metadata"]
-if (saved["epoch"], metadata["experiment_name"], metadata["fold_index"]) != (79, experiment, 0):
-    raise ValueError("Attach the saved PSL baseline output containing epoch 79's best.pt for fold 0.")
+if (saved["epoch"], metadata["experiment_name"], metadata["fold_index"]) != (''' + str(best_epoch) + ''', experiment, 0):
+    raise ValueError("Attach the saved PSL ''' + ("STJA" if stja else "baseline") + f''' output containing epoch {best_epoch}'s best.pt for fold 0.")
 entries = remap_pose_paths([e for e in load_manifest(MANIFEST_PATH) if e["dataset_name"] == "psl"], POSE_PATH_REMAPPING)
 split = load_split_manifest(SPLIT_MANIFEST_PATH, entries)
 if (compute_manifest_hash(entries), split["split_hash"]) != (metadata["dataset_manifest_hash"], metadata["split_manifest_hash"]):
-    raise ValueError("Attach the same PSL manifest and frozen split used for baseline training.")
+    raise ValueError("Attach the same PSL manifest and frozen split used for ''' + ("STJA" if stja else "baseline") + ''' training.")
 if load_sentence_bank(SENTENCE_BANK_PATH) != metadata["sentence_bank"]:
-    raise ValueError("Attach the same PSL sentence bank used for baseline training.")
+    raise ValueError("Attach the same PSL sentence bank used for ''' + ("STJA" if stja else "baseline") + ''' training.")
 del saved, entries
 
 calibration = checkpoint.parent.parent / "evaluation/validation/rejection_calibration.json"
@@ -687,7 +694,7 @@ expected = {"checkpoint_identity": compute_checkpoint_identity(checkpoint), "spl
 if any(provenance.get(key) != value for key, value in expected.items()):
     raise ValueError("Validation calibration does not match the selected best checkpoint and frozen split.")
 
-output = Path("/kaggle/working/raabta_mvs_psl_baseline_evaluation")
+output = Path(''' + json.dumps(f"/kaggle/working/{output_name}") + ''')
 metrics = evaluate_partition(checkpoint, MANIFEST_PATH, SPLIT_MANIFEST_PATH, "test", output,
                              rejection_settings=load_rejection_settings(calibration),
                              device="cuda", pose_path_remapping=POSE_PATH_REMAPPING)
@@ -882,6 +889,7 @@ NOTEBOOKS = {
         "psl_transfer", "MVS-2_ISHARAH_TO_PSL", "configs/mvs_psl_transfer.yaml", ".../ISHARAH_PRETRAINING/checkpoints/best.pt"),
     "evaluation/evaluate_mvs.ipynb": build_evaluate,
     "evaluation/evaluate_psl_baseline_test.ipynb": build_evaluate_psl_baseline,
+    "evaluation/evaluate_psl_stja_test.ipynb": lambda: build_evaluate_psl_baseline(stja=True),
     "inference/inference_demo.ipynb": build_inference,
 }
 
