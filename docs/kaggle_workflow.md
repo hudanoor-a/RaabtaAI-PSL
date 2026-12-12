@@ -1,7 +1,19 @@
 # Kaggle workflow
 
-For the provisional graph run, use `data.feature_schema=mvs_core` and set
-`EXTRA_OVERRIDES = ["model.spatial_encoder=ctr_gcn"]` in the PSL training and preflight notebooks.
+## Default PSL recognizer
+
+New PSL training uses CTR-GCN with spatio-temporal joint attention (`ctr_gcn_stja`).
+Use `training/train_psl_default.ipynb` for new runs and `training/train_psl_from_scratch.ipynb`
+to reproduce the plain CTR-GCN baseline. For baseline-only preflight, set
+`EXTRA_OVERRIDES = ["model.spatial_encoder=ctr_gcn"]`.
+
+The inference demo automatically uses the evaluated STJA epoch-69 checkpoint when
+`CHECKPOINT_PATH` is empty. Attach the full saved STJA training output from the run through epoch
+100 and a clip to recognize. This supplies `best.pt` and its matching validation
+`rejection_calibration.json`. For a website backend, deploy those two artifacts together
+and pass them explicitly to `run_inference`. Existing CTR-GCN checkpoints can still be passed explicitly.
+
+Both PSL graph encoders use `data.feature_schema=mvs_core`.
 The Isharah pretraining configuration selects CTR-GCN and CUDA.
 Use a separate output folder and a unique run ID for each model. Transfer inherits the encoder
 architecture from the source checkpoint. The handover's 89-joint ordering remains provisional.
