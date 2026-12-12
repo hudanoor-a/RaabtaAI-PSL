@@ -38,11 +38,14 @@ def main(arguments=None) -> int:
     parser.add_argument("--pose-python", help="Python of the MediaPipe environment (video input).")
     parser.add_argument("--extraction-config", help="Extraction configuration (default configs/pose_extraction.yaml).")
     parser.add_argument("--hand-recovery-calibration-file")
+    parser.add_argument("--video-as-flat-pose", action="store_true",
+                        help="Ignore extracted pose sidecars to match flat PSL training poses.")
     parsed = parser.parse_args(arguments)
     result = run_inference(parsed.checkpoint, parsed.pose_file, parsed.video, parsed.sentence_bank, parsed.calibration_file, parsed.device,
                            parsed.generate_speech, parsed.speech_provider if parsed.generate_speech else "none", parsed.speech_command_template,
                            parsed.pose_python, parsed.extraction_config, parsed.hand_recovery_calibration_file,
-                           Path(parsed.output_json).parent if parsed.output_json else None)
+                           Path(parsed.output_json).parent if parsed.output_json else None,
+                           video_as_flat_pose=parsed.video_as_flat_pose)
     text = json.dumps(result, indent=1, ensure_ascii=False, default=str)
     if parsed.output_json:
         Path(parsed.output_json).write_text(text, encoding="utf-8")

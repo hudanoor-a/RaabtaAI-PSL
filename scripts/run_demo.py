@@ -18,7 +18,8 @@ from raabta_mvs.inference import run_inference
 
 
 def launch_demo(checkpoint: str, rejection_calibration_file: str | None = None, pose_python: str | None = None,
-                hand_recovery_calibration_file: str | None = None, speech_provider: str = "none", port: int = 7860) -> None:
+                hand_recovery_calibration_file: str | None = None, speech_provider: str = "none", port: int = 7860,
+                *, video_as_flat_pose: bool = False) -> None:
     try:
         import gradio
     except ImportError as error:
@@ -27,7 +28,7 @@ def launch_demo(checkpoint: str, rejection_calibration_file: str | None = None, 
     def translate(video, pose_file, speak):
         result = run_inference(checkpoint, pose_file.name if pose_file else None, None if pose_file else video, None, rejection_calibration_file,
                                "cpu", bool(speak), speech_provider if speak else "none", pose_python=pose_python,
-                               hand_recovery_calibration_file=hand_recovery_calibration_file)
+                               hand_recovery_calibration_file=hand_recovery_calibration_file, video_as_flat_pose=video_as_flat_pose)
         text = result.get("urdu_text") or result.get("user_message_urdu") or result.get("error", "")
         audio = (result.get("speech") or {}).get("audio_file")
         return (" ".join(result.get("predicted_glosses") or []), f"<div dir='rtl' style='font-size:28px'>{text}</div>",

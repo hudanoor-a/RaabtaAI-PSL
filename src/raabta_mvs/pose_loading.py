@@ -292,11 +292,11 @@ def read_pose_clip(record: PoseClipRecord, minimum_body_joint_visibility: float 
 
 
 def read_pose_file(path: str | Path, frames_per_second: float | None = None, frame_size: tuple[int, int] | None = None,
-                   minimum_body_joint_visibility: float = 0.5) -> PoseClip:
+                   minimum_body_joint_visibility: float = 0.5, *, use_sidecars: bool = True) -> PoseClip:
     """A single pose file (inference): the raabta clip-folder sidecars are used when present."""
     path = Path(path)
     report_file = path.parent / REPORT_FILE_NAME
-    report = read_json(report_file) if path.parent.name == path.stem and report_file.is_file() else {}
+    report = read_json(report_file) if use_sidecars and path.parent.name == path.stem and report_file.is_file() else {}
     hand_source_file = path.parent / HAND_SOURCE_FILE_NAME
     record = PoseClipRecord(
         dataset_name="inference", clip_id=path.stem, signer_id=-1, sentence_id="unknown", repetition_id=None, status="available",
