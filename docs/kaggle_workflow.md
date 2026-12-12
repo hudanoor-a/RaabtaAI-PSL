@@ -13,6 +13,39 @@ The inference demo automatically uses the evaluated STJA epoch-69 checkpoint whe
 `rejection_calibration.json`. For a website backend, deploy those two artifacts together
 and pass them explicitly to `run_inference`. Existing CTR-GCN checkpoints can still be passed explicitly.
 
+### PSL inference handoff
+
+1. Use epoch 69's STJA `best.pt` and the `rejection_calibration.json` saved by the same training run.
+   Record the evaluated checkpoint identity and the Git revision that the application will deploy.
+   Keep the artifacts server-side. The checkpoint carries the verified sentence bank.
+2. Install PyTorch and the dependencies in `requirements-training.txt` for the model, and install
+   `requirements.txt` in a separate Python 3.12 environment for video pose extraction.
+   Run this call from the backend with the server-side path of the uploaded complete clip:
+
+   ```python
+   result = run_inference(
+       checkpoint=checkpoint_path,
+       video=uploaded_clip_path,
+       rejection_calibration_file=calibration_path,
+       pose_python=pose_environment_python,
+       video_as_flat_pose=True,
+   )
+   ```
+
+   Return the result fields the frontend needs. Keep filesystem paths and internal diagnostics server-side.
+   Show a processing state while the upload is being analyzed. Apply the application's upload limits and
+   clean up uploaded videos and per-request extraction files after inference.
+3. Show the right-to-left Urdu result for `accepted`. For `insufficient_margin`, offer **Try again**,
+   **None of these**, and the ranked `possible_matches` entries, each with `sentence_id` and `urdu_text`.
+   A click selects a **user-confirmed** sentence for display or speech. Keep the original model status in
+   logs. Other rejections and failed inputs use the retry flow. An empty `possible_matches` list has no suggestions.
+4. Rehearse with five known sentences signed by two people and a couple of out-of-bank clips. Record the
+   expected ID, expected rank, response status, rejection reason, selected ID and video-to-result latency.
+   Count correct automatic acceptances, wrong automatic acceptances, rejections with the correct candidate
+   in the top three, and other rejections. Check the signing hand during one-handed signs and both hands
+   during two-handed signs in the overlay. Preserve the validation thresholds during rehearsal. If you later
+   tune them on fresh videos, reserve separate clips to measure whether wrong acceptances increase.
+
 Both PSL graph encoders use `data.feature_schema=mvs_core`.
 The Isharah pretraining configuration selects CTR-GCN and CUDA.
 Use a separate output folder and a unique run ID for each model. Transfer inherits the encoder

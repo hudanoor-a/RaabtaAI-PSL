@@ -36,7 +36,7 @@ REPOSITORY_ROOT_FOLDER = Path(__file__).resolve().parents[2]
 
 def rejected_result(reason: str, warnings: list[str] | None = None) -> dict:
     return {"status": "rejected", "predicted_glosses": [], "sentence_id": None, "urdu_text": None, "rejection_reason": reason,
-            "quality_warnings": warnings or [], "user_message_urdu": URDU_REJECTION_MESSAGE}
+            "quality_warnings": warnings or [], "user_message_urdu": URDU_REJECTION_MESSAGE, "possible_matches": []}
 
 
 def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank, rejection: dict) -> dict:
