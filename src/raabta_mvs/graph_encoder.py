@@ -35,6 +35,32 @@ class ChannelRefinementBlock(nn.Module):
         return output.masked_fill(~mask, 0)
 
 
+class SpatioTemporalJointAttention(nn.Module):
+    """Factorized channel-wise frame and joint gates over the valid skeleton."""
+
+    def __init__(self, channels: int):
+        super().__init__()
+        hidden = max(1, channels // 4)
+        self.reduce = nn.Linear(channels, hidden)
+        self.frame_gate = nn.Linear(hidden, channels)
+        self.joint_gate = nn.Linear(hidden, channels)
+        for gate in (self.frame_gate, self.joint_gate):
+            nn.init.zeros_(gate.weight)
+            nn.init.zeros_(gate.bias)
+
+    def forward(self, joints: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        mask = valid.unsqueeze(-1)
+        joints = joints.masked_fill(~mask, 0)
+        by_frame = joints.sum(dim=2, dtype=torch.float32) / mask.sum(dim=2).clamp_min(1)
+        by_joint = joints.sum(dim=1, dtype=torch.float32) / mask.sum(dim=1).clamp_min(1)
+        frame_scores = self.frame_gate(nn.functional.hardswish(self.reduce(by_frame.to(joints.dtype))))
+        joint_scores = self.joint_gate(nn.functional.hardswish(self.reduce(by_joint.to(joints.dtype))))
+        # Scaling each sigmoid by two makes the initial gate an identity on valid joints.
+        frame_weights = 2 * frame_scores.sigmoid().unsqueeze(2)
+        joint_weights = 2 * joint_scores.sigmoid().unsqueeze(1)
+        return (joints * frame_weights * joint_weights).masked_fill(~mask, 0)
+
+
 class CTRGCNSpatialEncoder(nn.Module):
     def __init__(self, configuration: dict, input_dimension: int, schema: dict | None):
         super().__init__()
@@ -73,6 +99,11 @@ class CTRGCNSpatialEncoder(nn.Module):
             for first, second in zip(channels, channels[1:])
         )
         self.projection = nn.Linear(channels[-1], self.output_dimension)
+        self.attention = None
+        if configuration["spatial_encoder"] == "ctr_gcn_stja":
+            # Match initialization of the shared layers in the seeded baseline.
+            with torch.random.fork_rng(devices=[]):
+                self.attention = SpatioTemporalJointAttention(channels[-1])
 
     def forward(self, features: torch.Tensor, padding_mask: torch.Tensor) -> torch.Tensor:
         valid = (features[..., self.validity] > 0.5) & ~padding_mask.unsqueeze(-1)
@@ -80,5 +111,7 @@ class CTRGCNSpatialEncoder(nn.Module):
         joints = joints.masked_fill(~valid.unsqueeze(-1), 0)
         for block in self.blocks:
             joints = block(joints, valid, self.adjacency)
+        if self.attention is not None:
+            joints = self.attention(joints, valid)
         pooled = joints.sum(dim=-2) / valid.sum(dim=-1, keepdim=True).clamp_min(1)
         return self.projection(pooled).masked_fill(~valid.any(dim=-1, keepdim=True), 0)

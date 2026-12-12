@@ -75,6 +75,7 @@ def build_linear_projection_spatial_encoder(configuration: dict, input_dimension
 SPATIAL_ENCODER_BUILDERS = {
     "linear_projection": build_linear_projection_spatial_encoder,
     "ctr_gcn": CTRGCNSpatialEncoder,
+    "ctr_gcn_stja": CTRGCNSpatialEncoder,
 }
 
 

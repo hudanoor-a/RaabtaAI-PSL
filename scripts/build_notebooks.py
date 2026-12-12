@@ -395,7 +395,7 @@ overrides = [f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={
 if SENTENCE_BANK_PATH:
     overrides.append(f"data.sentence_bank_path={SENTENCE_BANK_PATH}")
 configuration = load_training_configuration(REPOSITORY / config_file, overrides + EXTRA_OVERRIDES + [
-    "model.spatial_encoder=ctr_gcn", "training.device=cuda",
+    ''' + ('"training.device=cuda",' if psl_only else '"model.spatial_encoder=ctr_gcn", "training.device=cuda",') + '''
 ])
 Path(OUTPUT_FOLDER).mkdir(parents=True, exist_ok=True)
 save_configuration(configuration, Path(OUTPUT_FOLDER) / "resolved_config.yaml")
@@ -410,7 +410,7 @@ overfit_passed = any(check["check"] == "short overfit on real training clips" an
 passed = report["passed"] and overfit_passed
 from prepare_verified_mvs_data import write_json
 write_json(Path(OUTPUT_FOLDER) / "verification.json", {
-    "repository_commit": COMMIT, "dataset": DATASET, "spatial_encoder": "ctr_gcn", "gpu": torch.cuda.get_device_name(0),
+    "repository_commit": COMMIT, "dataset": DATASET, "spatial_encoder": configuration["model"]["spatial_encoder"], "gpu": torch.cuda.get_device_name(0),
     "preflight_passed": passed, "task_8_ready": passed and DATASET == "psl" and RUN_UNIT_TESTS and RUN_SYNTHETIC_SMOKE_TEST,
     "unit_tests_run": RUN_UNIT_TESTS, "synthetic_smoke_run": RUN_SYNTHETIC_SMOKE_TEST,
     "data": next((check["details"] for check in report["checks"] if check["check"] == "manifest, split and data readiness"), {}),
@@ -423,7 +423,7 @@ print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 
 Review `real_data/preflight_report.json` and the SHA printed by the notebook. Once
 `verification.json` reports `task_8_ready: true`, use the same inputs and settings in
-`training/train_psl_from_scratch.ipynb`. Rerun preflight if `main` changes the training pipeline.
+`training/train_psl_default.ipynb`. Rerun preflight if `main` changes the training pipeline.
 """ if psl_only else f'''
 ## Fix and rerun
 
@@ -437,13 +437,20 @@ in `training/{training_notebook}`. Start Task 8 when `verification.json` reports
 
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str,
                             psl_only: bool = False, psl_epoch_cap: int = 20,
-                            psl_resume_epoch: int | None = None) -> dict:
+                            psl_resume_epoch: int | None = None, repository_branch: str = "main",
+                            spatial_encoder: str = "ctr_gcn", disable_early_stopping: bool = False) -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
+    early_stopping_override = '''
+# The scratch phase uses None to disable validation early stopping.
+configuration["training"]["early_stopping_patience"] = None
+print("Validation early stopping disabled for this run.")
+''' if disable_early_stopping else ""
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
         repository_settings = MAIN_REPOSITORY_SETTINGS
     if psl_only:
-        repository_settings = PSL_LATEST_SETTINGS
+        repository_settings = PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"',
+                                                           f'REPOSITORY_BRANCH = "{repository_branch}"')
     mode_comment = "" if psl_only else "                 # psl_scratch | isharah_pretraining | psl_transfer | isharah_intermediate"
     prep_notebook = "prepare_psl_training_data.ipynb" if psl_only else "validate_isharah_before_mvs.ipynb"
     required_inputs = "MANIFEST_PATH, SPLIT_MANIFEST_PATH and SENTENCE_BANK_PATH" if psl_only else "MANIFEST_PATH and SPLIT_MANIFEST_PATH"
@@ -543,7 +550,7 @@ SEED = 20261125
 SOURCE_CHECKPOINT_PATH = None            # {source_hint}
 {resume_settings}
 SMOKE_TEST = False                       # True: 2 epochs on <= 64 clips per partition (pipeline check only)
-EXTRA_OVERRIDES = {['model.spatial_encoder=ctr_gcn'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
+EXTRA_OVERRIDES = {[f'model.spatial_encoder={spatial_encoder}'] if mode == 'psl_scratch' else '[]                     # e.g. ["data.allowed_training_quality_tiers=[A]"] for the Tier-A ablation'}
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
 SESSION_LIMIT_HOURS = 12.0               # Kaggle's current limit (not a guarantee)
 SHUTDOWN_RESERVE_MINUTES = 30            # kept free for the final checkpoint and evaluation
@@ -591,7 +598,7 @@ if SMOKE_TEST:
     overrides += ["training.maximum_epochs=2", "data.clip_limit_per_partition=64", "transfer.full_finetuning.maximum_epochs=2",
                   "transfer.head_warmup.epochs=1", f"training.device={'cuda' if GPU else 'cpu'}", "data.num_workers=0"]
 configuration = load_training_configuration(REPOSITORY / CONFIG_FILE, overrides + EXTRA_OVERRIDES)
-print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1, default=str))
+''' + early_stopping_override + '''print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1, default=str))
 '''),
         markdown("## 4. Train"),
         code('''
@@ -633,15 +640,22 @@ for plot in sorted((EXPERIMENT_FOLDER / "plots").glob("*.png")):
     ])
 
 
-def build_evaluate_psl_baseline() -> dict:
+def build_evaluate_psl_baseline(stja: bool = False) -> dict:
+    model_name = "RaabtaAI PSL STJA ablation" if stja else "RaabtaAI PSL baseline"
+    run_description = "run that completed epoch 100" if stja else "run that stopped at epoch 91"
+    best_epoch = 69 if stja else 79
+    experiment = "MVS-1_PSL_STJA" if stja else "MVS-1_PSL_SCRATCH"
+    output_name = "raabta_mvs_psl_stja_evaluation" if stja else "raabta_mvs_psl_baseline_evaluation"
+    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "psl-ablation-stja"')
+                if stja else PSL_LATEST_SETTINGS)
     return notebook([
-        markdown("""# Evaluate the frozen RaabtaAI PSL baseline on test
+        markdown(f"""# Evaluate the frozen {model_name} on test
 
 Attach the previous PSL pose dataset, the saved PSL data preparation output, and the full saved
-training output from the run that stopped at epoch 91. This notebook evaluates epoch 79's
+training output from the {run_description}. This notebook evaluates epoch {best_epoch}'s
 `best.pt` on the frozen test partition using the rejection settings saved by validation.
 Run on a Tesla T4 with Internet and `github_token1` enabled."""),
-        code(PSL_LATEST_SETTINGS + '''
+        code(settings + '''
 POSE_PATH_REMAPPING = {}               # keep empty when using the same pose mount
 '''),
         code(PSL_LATEST_BOOTSTRAP),
@@ -657,18 +671,18 @@ from raabta_mvs.sentence_matching import load_rejection_settings
 
 if not torch.cuda.is_available():
     raise RuntimeError("Select a GPU accelerator for PSL test evaluation.")
-experiment = "MVS-1_PSL_SCRATCH"
+experiment = ''' + json.dumps(experiment) + '''
 checkpoint = Path(discover_psl_checkpoint(experiment, "best.pt"))
 saved = load_checkpoint(checkpoint, "cpu")
 metadata = saved["metadata"]
-if (saved["epoch"], metadata["experiment_name"], metadata["fold_index"]) != (79, experiment, 0):
-    raise ValueError("Attach the saved PSL baseline output containing epoch 79's best.pt for fold 0.")
+if (saved["epoch"], metadata["experiment_name"], metadata["fold_index"]) != (''' + str(best_epoch) + ''', experiment, 0):
+    raise ValueError("Attach the saved PSL ''' + ("STJA" if stja else "baseline") + f''' output containing epoch {best_epoch}'s best.pt for fold 0.")
 entries = remap_pose_paths([e for e in load_manifest(MANIFEST_PATH) if e["dataset_name"] == "psl"], POSE_PATH_REMAPPING)
 split = load_split_manifest(SPLIT_MANIFEST_PATH, entries)
 if (compute_manifest_hash(entries), split["split_hash"]) != (metadata["dataset_manifest_hash"], metadata["split_manifest_hash"]):
-    raise ValueError("Attach the same PSL manifest and frozen split used for baseline training.")
+    raise ValueError("Attach the same PSL manifest and frozen split used for ''' + ("STJA" if stja else "baseline") + ''' training.")
 if load_sentence_bank(SENTENCE_BANK_PATH) != metadata["sentence_bank"]:
-    raise ValueError("Attach the same PSL sentence bank used for baseline training.")
+    raise ValueError("Attach the same PSL sentence bank used for ''' + ("STJA" if stja else "baseline") + ''' training.")
 del saved, entries
 
 calibration = checkpoint.parent.parent / "evaluation/validation/rejection_calibration.json"
@@ -680,7 +694,7 @@ expected = {"checkpoint_identity": compute_checkpoint_identity(checkpoint), "spl
 if any(provenance.get(key) != value for key, value in expected.items()):
     raise ValueError("Validation calibration does not match the selected best checkpoint and frozen split.")
 
-output = Path("/kaggle/working/raabta_mvs_psl_baseline_evaluation")
+output = Path(''' + json.dumps(f"/kaggle/working/{output_name}") + ''')
 metrics = evaluate_partition(checkpoint, MANIFEST_PATH, SPLIT_MANIFEST_PATH, "test", output,
                              rejection_settings=load_rejection_settings(calibration),
                              device="cuda", pose_path_remapping=POSE_PATH_REMAPPING)
@@ -774,8 +788,8 @@ a rejection. Offline complete-clip inference, not streaming. Speech (optional) s
 provider (`gtts` needs internet).
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS + '''
-CHECKPOINT_PATH = None                  # .../checkpoints/best.pt
+        code(PSL_LATEST_SETTINGS + '''
+CHECKPOINT_PATH = None                  # auto-select the attached PSL STJA best.pt
 POSE_FILE = None                        # e.g. "/kaggle/input/pslpose-signer01/psl/signer01/01_05/01_05.npy"
 VIDEO_FILE = None                       # a complete clip (exactly one of POSE_FILE / VIDEO_FILE)
 REJECTION_CALIBRATION_FILE = None       # .../evaluation/validation/rejection_calibration.json
@@ -785,7 +799,7 @@ SPEECH_PROVIDER = "gtts"                # needs internet access; "none" for text
 LAUNCH_GRADIO = False                   # local demo UI (no public share link)
 '''),
         markdown("## 2. Environment"),
-        code(BOOTSTRAP + '''
+        code(PSL_LATEST_BOOTSTRAP + '''
 POSE_PYTHON = None
 if VIDEO_FILE:
     POSE_PYTHON = "/tmp/pose_env/bin/python"
@@ -797,6 +811,24 @@ if VIDEO_FILE:
         markdown("## 3. Translate"),
         code(DISCOVERY + '''
 from raabta_mvs.inference import run_inference
+if CHECKPOINT_PATH is None:
+    from psl_baseline_inputs import discover_psl_checkpoint
+    from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint
+
+    CHECKPOINT_PATH = discover_psl_checkpoint("MVS-1_PSL_STJA", "best.pt")
+    saved = load_checkpoint(CHECKPOINT_PATH, "cpu")
+    if saved["epoch"] != 69 or saved["metadata"]["model_configuration"]["spatial_encoder"] != "ctr_gcn_stja":
+        raise ValueError("Attach the evaluated PSL STJA training output containing epoch 69's best.pt.")
+    calibration = Path(REJECTION_CALIBRATION_FILE) if REJECTION_CALIBRATION_FILE else (
+        Path(CHECKPOINT_PATH).parent.parent / "evaluation/validation/rejection_calibration.json"
+    )
+    provenance = json.loads(calibration.read_text(encoding="utf-8")).get("provenance", {})
+    if (provenance.get("checkpoint_identity"), provenance.get("split_hash"), provenance.get("partition")) != (
+        compute_checkpoint_identity(CHECKPOINT_PATH), saved["metadata"]["split_manifest_hash"], "validation"
+    ):
+        raise ValueError("The validation calibration does not match the default PSL checkpoint.")
+    REJECTION_CALIBRATION_FILE = str(calibration)
+    del saved
 problems = check_paths_exist({"CHECKPOINT_PATH": CHECKPOINT_PATH, "POSE_FILE": POSE_FILE, "VIDEO_FILE": VIDEO_FILE})
 if not CHECKPOINT_PATH or (POSE_FILE is None) == (VIDEO_FILE is None):
     problems.append("set CHECKPOINT_PATH and exactly one of POSE_FILE / VIDEO_FILE")
@@ -827,6 +859,32 @@ NOTEBOOKS = {
     "training/train_psl_from_scratch.ipynb": lambda: build_training_notebook(
         "Train RaabtaAI on PSL from scratch", "Attach the previous PSL poses and the prepared PSL manifest, frozen split and sentence bank. Use the same commit and settings as the PSL GPU preflight.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training", psl_only=True),
+    "training/train_psl_default.ipynb": lambda: build_training_notebook(
+        "Train the default RaabtaAI PSL recognizer",
+        "Train CTR-GCN with joint-and-frame attention. Attach the previous PSL poses and saved PSL prep output.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, spatial_encoder="ctr_gcn_stja"),
+    "training/train_psl_stja_ablation.ipynb": lambda: build_training_notebook(
+        "Train the PSL joint-and-frame attention ablation",
+        "Attach the same version of the previous PSL poses and the same saved PSL prep output as the baseline. "
+        "Start from scratch at a 20-epoch cap. Compare the saved validation metrics with the baseline at matching training budgets. "
+        "This notebook evaluates validation only.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
+    "training/resume_psl_stja_epochs_21_to_60.ipynb": lambda: build_training_notebook(
+        "Continue the PSL joint-and-frame attention ablation through epoch 60",
+        "Resume the saved PSL STJA run from its epoch-20 checkpoint. This notebook evaluates validation only.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=60, psl_resume_epoch=20,
+        repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
+    "training/resume_psl_stja_epochs_61_to_100.ipynb": lambda: build_training_notebook(
+        "Continue the PSL joint-and-frame attention ablation through epoch 100",
+        "Resume the saved PSL STJA run from epoch 60. Validation early stopping is disabled for this run. "
+        "The learning-rate scheduler and best-checkpoint selection still use validation WER. "
+        "The training log reports validation metrics for each epoch, including epoch 100.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="psl-ablation-stja",
+        spatial_encoder="ctr_gcn_stja", disable_early_stopping=True),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
@@ -854,6 +912,7 @@ NOTEBOOKS = {
         "psl_transfer", "MVS-2_ISHARAH_TO_PSL", "configs/mvs_psl_transfer.yaml", ".../ISHARAH_PRETRAINING/checkpoints/best.pt"),
     "evaluation/evaluate_mvs.ipynb": build_evaluate,
     "evaluation/evaluate_psl_baseline_test.ipynb": build_evaluate_psl_baseline,
+    "evaluation/evaluate_psl_stja_test.ipynb": lambda: build_evaluate_psl_baseline(stja=True),
     "inference/inference_demo.ipynb": build_inference,
 }
 
