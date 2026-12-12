@@ -395,7 +395,7 @@ overrides = [f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={
 if SENTENCE_BANK_PATH:
     overrides.append(f"data.sentence_bank_path={SENTENCE_BANK_PATH}")
 configuration = load_training_configuration(REPOSITORY / config_file, overrides + EXTRA_OVERRIDES + [
-    "model.spatial_encoder=ctr_gcn", "training.device=cuda",
+    ''' + ('"training.device=cuda",' if psl_only else '"model.spatial_encoder=ctr_gcn", "training.device=cuda",') + '''
 ])
 Path(OUTPUT_FOLDER).mkdir(parents=True, exist_ok=True)
 save_configuration(configuration, Path(OUTPUT_FOLDER) / "resolved_config.yaml")
@@ -410,7 +410,7 @@ overfit_passed = any(check["check"] == "short overfit on real training clips" an
 passed = report["passed"] and overfit_passed
 from prepare_verified_mvs_data import write_json
 write_json(Path(OUTPUT_FOLDER) / "verification.json", {
-    "repository_commit": COMMIT, "dataset": DATASET, "spatial_encoder": "ctr_gcn", "gpu": torch.cuda.get_device_name(0),
+    "repository_commit": COMMIT, "dataset": DATASET, "spatial_encoder": configuration["model"]["spatial_encoder"], "gpu": torch.cuda.get_device_name(0),
     "preflight_passed": passed, "task_8_ready": passed and DATASET == "psl" and RUN_UNIT_TESTS and RUN_SYNTHETIC_SMOKE_TEST,
     "unit_tests_run": RUN_UNIT_TESTS, "synthetic_smoke_run": RUN_SYNTHETIC_SMOKE_TEST,
     "data": next((check["details"] for check in report["checks"] if check["check"] == "manifest, split and data readiness"), {}),
@@ -423,7 +423,7 @@ print("PREFLIGHT PASSED", report["counts"], "for", DATASET)
 
 Review `real_data/preflight_report.json` and the SHA printed by the notebook. Once
 `verification.json` reports `task_8_ready: true`, use the same inputs and settings in
-`training/train_psl_from_scratch.ipynb`. Rerun preflight if `main` changes the training pipeline.
+`training/train_psl_default.ipynb`. Rerun preflight if `main` changes the training pipeline.
 """ if psl_only else f'''
 ## Fix and rerun
 
@@ -788,8 +788,8 @@ a rejection. Offline complete-clip inference, not streaming. Speech (optional) s
 provider (`gtts` needs internet).
 '''),
         markdown("## 1. Settings"),
-        code(REPOSITORY_SETTINGS + '''
-CHECKPOINT_PATH = None                  # .../checkpoints/best.pt
+        code(PSL_LATEST_SETTINGS + '''
+CHECKPOINT_PATH = None                  # auto-select the attached PSL STJA best.pt
 POSE_FILE = None                        # e.g. "/kaggle/input/pslpose-signer01/psl/signer01/01_05/01_05.npy"
 VIDEO_FILE = None                       # a complete clip (exactly one of POSE_FILE / VIDEO_FILE)
 REJECTION_CALIBRATION_FILE = None       # .../evaluation/validation/rejection_calibration.json
@@ -799,7 +799,7 @@ SPEECH_PROVIDER = "gtts"                # needs internet access; "none" for text
 LAUNCH_GRADIO = False                   # local demo UI (no public share link)
 '''),
         markdown("## 2. Environment"),
-        code(BOOTSTRAP + '''
+        code(PSL_LATEST_BOOTSTRAP + '''
 POSE_PYTHON = None
 if VIDEO_FILE:
     POSE_PYTHON = "/tmp/pose_env/bin/python"
@@ -811,6 +811,24 @@ if VIDEO_FILE:
         markdown("## 3. Translate"),
         code(DISCOVERY + '''
 from raabta_mvs.inference import run_inference
+if CHECKPOINT_PATH is None:
+    from psl_baseline_inputs import discover_psl_checkpoint
+    from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint
+
+    CHECKPOINT_PATH = discover_psl_checkpoint("MVS-1_PSL_STJA", "best.pt")
+    saved = load_checkpoint(CHECKPOINT_PATH, "cpu")
+    if saved["epoch"] != 69 or saved["metadata"]["model_configuration"]["spatial_encoder"] != "ctr_gcn_stja":
+        raise ValueError("Attach the evaluated PSL STJA training output containing epoch 69's best.pt.")
+    calibration = Path(REJECTION_CALIBRATION_FILE) if REJECTION_CALIBRATION_FILE else (
+        Path(CHECKPOINT_PATH).parent.parent / "evaluation/validation/rejection_calibration.json"
+    )
+    provenance = json.loads(calibration.read_text(encoding="utf-8")).get("provenance", {})
+    if (provenance.get("checkpoint_identity"), provenance.get("split_hash"), provenance.get("partition")) != (
+        compute_checkpoint_identity(CHECKPOINT_PATH), saved["metadata"]["split_manifest_hash"], "validation"
+    ):
+        raise ValueError("The validation calibration does not match the default PSL checkpoint.")
+    REJECTION_CALIBRATION_FILE = str(calibration)
+    del saved
 problems = check_paths_exist({"CHECKPOINT_PATH": CHECKPOINT_PATH, "POSE_FILE": POSE_FILE, "VIDEO_FILE": VIDEO_FILE})
 if not CHECKPOINT_PATH or (POSE_FILE is None) == (VIDEO_FILE is None):
     problems.append("set CHECKPOINT_PATH and exactly one of POSE_FILE / VIDEO_FILE")
@@ -841,6 +859,11 @@ NOTEBOOKS = {
     "training/train_psl_from_scratch.ipynb": lambda: build_training_notebook(
         "Train RaabtaAI on PSL from scratch", "Attach the previous PSL poses and the prepared PSL manifest, frozen split and sentence bank. Use the same commit and settings as the PSL GPU preflight.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training", psl_only=True),
+    "training/train_psl_default.ipynb": lambda: build_training_notebook(
+        "Train the default RaabtaAI PSL recognizer",
+        "Train CTR-GCN with joint-and-frame attention. Attach the previous PSL poses and saved PSL prep output.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, spatial_encoder="ctr_gcn_stja"),
     "training/train_psl_stja_ablation.ipynb": lambda: build_training_notebook(
         "Train the PSL joint-and-frame attention ablation",
         "Attach the same version of the previous PSL poses and the same saved PSL prep output as the baseline. "

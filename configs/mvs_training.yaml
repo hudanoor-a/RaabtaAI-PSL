@@ -1,9 +1,9 @@
-# Experiment 1 (MVS-1_PSL_SCRATCH): PSL-only baseline, all parameters from scratch, MVS-Core features (271 per frame).
+# Default PSL recognizer: CTR-GCN with STJA, trained from scratch on MVS-Core features (271 per frame).
 # Starting hyperparameters, not claimed optimal values. Unknown keys are rejected (src/raabta_mvs/configuration.py).
 # Paths marked PLACEHOLDER must be set (notebook settings cell or --override section.key=value).
 
 experiment:
-  name: MVS-1_PSL_SCRATCH
+  name: MVS-1_PSL_STJA
   training_mode: psl_scratch
   seed: 20261125
   deterministic: true
@@ -56,7 +56,7 @@ augmentation:
   horizontal_flip: {enabled: false}
 
 model:
-  spatial_encoder: linear_projection   # ctr_gcn enables the provisional compact graph
+  spatial_encoder: ctr_gcn_stja          # PSL default; ctr_gcn reproduces the graph baseline
   projection_dimension: 256
   projection_dropout: 0.20
   temporal_channels: 256
