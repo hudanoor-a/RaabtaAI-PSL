@@ -93,12 +93,22 @@ def test_sentence_matching_variants_ambiguity_and_rejection():
     assert len(bank.candidates) == 6 and bank.describe()["candidates_with_out_of_vocabulary_glosses"] == 1
     result = match_sentence(bank, peaked([2, 1], 5), 7)
     assert result["status"] == "accepted" and result["sentence_id"] == "1" and result["urdu_text"] == "پہلا" and result["score_margin"] > 0
+    assert result["possible_matches"] == []
+    uncertain = match_sentence(bank, peaked([2, 1], 5), 7, {"minimum_top_two_score_margin": result["score_margin"] + 1})
+    assert uncertain["status"] == "rejected" and uncertain["rejection_reason"] == "insufficient_margin"
+    assert uncertain["sentence_id"] is None and uncertain["urdu_text"] is None
+    assert uncertain["possible_matches"] == [
+        {"sentence_id": sentence_id, "urdu_text": bank.urdu_by_sentence[sentence_id]}
+        for sentence_id in uncertain["ranked_sentence_ids"][:3]
+    ]
+    assert len(uncertain["possible_matches"]) == 3
     ambiguous = match_sentence(bank, peaked([4, 0, 4], 5), 10)
     assert ambiguous["status"] == "rejected" and ambiguous["rejection_reason"] == "indistinguishable_sentences"
     assert ambiguous["ambiguous_sentence_ids"] == ["3", "4"] and ambiguous["user_message_urdu"]
     strict = match_sentence(bank, peaked([1, 2], 5), 7, {"minimum_best_log_probability_per_output_frame": 0.0})
     assert strict["rejection_reason"] == "insufficient_confidence"
-    assert match_sentence(bank, peaked([1, 2], 5), 7, quality_tier="C")["rejection_reason"] == "insufficient_input_quality"
+    low_quality = match_sentence(bank, peaked([1, 2], 5), 7, quality_tier="C")
+    assert low_quality["rejection_reason"] == "insufficient_input_quality" and low_quality["possible_matches"] == []
     assert json.loads(json.dumps(result, ensure_ascii=False))["urdu_text"] == "پہلا"
 
 

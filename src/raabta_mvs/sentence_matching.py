@@ -130,6 +130,10 @@ def match_sentence(bank: SentenceBank, log_probabilities: torch.Tensor, output_l
               "quality_warnings": list(quality_warnings or []), "rejection_reason": reason, "ambiguous_sentence_ids": ambiguous,
               "rejection_thresholds_calibrated": calibrated, "signals": signals,
               "scope": "closed-set retrieval from the verified sentence bank (not open translation)"}
+    result["possible_matches"] = [
+        {"sentence_id": sentence_id, "urdu_text": bank.urdu_by_sentence[sentence_id]}
+        for sentence_id in result["ranked_sentence_ids"][:3]
+    ] if reason == "insufficient_margin" else []
     if reason:
         result["user_message_urdu"] = URDU_REJECTION_MESSAGE
     if result["score_margin"] == math.inf:
