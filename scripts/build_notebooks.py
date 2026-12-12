@@ -792,6 +792,7 @@ provider (`gtts` needs internet).
 CHECKPOINT_PATH = None                  # auto-select the attached PSL STJA best.pt
 POSE_FILE = None                        # e.g. "/kaggle/input/pslpose-signer01/psl/signer01/01_05/01_05.npy"
 VIDEO_FILE = None                       # a complete clip (exactly one of POSE_FILE / VIDEO_FILE)
+VIDEO_AS_FLAT_POSE = False              # True matches training poses without extraction sidecars
 REJECTION_CALIBRATION_FILE = None       # .../evaluation/validation/rejection_calibration.json
 HAND_RECOVERY_CALIBRATION_FILE = None   # hand_recovery_calibration.json of the training extraction (video input)
 GENERATE_SPEECH = False
@@ -835,7 +836,8 @@ if not CHECKPOINT_PATH or (POSE_FILE is None) == (VIDEO_FILE is None):
 if problems:
     raise ValueError("\\n".join(problems))
 result = run_inference(CHECKPOINT_PATH, POSE_FILE, VIDEO_FILE, None, REJECTION_CALIBRATION_FILE, "cpu", GENERATE_SPEECH, SPEECH_PROVIDER,
-                       pose_python=POSE_PYTHON, hand_recovery_calibration_file=HAND_RECOVERY_CALIBRATION_FILE, output_folder="/kaggle/working/inference")
+                       pose_python=POSE_PYTHON, hand_recovery_calibration_file=HAND_RECOVERY_CALIBRATION_FILE,
+                       output_folder="/kaggle/working/inference", video_as_flat_pose=VIDEO_AS_FLAT_POSE)
 from IPython.display import HTML, Audio, display
 display(HTML(f"<div dir='rtl' style='font-size:28px'>{result.get('urdu_text') or result.get('user_message_urdu', '')}</div>"))
 print(json.dumps({k: v for k, v in result.items() if k != "signals"}, indent=1, ensure_ascii=False, default=str))
@@ -845,7 +847,8 @@ if (result.get("speech") or {}).get("speech_generated"):
         code('''
 if LAUNCH_GRADIO:
     import run_demo
-    run_demo.launch_demo(CHECKPOINT_PATH, REJECTION_CALIBRATION_FILE, POSE_PYTHON, HAND_RECOVERY_CALIBRATION_FILE)
+    run_demo.launch_demo(CHECKPOINT_PATH, REJECTION_CALIBRATION_FILE, POSE_PYTHON, HAND_RECOVERY_CALIBRATION_FILE,
+                         video_as_flat_pose=VIDEO_AS_FLAT_POSE)
 '''),
     ])
 
