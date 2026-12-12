@@ -438,8 +438,13 @@ in `training/{training_notebook}`. Start Task 8 when `verification.json` reports
 def build_training_notebook(title: str, description: str, mode: str, experiment: str, config_file: str, source_hint: str,
                             psl_only: bool = False, psl_epoch_cap: int = 20,
                             psl_resume_epoch: int | None = None, repository_branch: str = "main",
-                            spatial_encoder: str = "ctr_gcn") -> dict:
+                            spatial_encoder: str = "ctr_gcn", disable_early_stopping: bool = False) -> dict:
     is_isharah_pretraining = mode == "isharah_pretraining"
+    early_stopping_override = '''
+# The scratch phase uses None to disable validation early stopping.
+configuration["training"]["early_stopping_patience"] = None
+print("Validation early stopping disabled for this run.")
+''' if disable_early_stopping else ""
     repository_settings = REPOSITORY_SETTINGS
     if mode in ("isharah_pretraining", "psl_scratch"):
         repository_settings = MAIN_REPOSITORY_SETTINGS
@@ -593,7 +598,7 @@ if SMOKE_TEST:
     overrides += ["training.maximum_epochs=2", "data.clip_limit_per_partition=64", "transfer.full_finetuning.maximum_epochs=2",
                   "transfer.head_warmup.epochs=1", f"training.device={'cuda' if GPU else 'cpu'}", "data.num_workers=0"]
 configuration = load_training_configuration(REPOSITORY / CONFIG_FILE, overrides + EXTRA_OVERRIDES)
-print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1, default=str))
+''' + early_stopping_override + '''print(json.dumps({k: configuration[k] for k in ("experiment", "data")}, indent=1, default=str))
 '''),
         markdown("## 4. Train"),
         code('''
@@ -842,6 +847,14 @@ NOTEBOOKS = {
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
         psl_only=True, psl_epoch_cap=60, psl_resume_epoch=20,
         repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
+    "training/resume_psl_stja_epochs_61_to_100.ipynb": lambda: build_training_notebook(
+        "Continue the PSL joint-and-frame attention ablation through epoch 100",
+        "Resume the saved PSL STJA run from epoch 60. Validation early stopping is disabled for this run. "
+        "The learning-rate scheduler and best-checkpoint selection still use validation WER. "
+        "The training log reports validation metrics for each epoch, including epoch 100.",
+        "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
+        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="codex/psl-stja-ablation",
+        spatial_encoder="ctr_gcn_stja", disable_early_stopping=True),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
         "psl_scratch", "MVS-1_PSL_SCRATCH", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
