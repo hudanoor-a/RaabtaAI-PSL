@@ -646,7 +646,7 @@ def build_evaluate_psl_baseline(stja: bool = False) -> dict:
     best_epoch = 69 if stja else 79
     experiment = "MVS-1_PSL_STJA" if stja else "MVS-1_PSL_SCRATCH"
     output_name = "raabta_mvs_psl_stja_evaluation" if stja else "raabta_mvs_psl_baseline_evaluation"
-    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "codex/psl-stja-ablation"')
+    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "psl-ablation-stja"')
                 if stja else PSL_LATEST_SETTINGS)
     return notebook([
         markdown(f"""# Evaluate the frozen {model_name} on test
@@ -847,20 +847,20 @@ NOTEBOOKS = {
         "Start from scratch at a 20-epoch cap. Compare the saved validation metrics with the baseline at matching training budgets. "
         "This notebook evaluates validation only.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
-        psl_only=True, repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
+        psl_only=True, repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_stja_epochs_21_to_60.ipynb": lambda: build_training_notebook(
         "Continue the PSL joint-and-frame attention ablation through epoch 60",
         "Resume the saved PSL STJA run from its epoch-20 checkpoint. This notebook evaluates validation only.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
         psl_only=True, psl_epoch_cap=60, psl_resume_epoch=20,
-        repository_branch="codex/psl-stja-ablation", spatial_encoder="ctr_gcn_stja"),
+        repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_stja_epochs_61_to_100.ipynb": lambda: build_training_notebook(
         "Continue the PSL joint-and-frame attention ablation through epoch 100",
         "Resume the saved PSL STJA run from epoch 60. Validation early stopping is disabled for this run. "
         "The learning-rate scheduler and best-checkpoint selection still use validation WER. "
         "The training log reports validation metrics for each epoch, including epoch 100.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
-        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="codex/psl-stja-ablation",
+        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="psl-ablation-stja",
         spatial_encoder="ctr_gcn_stja", disable_early_stopping=True),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",
