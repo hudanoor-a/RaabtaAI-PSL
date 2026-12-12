@@ -85,7 +85,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                   sentence_bank_path: str | Path | None = None, rejection_calibration_file: str | Path | None = None, device: str = "cpu",
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
                   pose_python: str | None = None, extraction_configuration: str | Path | None = None,
-                  hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None) -> dict:
+                  hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None,
+                  *, video_as_flat_pose: bool = False) -> dict:
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections."""
     from raabta_mvs.annotation_loading import load_sentence_bank
     from raabta_mvs.sentence_matching import load_rejection_settings
@@ -107,7 +108,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                                                              Path(extraction_configuration) if extraction_configuration else None,
                                                              Path(hand_recovery_calibration_file) if hand_recovery_calibration_file else None)
             timing["extraction_seconds"] = round(time.perf_counter() - started, 3)
-        clip = read_pose_file(pose_file, minimum_body_joint_visibility=bundle.preprocessing["minimum_body_joint_visibility"])
+        clip = read_pose_file(pose_file, minimum_body_joint_visibility=bundle.preprocessing["minimum_body_joint_visibility"],
+                              use_sidecars=not (video is not None and video_as_flat_pose))
         result = infer_pose_clip(clip, bundle, bank, rejection)
     except (PoseDataError, OSError, ValueError) as error:
         result = rejected_result("invalid_input", [f"{type(error).__name__}: {error}"])
