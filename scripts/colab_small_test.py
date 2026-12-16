@@ -47,7 +47,7 @@ SETTINGS_PATH = "configs/colab_small_test.yaml"
 PACK_MAGIC = b"RAABTA-PSL-PACK-1\n"
 RAW_VALUES_PER_FRAME = 1662
 RESULT_PREFIX = "SMALL_TEST_RESULT "
-ACCOUNTS = {"main": "colab", "second": "colab-1"}
+ACCOUNTS = {"main": "colab", "second": "colab-1", **{f"slot{n}": f"colab-{n}" for n in range(2, 10)}}   # colab-N = Google account N
 
 
 # ---- pack (numpy only) ------------------------------------------------------------------------------------------
