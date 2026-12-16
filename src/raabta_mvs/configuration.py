@@ -42,7 +42,8 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
                  "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
                  "session_deadline_minutes": None, "sealed_test_monitoring": False, "maximum_nonfinite_batch_fraction": 0.05,
-                 "validation_every_n_epochs": 1, "sealed_test_every_n_epochs": 1},
+                 "validation_every_n_epochs": 1, "sealed_test_every_n_epochs": 1,
+                 "warmup_epochs": 0, "weight_averaging": "none", "weight_averaging_decay": 0.999},
     "transfer": {"source_checkpoint_path": None, "normalization_statistics": "source",
                  "head_warmup": {"epochs": 3, "freeze_encoder": True, "classifier_learning_rate": 0.001},
                  "full_finetuning": {"maximum_epochs": 50, "encoder_learning_rate": 0.00005, "classifier_learning_rate": 0.0003,
@@ -114,8 +115,15 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append(f"training.{name} must be > 0")
     if training["optimizer"] != "adamw":
         problems.append("training.optimizer: only adamw is implemented")
-    if training["scheduler"] not in ("reduce_on_plateau", "none"):
-        problems.append("training.scheduler must be reduce_on_plateau or none")
+    if training["scheduler"] not in ("reduce_on_plateau", "none", "cosine_with_warmup"):
+        problems.append("training.scheduler must be reduce_on_plateau, cosine_with_warmup or none")
+    if type(training["warmup_epochs"]) is not int or training["warmup_epochs"] < 0 or (
+            isinstance(training["maximum_epochs"], int) and training["warmup_epochs"] >= training["maximum_epochs"]):
+        problems.append("training.warmup_epochs must be an integer in [0, maximum_epochs)")
+    if training["weight_averaging"] not in ("none", "exponential_moving_average"):
+        problems.append("training.weight_averaging must be none or exponential_moving_average")
+    if not isinstance(training["weight_averaging_decay"], float) or not 0 < training["weight_averaging_decay"] < 1:
+        problems.append("training.weight_averaging_decay must be a number in (0, 1)")
     if training["mixed_precision"] not in ("auto", "bf16", "fp16", "none"):
         problems.append("training.mixed_precision must be auto, bf16, fp16 or none")
     if training["monitor"] != "validation_wer":
