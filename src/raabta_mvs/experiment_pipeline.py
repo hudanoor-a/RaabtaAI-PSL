@@ -164,7 +164,8 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
                     exclusion_report["flagged_evaluation_clips"])
     schema = build_feature_schema(data["feature_schema"])
     store = PreparedSequenceStore(dict(configuration["preprocessing"], joint_selection=schema.joint_selection,
-                                       coordinate_dimensions=schema.coordinate_dimensions), data["cache_folder"], schema.use_recovered_hands)
+                                       coordinate_dimensions=schema.coordinate_dimensions), data["cache_folder"], schema.use_recovered_hands,
+                                  data["preload_prepared_sequences"])
     reasons: dict = {name: Counter() for name in partitions}
     if exclusion_report is not None and "train" in partitions:
         reasons["train"]["excluded:label_exclusion_list"] = exclusion_report["training_clips_excluded"]

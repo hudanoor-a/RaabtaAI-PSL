@@ -29,7 +29,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
              "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
              "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
              "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None,
-             "label_exclusion_list_path": None},
+             "label_exclusion_list_path": None, "preload_prepared_sequences": False},
     "preprocessing": copy.deepcopy(DEFAULT_PREPROCESSING),
     "standardization": {"enabled": True, "minimum_standard_deviation": 0.0001, "clipping_standard_deviations": 5.0},
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
@@ -39,7 +39,8 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
                  "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
                  "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
-                 "session_deadline_minutes": None, "sealed_test_monitoring": False, "maximum_nonfinite_batch_fraction": 0.05},
+                 "session_deadline_minutes": None, "sealed_test_monitoring": False, "maximum_nonfinite_batch_fraction": 0.05,
+                 "validation_every_n_epochs": 1},
     "transfer": {"source_checkpoint_path": None, "normalization_statistics": "source",
                  "head_warmup": {"epochs": 3, "freeze_encoder": True, "classifier_learning_rate": 0.001},
                  "full_finetuning": {"maximum_epochs": 50, "encoder_learning_rate": 0.00005, "classifier_learning_rate": 0.0003,
@@ -89,7 +90,7 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
     if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:
         problems.append("data.maximum_invalid_alignment_fraction must be in [0, 1)")
-    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience"):
+    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience", "validation_every_n_epochs"):
         if not isinstance(training[name], int) or training[name] < (0 if name == "scheduler_patience" else 1):
             problems.append(f"training.{name} must be a positive integer")
     for name in ("learning_rate", "minimum_learning_rate", "adam_epsilon"):
