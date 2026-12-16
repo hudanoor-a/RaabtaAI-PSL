@@ -1,0 +1,191 @@
+"""Per-signer test-time adaptation: which numbers move, exact reset, pseudo-label rule, batched scoring, the
+validation-only choice rule. SYNTHETIC data only, CPU, fast."""
+
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY / "scripts"))
+
+import evaluate_test_time_adaptation as script  # noqa: E402
+from raabta_mvs.feature_extraction import build_feature_schema  # noqa: E402
+from raabta_mvs.model import RaabtaMVS  # noqa: E402
+from raabta_mvs.sentence_matching import SentenceBank  # noqa: E402
+from raabta_mvs.test_time_adaptation import (AdaptationSettings, SignerClip, adapt_and_rescore_signer, adapt_model,  # noqa: E402
+                                             build_default_grid, choose_pseudo_labels, describe_ranking, score_clips,
+                                             select_adaptation_parameters)
+from raabta_mvs.vocabulary import build_vocabulary  # noqa: E402
+
+SMALL = {"projection_dimension": 16, "temporal_channels": 16, "lstm_hidden_dimension": 8}
+VOCABULARY = build_vocabulary("psl", [["A", "B", "C", "D"]])
+BANK = SentenceBank([{"sentence_id": "1", "gloss_sequence": ["A", "B"], "urdu_text": "a"},
+                     {"sentence_id": "2", "gloss_sequence": ["C"], "urdu_text": "b"},
+                     {"sentence_id": "3", "gloss_sequence": ["D", "A"], "urdu_text": "c"}], VOCABULARY)
+DIMENSION = 6
+
+
+def make_model(seed=0, configuration=None, dimension=DIMENSION, schema=None):
+    torch.manual_seed(seed)
+    return RaabtaMVS(dimension, VOCABULARY.size_including_blank, dict(SMALL, **(configuration or {})), schema).eval()
+
+
+def make_clips(count=12, seed=0, dimension=DIMENSION):
+    generator = np.random.default_rng(seed)
+    return [SignerClip(f"c{index}", generator.normal(size=(int(generator.integers(10, 30)), dimension)).astype(np.float32))
+            for index in range(count)]
+
+
+def states_equal(first, second):
+    return all(torch.equal(first[key], second[key]) for key in first)
+
+
+def test_parameter_groups_hold_only_layer_norms_and_optionally_the_classifier():
+    model = make_model()
+    norm = dict(select_adaptation_parameters(model, "norm"))
+    layer_norms = [m for m in model.modules() if isinstance(m, torch.nn.LayerNorm)]
+    assert len(norm) == 2 * len(layer_norms) and all(name.endswith((".weight", ".bias")) for name in norm)
+    assert sum(p.numel() for p in norm.values()) == sum(p.numel() for m in layer_norms for p in m.parameters())
+    head = dict(select_adaptation_parameters(model, "norm_head"))
+    assert set(head) - set(norm) == {"classifier.weight", "classifier.bias"}
+    with pytest.raises(ValueError):
+        select_adaptation_parameters(model, "everything")
+    with pytest.raises(ValueError):
+        AdaptationSettings(parameters="lstm")
+
+
+def test_hand_shape_graph_model_exposes_its_layer_norms():
+    schema = build_feature_schema("mvs_core_hand_shape").describe()
+    model = make_model(configuration={"spatial_encoder": "ctr_gcn_stja", "graph_channels": [8, 12], "hand_shape_branch": True,
+                                      "hand_shape_dimension": 8}, dimension=schema["dimension"], schema=schema)
+    names = [name for name, _ in select_adaptation_parameters(model, "norm")]
+    assert any(name.startswith("encoder.spatial_encoder.blocks.") for name in names)
+    assert any(name.startswith("encoder.spatial_encoder.hand_shape.") for name in names)
+    assert any(name.startswith("encoder.temporal_blocks.") for name in names)
+    assert "encoder.output_normalization.weight" in names
+
+
+@pytest.mark.parametrize("group", ["norm", "norm_head"])
+def test_adaptation_moves_only_the_chosen_numbers(group):
+    model, clips = make_model(), make_clips()
+    original = {key: value.clone() for key, value in model.state_dict().items()}
+    scored = score_clips(model, clips, BANK, torch.device("cpu"))
+    labels = choose_pseudo_labels(clips, scored, VOCABULARY, -math.inf)
+    assert labels
+    stats = adapt_model(model, clips, labels, AdaptationSettings(steps=5, learning_rate=1e-2, parameters=group, batch_size=4), torch.device("cpu"))
+    assert stats["updates"] == 5
+    chosen = {name for name, _ in select_adaptation_parameters(model, group)}
+    changed = {key for key, value in model.state_dict().items() if not torch.equal(value, original[key])}
+    assert changed and changed <= chosen
+    assert all(parameter.requires_grad for parameter in model.parameters())   # flags restored
+
+
+def test_weights_are_restored_exactly_after_each_signer_and_after_an_error(monkeypatch):
+    model, clips = make_model(), make_clips()
+    original = {key: value.clone() for key, value in model.state_dict().items()}
+    settings = AdaptationSettings(minimum_margin=-math.inf, steps=4, learning_rate=1e-2, parameters="norm_head", batch_size=4)
+    result = adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, settings)
+    assert result["adaptation"]["updates"] == 4 and result["pseudo_labels"]
+    assert states_equal(model.state_dict(), original) and not model.training
+
+    import raabta_mvs.test_time_adaptation as module
+
+    def broken_scoring(*arguments, **keywords):
+        raise RuntimeError("scoring failed after the update")
+    real_score = module.score_clips
+    before = real_score(model, clips, BANK, torch.device("cpu"))
+    monkeypatch.setattr(module, "score_clips", broken_scoring)
+    with pytest.raises(RuntimeError):
+        module.adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, settings, before=before)
+    assert states_equal(model.state_dict(), original)
+
+
+def test_adaptation_is_deterministic_and_fits_its_pseudo_labels():
+    clips = make_clips(16)
+    settings = AdaptationSettings(minimum_margin=-math.inf, steps=40, learning_rate=3e-2, parameters="norm_head", batch_size=8)
+    first = adapt_and_rescore_signer(make_model(), clips, BANK, VOCABULARY, settings)
+    second = adapt_and_rescore_signer(make_model(), clips, BANK, VOCABULARY, settings)
+    assert first["adaptation"]["losses"] == second["adaptation"]["losses"]
+    assert [r["greedy_token_ids"] for r in first["after"]] == [r["greedy_token_ids"] for r in second["after"]]
+    losses = first["adaptation"]["losses"]
+    assert np.mean(losses[-5:]) < np.mean(losses[:5])
+
+
+def test_pseudo_labels_need_the_margin_a_usable_input_and_a_feasible_target():
+    clips = [SignerClip("ok", np.zeros((4, DIMENSION), np.float32)), SignerClip("low", np.zeros((4, DIMENSION), np.float32)),
+             SignerClip("tier_c", np.zeros((4, DIMENSION), np.float32), usable_for_pseudo_label=False), SignerClip("failed", None, False),
+             SignerClip("short", np.zeros((4, DIMENSION), np.float32)), SignerClip("unique", np.zeros((4, DIMENSION), np.float32))]
+    scored = [{"failed_input": False, "best_gloss_sequence": ["A", "B"], "margin": 25.0, "output_length": 5},
+              {"failed_input": False, "best_gloss_sequence": ["C"], "margin": 3.0, "output_length": 5},
+              {"failed_input": False, "best_gloss_sequence": ["C"], "margin": 50.0, "output_length": 5},
+              {"failed_input": True, "best_gloss_sequence": None, "margin": None, "output_length": 0},
+              {"failed_input": False, "best_gloss_sequence": ["A", "A"], "margin": 50.0, "output_length": 2},   # needs 3 frames
+              {"failed_input": False, "best_gloss_sequence": ["D"], "margin": math.inf, "output_length": 5}]
+    chosen = choose_pseudo_labels(clips, scored, VOCABULARY, 20.0)
+    assert chosen == [(0, VOCABULARY.encode(["A", "B"])), (5, VOCABULARY.encode(["D"]))]
+
+
+def test_margin_skips_a_second_sentence_with_the_same_glosses():
+    ranked = [{"sentence_id": "3", "gloss_sequence": ["D", "D"], "log_probability": -1.0, "ranking_score": -1.0},
+              {"sentence_id": "4", "gloss_sequence": ["D", "D"], "log_probability": -1.0, "ranking_score": -1.0},
+              {"sentence_id": "2", "gloss_sequence": ["C"], "log_probability": -7.5, "ranking_score": -7.5}]
+    assert describe_ranking(ranked)["margin"] == pytest.approx(6.5)
+    assert describe_ranking(ranked[:1])["margin"] == math.inf
+    assert describe_ranking([dict(ranked[0], log_probability=-math.inf)])["best_sentence_id"] is None
+
+
+def test_batched_scoring_matches_one_clip_at_a_time():
+    model, clips = make_model(), make_clips(9) + [SignerClip("failed", None, False)]
+    batched = score_clips(model, clips, BANK, torch.device("cpu"), batch_size=4)
+    for clip, result in zip(clips, batched):
+        alone = score_clips(model, [clip], BANK, torch.device("cpu"), batch_size=1)[0]
+        assert alone["greedy_token_ids"] == result["greedy_token_ids"] and alone["best_sentence_id"] == result["best_sentence_id"]
+        assert (alone["margin"] is None and result["margin"] is None) or alone["margin"] == pytest.approx(result["margin"], rel=1e-4, abs=1e-4)
+    assert batched[-1]["failed_input"]
+
+
+def test_no_confident_clip_means_no_update_and_the_same_scores():
+    model, clips = make_model(), make_clips()
+    result = adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, AdaptationSettings(minimum_margin=1e12))
+    assert result["adaptation"]["updates"] == 0 and result["after"] is result["before"]
+
+
+def test_default_grid_is_unique_and_starts_mild():
+    grid = build_default_grid()
+    assert len({settings.name for settings in grid}) == len(grid)
+    assert grid[0].parameters == "norm" and grid[0].steps == min(s.steps for s in grid) and grid[0].minimum_margin == max(s.minimum_margin for s in grid)
+    assert AdaptationSettings.from_description(grid[5].describe()) == grid[5]
+
+
+def tune_line(signer, setting, grid_index, wer, fold=0, partition="validation"):
+    return {"fold": fold, "signer": signer, "partition": partition, "setting": setting, "grid_index": grid_index,
+            "settings": {"name": setting}, "after": {"wer_greedy": wer}}
+
+
+def test_choice_uses_the_mean_over_validation_signers_and_prefers_milder_ties():
+    lines = [tune_line(1, "none", -1, 0.30), tune_line(6, "none", -1, 0.10),
+             tune_line(1, "mild", 0, 0.24), tune_line(6, "mild", 0, 0.12),       # mean 0.18
+             tune_line(1, "strong", 5, 0.20), tune_line(6, "strong", 5, 0.16),   # mean 0.18: tie, milder wins
+             tune_line(1, "partial", 2, 0.01)]                                  # not run on every signer: ignored
+    choice = script.choose_settings(lines)
+    assert choice["chosen"] == "mild" and choice["incomplete_settings"] == ["partial"]
+    assert choice["mean_validation_wer_without_adaptation"] == pytest.approx(0.20)
+    worse = [tune_line(1, "none", -1, 0.1), tune_line(6, "none", -1, 0.1), tune_line(1, "bad", 0, 0.2), tune_line(6, "bad", 0, 0.1)]
+    assert script.choose_settings(worse)["chosen"] == "none"
+    with pytest.raises(ValueError):
+        script.choose_settings(lines + [tune_line(9, "mild", 0, 0.0, partition="test")])
+
+
+def test_measure_counts_failed_inputs_as_empty_and_reports_verified_only():
+    rows = [{"clip_id": "a", "reference_glosses": ["A", "B"], "reference_sentence_id": "1", "annotated": True, "label_exclusion_reasons": []},
+            {"clip_id": "b", "reference_glosses": ["C"], "reference_sentence_id": "2", "annotated": True, "label_exclusion_reasons": ["false"]}]
+    scored = [{"greedy_token_ids": VOCABULARY.encode(["A", "B"]), "best_sentence_id": "1"},
+              {"greedy_token_ids": [], "best_sentence_id": None}]
+    result = script.measure(rows, scored, VOCABULARY, {"1": ["A", "B"], "2": ["C"]})
+    assert result["wer_greedy"] == pytest.approx(1 / 3) and result["wer_bank_sentence"] == pytest.approx(1 / 3)
+    assert result["sentence_accuracy"] == 0.5 and result["verified_clips"] == 1 and result["verified_wer_greedy"] == 0.0
