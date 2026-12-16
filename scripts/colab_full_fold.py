@@ -41,6 +41,39 @@ PACK_FILE = "psl_full.pack"
 PACK_MAGIC = b"RAABTA-PSL-FULL-PACK-1\n"
 RAW_VALUES_PER_FRAME = 1662
 RESULT_PREFIX = "FULL_FOLD_RESULT "
+# Runs scripts/run_full_compare_session.py of the UNCHANGED code commit with another seed: COMMON_OVERRIDES is built at
+# import, so the experiment.seed entry is replaced in that list before main() builds the commands.
+# argv: <seed> <path of run_full_compare_session.py> <its arguments...>
+SEED_WRAPPER = """import sys
+from pathlib import Path
+seed, script, arguments = int(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+sys.path.insert(0, str(script.parent))
+import run_full_compare_session as session
+found = [index for index, value in enumerate(session.COMMON_OVERRIDES) if value.startswith("experiment.seed=")]
+if len(found) != 1:
+    raise SystemExit("STOP: expected exactly one experiment.seed entry in COMMON_OVERRIDES")
+before = session.COMMON_OVERRIDES[found[0]]
+session.COMMON_OVERRIDES[found[0]] = f"experiment.seed={seed}"
+session.SEED = seed
+print(f"seed override: {before} -> experiment.seed={seed}", flush=True)
+sys.exit(session.main(arguments))
+"""
+# Checks one run's saved outputs and its seed; the same text runs in the Kaggle seed notebooks.
+OUTPUT_CHECK = """def check_outputs(working, arm, fold, seed, smoke):
+    import yaml
+    from pathlib import Path
+    working = Path(working)
+    experiment = working / "raabta_mvs" / f"PSL_V3_{arm.upper()}_FOLD{fold}"
+    wanted = [working / f"{arm}_fold{fold}_summary.json", working / f"{arm}_fold{fold}.log",
+              working / ("session_summary_smoke.json" if smoke else "session_summary.json"),
+              experiment / "resolved_config.yaml", experiment / "logs" / "training_history.csv", experiment / "checkpoints" / "best.pt"]
+    wanted += [experiment / "evaluation" / part / name for part in ("validation", "test")
+               for name in ("metrics.json", "per_signer_metrics.csv", "per_sentence_metrics.csv", "predictions.jsonl")]
+    missing = [str(path) for path in wanted if not path.is_file()]
+    config = experiment / "resolved_config.yaml"
+    found_seed = yaml.safe_load(config.read_text())["experiment"]["seed"] if config.is_file() else None
+    return {"run": f"{arm}:{fold}", "missing": missing, "resolved_seed": found_seed, "seed_ok": found_seed == seed}
+"""
 ACCOUNTS = {"main": "colab", "second": "colab-1", **{f"slot{n}": f"colab-{n}" for n in range(2, 10)}}
 POSE_MOUNT = "raabtaai-psl-poses-by-sentence"      # folder name under the input root, as on Kaggle
 PREP_FOLDER = "6-psl-data-prep/raabta_mvs_data/psl"
@@ -147,15 +180,19 @@ def launch(arguments) -> int:
     arm, fold = arguments.run.split(":")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("commit first: the launcher is shipped from HEAD")
+    tag = f"{arguments.tag}-" if arguments.tag else ""
     spec = {"run": arguments.run, "arm": arm, "fold": int(fold), "code_commit": arguments.code_commit, "launcher_commit": git("rev-parse", "HEAD"),
             "account": arguments.account, "work_folder": "/content/raabta_full", "pack_dataset": PACK_DATASET, "pack_file": PACK_FILE,
-            "output_dataset": f"{OWNER}/raabta-v3-handshape-{arm}-fold-{fold}-colab", "session_limit_hours": arguments.session_limit_hours}
+            "output_dataset": f"{OWNER}/raabta-v3-handshape-{tag}{arm}-fold-{fold}-colab", "session_limit_hours": arguments.session_limit_hours,
+            "seed": arguments.seed, "smoke": arguments.smoke}
     folder = Path(tempfile.mkdtemp(prefix="raabta-full-colab-"))
     script = folder / f"{arm}_fold{fold}.py"
     script.write_text(build_remote_script(spec), encoding="utf-8")
     token = (Path.home() / ".kaggle" / "access_token").read_text(encoding="utf-8").strip()
-    command = [ACCOUNTS[arguments.account], "run", "--gpu", "T4", "--timeout", "1800", "--env", "KAGGLE_API_TOKEN=" + token, str(script)]
-    print(f"colab {arguments.account}: {arguments.run}, code {spec['code_commit']}, launcher {spec['launcher_commit']}", flush=True)
+    accelerator = [] if arguments.smoke else ["--gpu", "T4"]     # the smoke run is a CPU path check
+    command = [ACCOUNTS[arguments.account], "run", *accelerator, "--timeout", "1800", "--env", "KAGGLE_API_TOKEN=" + token, str(script)]
+    print(f"colab {arguments.account}: {arguments.run}, code {spec['code_commit']}, launcher {spec['launcher_commit']}, seed {spec['seed']}, "
+          f"smoke {spec['smoke']}, outputs {spec['output_dataset']}", flush=True)
     status = subprocess.run(command).returncode
     script.unlink()
     return status
@@ -179,8 +216,9 @@ def run_remote(spec: dict, root: Path) -> int:
     started = time.time()
     import torch
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
-    say(started, f"{spec['run']} | code {spec['code_commit']} | torch {torch.__version__} | GPU {gpu} | account {spec['account']}")
-    if gpu is None:
+    say(started, f"{spec['run']} | code {spec['code_commit']} | torch {torch.__version__} | GPU {gpu} | account {spec['account']} | "
+                 f"seed {spec.get('seed')} | smoke {spec.get('smoke', False)}")
+    if gpu is None and not spec.get("smoke"):
         raise RuntimeError("no CUDA GPU in this Colab session: nothing was trained.")
     work = Path(spec["work_folder"])
     api = kaggle_api()
@@ -208,9 +246,12 @@ def run_remote(spec: dict, root: Path) -> int:
     pack.unlink()
     say(started, f"restored {restored}")
     working = work / "working"
-    command = [sys.executable, "-u", str(root / "scripts" / "run_full_compare_session.py"), "--runs", spec["run"],
-               "--input-root", str(input_root), "--working-folder", str(working), "--cache-folder", str(work / "cache"),
-               "--expected-commit", spec["code_commit"], "--num-workers", "2", "--session-limit-hours", str(spec["session_limit_hours"])]
+    session_script = str(root / "scripts" / "run_full_compare_session.py")
+    arguments = ["--runs", spec["run"], "--input-root", str(input_root), "--working-folder", str(working), "--cache-folder", str(work / "cache"),
+                 "--expected-commit", spec["code_commit"], "--session-limit-hours", str(spec["session_limit_hours"])]
+    arguments += ["--smoke", "--smoke-clip-limit", "48", "--num-workers", "0"] if spec.get("smoke") else ["--num-workers", "2"]
+    command = ([sys.executable, "-u", "-c", SEED_WRAPPER, str(spec["seed"]), session_script, *arguments] if spec.get("seed") is not None
+               else [sys.executable, "-u", session_script, *arguments])
     # Print the child's lines from this process: on Colab only the kernel's own prints reach the client (and the client
     # gives up after --timeout seconds without output).
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
@@ -218,12 +259,16 @@ def run_remote(spec: dict, root: Path) -> int:
             print(line, end="", flush=True)
         status = process.wait()
     say(started, f"session script exit {status}")
+    if spec.get("seed") is not None:
+        scope = {}
+        exec(OUTPUT_CHECK, scope)
+        print("OUTPUT_CHECK " + json.dumps(scope["check_outputs"](working, spec["arm"], spec["fold"], spec["seed"], bool(spec.get("smoke")))), flush=True)
     # Outputs: everything under the working folder (the cache is elsewhere), as a private Kaggle dataset.
     upload = work / "upload"
     upload.mkdir(parents=True, exist_ok=True)
     with tarfile.open(upload / f"{spec['arm']}_fold{spec['fold']}_outputs.tar.gz", "w:gz") as archive:
         archive.add(working, arcname=f"{spec['arm']}_fold{spec['fold']}")
-    for name in (f"{spec['arm']}_fold{spec['fold']}_summary.json", "session_summary.json", f"{spec['arm']}_fold{spec['fold']}.log"):
+    for name in (f"{spec['arm']}_fold{spec['fold']}_summary.json", "session_summary.json", "session_summary_smoke.json", f"{spec['arm']}_fold{spec['fold']}.log"):
         if (working / name).is_file():
             (upload / name).write_bytes((working / name).read_bytes())
     slug = spec["output_dataset"].split("/")[1]
@@ -243,7 +288,7 @@ def run_remote(spec: dict, root: Path) -> int:
         part = summary.get(partition) or {}
         keep[partition] = {key: part.get(key) for key in ("wer_greedy", "wer_greedy_mean_over_signers", "per_signer_wer_greedy", "verified_wer_greedy",
                                                          "per_signer_verified_wer_greedy", "bank_sentence")}
-    print(RESULT_PREFIX + json.dumps(dict(keep, run=spec["run"], exit_status=status, account=spec["account"], gpu=gpu,
+    print(RESULT_PREFIX + json.dumps(dict(keep, run=spec["run"], seed=spec.get("seed"), smoke=bool(spec.get("smoke")), exit_status=status, account=spec["account"], gpu=gpu,
                                           total_seconds=round(time.time() - started, 1)), ensure_ascii=False), flush=True)
     return status
 
@@ -260,6 +305,9 @@ def main(arguments=None) -> int:
     start.add_argument("--account", required=True, choices=sorted(ACCOUNTS))
     start.add_argument("--code-commit", required=True)
     start.add_argument("--session-limit-hours", type=float, default=11.0, help="safety stop only; the 100-epoch cap ends a run first")
+    start.add_argument("--seed", type=int, help="replace experiment.seed in COMMON_OVERRIDES of the unchanged code commit (default: its own seed)")
+    start.add_argument("--tag", default="", help="inserted in the output dataset name, e.g. seed2 (a new name: nothing is overwritten)")
+    start.add_argument("--smoke", action="store_true", help="CPU Colab runtime, 2 epochs, 48 clips per partition (path check only)")
     parsed = parser.parse_args(arguments)
     return build_pack(parsed) if parsed.command == "pack" else launch(parsed)
 
