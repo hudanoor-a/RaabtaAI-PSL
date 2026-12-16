@@ -34,7 +34,7 @@ from raabta_mvs.ctc_decoding import greedy_decode, prefix_beam_search
 from raabta_mvs.dataset import PreparedSequenceStore
 from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
-from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, extract_features
+from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, extract_features, rebuild_feature_schema
 from raabta_mvs.label_exclusions import load_label_exclusions
 from raabta_mvs.metrics import (
     bootstrap_signer_word_error_rate,
@@ -72,8 +72,7 @@ def load_model_bundle(checkpoint_path: str | Path, device: str | torch.device = 
     checkpoint = load_checkpoint(checkpoint_path, device)
     metadata = checkpoint["metadata"]
     description = metadata["feature_schema"]
-    schema = FeatureSchema(description["name"], description["joint_selection"]["name"], description["coordinate_dimensions"],
-                           tuple(description["groups"]), description.get("use_recovered_hands", True))
+    schema = rebuild_feature_schema(description)
     if schema.identity != description["identity"]:
         raise ValueError("feature schema in the checkpoint does not match this code version's schema definition.")
     vocabulary = GlossVocabulary.from_description(metadata["vocabulary"])
