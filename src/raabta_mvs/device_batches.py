@@ -40,7 +40,7 @@ def draw_plan(n: int, minimum: int, settings: dict | None, rng: np.random.Genera
     frames = np.arange(n)
     if settings and settings.get("enabled", True):
         if settings.get("horizontal_flip", {}).get("enabled"):
-            raise ValueError("horizontal_flip is not implemented")
+            raise ValueError("horizontal_flip runs only in the CPU loader: turn off data.device_batches")
         cfg = settings["spatial_scale"]
         if rng.random() < cfg["probability"]:
             scale = rng.uniform(cfg["minimum"], cfg["maximum"])

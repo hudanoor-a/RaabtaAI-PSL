@@ -258,7 +258,7 @@ def summarise_result(result: dict) -> dict:
     scores = result.get("validation", {})
     return {"name": result["name"], "status": result.get("training_status"), "epochs": result.get("epochs_run"),
             "seconds_per_epoch": result.get("seconds_per_epoch_median"),
-            **{f"wer_{kind}": (scores.get(kind) or {}).get("word_error_rate") for kind in ("ema", "plain")},
+            **{f"wer_{kind}": (scores.get(kind) or {}).get("word_error_rate") for kind in ("ema", "plain", "ema_mirrored")},
             **{f"wer_by_signer_{kind}": (scores.get(kind) or {}).get("word_error_rate_by_signer") for kind in ("ema", "plain")}}
 
 
@@ -379,7 +379,8 @@ def run_remote(spec: dict, root: Path) -> int:
     experiment = Path(configuration["experiment"]["output_root"]) / configuration["experiment"]["name"]
     history = [json.loads(line) for line in (experiment / "logs" / "training_history.jsonl").read_text(encoding="utf-8").splitlines()]
     say(started, f"training {run['summary']['status']} after {run['summary']['epochs_run']} epochs; scoring the last epoch")
-    validation = score_last_epoch(configuration, experiment, torch.device("cuda" if gpu else "cpu"))
+    validation = score_last_epoch(configuration, experiment, torch.device("cuda" if gpu else "cpu"),
+                                  mirrored=bool(settings.get("mirrored_validation_score")))
     durations = sorted(row["epoch_duration_seconds"] for row in history)
     summary_path = experiment / "dataset_summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
@@ -405,10 +406,13 @@ def run_remote(spec: dict, root: Path) -> int:
     return 0
 
 
-def score_last_epoch(configuration: dict, experiment: Path, device) -> dict:
+def score_last_epoch(configuration: dict, experiment: Path, device, mirrored: bool = False) -> dict:
     """Validation WER (greedy, overall, per signer, verified-only) and sentence accuracy for the EMA and the plain weights
-    of the last epoch (both held in last.pt). Only train and validation partitions are prepared."""
+    of the last epoch (both held in last.pt). Only train and validation partitions are prepared. With `mirrored`, the
+    EMA weights (plain without EMA) are also scored on the validation clips mirrored left-right ("<kind>_mirrored": a
+    left-handed signer; the stress test gave 91% WER there for v2)."""
     import torch
+    from raabta_mvs.data_augmentation import mirror_only_augmentation
     from raabta_mvs.dataset import MVSDataset
     from raabta_mvs.evaluation import load_model_bundle
     from raabta_mvs.experiment_pipeline import build_data_loader, build_sentence_bank, prepare_experiment_data
@@ -425,10 +429,17 @@ def score_last_epoch(configuration: dict, experiment: Path, device) -> dict:
     if last.get("weight_average_state_dict"):
         weights["ema"] = last["weight_average_state_dict"]["shadow"]
     raw = {key: value.detach().clone() for key, value in bundle.model.state_dict().items()}
+    passes = [(kind, state, loader) for kind, state in weights.items()]
+    if mirrored:
+        flipped = MVSDataset(data.validation_entries, data.store, bundle.schema, bundle.standardizer, bundle.vocabulary,
+                             mirror_only_augmentation(), configuration["experiment"]["seed"])
+        flipped_loader, _ = build_data_loader(flipped, configuration["data"]["validation_batch_size"], False, configuration, device)
+        kind = "ema" if "ema" in weights else "plain"
+        passes.append((f"{kind}_mirrored", weights[kind], flipped_loader))
     scores = {}
-    for kind, state in weights.items():
+    for kind, state, scored_loader in passes:
         bundle.model.load_state_dict(state if state is not None else raw)
-        metrics = evaluate_loader(bundle.model, loader, bundle.vocabulary, bank, device, autocast_dtype, data.validation_failed_entries,
+        metrics = evaluate_loader(bundle.model, scored_loader, bundle.vocabulary, bank, device, autocast_dtype, data.validation_failed_entries,
                                   data.flagged_clip_ids or None)
         scores[kind] = {key: metrics.get(key) for key in ("word_error_rate", "word_error_rate_by_signer", "verified_word_error_rate",
                                                           "sentence_accuracy", "exact_gloss_sequence_accuracy", "clips", "failed_inputs",
