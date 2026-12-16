@@ -1,0 +1,20 @@
+{
+  "id": "justletmehaveaname/raabta-v3-handshape-seed2-smoke",
+  "title": "raabta-v3-handshape-seed2-smoke",
+  "code_file": "raabta-v3-handshape-seed2-smoke.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "justletmehaveaname/raabta-psl-code-v3-handshape",
+    "hudanahmad/raabtaai-psl-poses-by-sentence"
+  ],
+  "kernel_sources": [
+    "hudanahmad/6-psl-data-prep"
+  ],
+  "competition_sources": [],
+  "model_sources": []
+}
