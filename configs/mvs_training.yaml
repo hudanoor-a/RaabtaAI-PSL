@@ -76,6 +76,7 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 80
+  compile_spatial_encoder: false    # PyTorch 2.x in-place compile. Time the first epoch separately.
   sentence_accuracy_every_n_epochs: 1 # 0 disables sentence scoring during training. Always measure validation WER.
   learning_rate: 0.0003
   weight_decay: 0.0001

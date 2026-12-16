@@ -19,16 +19,15 @@ class ChannelRefinementBlock(nn.Module):
         self.activation = nn.GELU()
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, joints: torch.Tensor, valid: torch.Tensor, adjacency: torch.Tensor) -> torch.Tensor:
+    def forward(self, joints: torch.Tensor, valid: torch.Tensor, adjacency: torch.Tensor,
+                degree: torch.Tensor, count: torch.Tensor) -> torch.Tensor:
         mask = valid.unsqueeze(-1)
         values = self.values(joints).masked_fill(~mask, 0)
-        degree = (valid.to(adjacency.dtype) @ adjacency.T).clamp_min(1)
         anatomical = (adjacency.to(values.dtype) @ values) / degree.unsqueeze(-1).to(values.dtype)
         senders = self.senders(joints).tanh().masked_fill(~mask, 0)
         receivers = self.receivers(joints).tanh()
         # Factor the dense relation to avoid allocating [B,T,joints,joints,channels].
         messages = senders.transpose(-1, -2) @ values
-        count = valid.sum(dim=-1, keepdim=True).clamp_min(1)
         refined = receivers @ (messages * self.refinement.weight.T.to(messages.dtype))
         mixed = anatomical + self.refinement_scale * refined / count.unsqueeze(-1)
         output = self.dropout(self.activation(self.normalization(mixed + self.residual(joints))))
@@ -48,17 +47,17 @@ class SpatioTemporalJointAttention(nn.Module):
             nn.init.zeros_(gate.weight)
             nn.init.zeros_(gate.bias)
 
-    def forward(self, joints: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-        mask = valid.unsqueeze(-1)
-        joints = joints.masked_fill(~mask, 0)
-        by_frame = joints.sum(dim=2, dtype=torch.float32) / mask.sum(dim=2).clamp_min(1)
-        by_joint = joints.sum(dim=1, dtype=torch.float32) / mask.sum(dim=1).clamp_min(1)
+    def forward(self, joints: torch.Tensor, valid: torch.Tensor, count: torch.Tensor) -> torch.Tensor:
+        # The last graph block already zeroes invalid joints. Multiplication
+        # by the finite gates preserves those zeros through pooling.
+        by_frame = joints.sum(dim=2, dtype=torch.float32) / count
+        by_joint = joints.sum(dim=1, dtype=torch.float32) / valid.sum(dim=1).clamp_min(1).unsqueeze(-1)
         frame_scores = self.frame_gate(nn.functional.hardswish(self.reduce(by_frame.to(joints.dtype))))
         joint_scores = self.joint_gate(nn.functional.hardswish(self.reduce(by_joint.to(joints.dtype))))
         # Scaling each sigmoid by two makes the initial gate an identity on valid joints.
         frame_weights = 2 * frame_scores.sigmoid().unsqueeze(2)
         joint_weights = 2 * joint_scores.sigmoid().unsqueeze(1)
-        return (joints * frame_weights * joint_weights).masked_fill(~mask, 0)
+        return joints * frame_weights * joint_weights
 
 
 class CTRGCNSpatialEncoder(nn.Module):
@@ -109,9 +108,12 @@ class CTRGCNSpatialEncoder(nn.Module):
         valid = (features[..., self.validity] > 0.5) & ~padding_mask.unsqueeze(-1)
         joints = features[..., self.coordinates].unflatten(-1, (-1, self.coordinate_dimensions))
         joints = joints.masked_fill(~valid.unsqueeze(-1), 0)
+        # Neither the topology nor the validity mask changes across blocks.
+        degree = (valid.to(self.adjacency.dtype) @ self.adjacency.T).clamp_min(1)
+        count = valid.sum(dim=-1, keepdim=True).clamp_min(1)
         for block in self.blocks:
-            joints = block(joints, valid, self.adjacency)
+            joints = block(joints, valid, self.adjacency, degree, count)
         if self.attention is not None:
-            joints = self.attention(joints, valid)
-        pooled = joints.sum(dim=-2) / valid.sum(dim=-1, keepdim=True).clamp_min(1)
+            joints = self.attention(joints, valid, count)
+        pooled = joints.sum(dim=-2) / count
         return self.projection(pooled).masked_fill(~valid.any(dim=-1, keepdim=True), 0)
