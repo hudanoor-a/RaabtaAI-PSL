@@ -334,7 +334,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
     if training["compile_spatial_encoder"]:
         # Compile only the spatial operations with variable frame counts.
         # Module.compile keeps state dict keys unchanged for checkpoint reuse.
-        context.model.encoder.spatial_encoder.compile(dynamic=True)
+        # Use the same dropout generator as eager PyTorch when comparing seeded runs.
+        options = {"fallback_random": True} if training.get("compile_eager_random") else None
+        context.model.encoder.spatial_encoder.compile(dynamic=True, options=options)
     checkpoints = context.output_folder / "checkpoints"
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
