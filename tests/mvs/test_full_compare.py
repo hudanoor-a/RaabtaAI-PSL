@@ -14,9 +14,9 @@ from raabta_mvs.configuration import load_training_configuration  # noqa: E402
 from raabta_mvs.fold_evaluation import bank_sentence_scores  # noqa: E402
 
 
-def command_for(arm, fold, smoke=False, device_batches=False):
+def command_for(arm, fold, smoke=False, device_batches=False, cache_evaluation_batches=False):
     arguments = argparse.Namespace(output_root="/out", working_folder="/work", cache_folder="/cache", num_workers=2, smoke=smoke,
-                                   smoke_clip_limit=48, device_batches=device_batches)
+                                   smoke_clip_limit=48, device_batches=device_batches, cache_evaluation_batches=cache_evaluation_batches)
     inputs = {"manifest": "m.jsonl", "split": "s.json", "sentence_bank": "bank.jsonl", "pose_path_remapping": {}}
     return session.build_command(arguments, inputs, arm, fold, 123.0)
 
@@ -56,6 +56,9 @@ def test_device_batches_reach_both_arms():
         command = command_for(arm, 0, device_batches=True)
         cfg = load_training_configuration(REPOSITORY / session.ARMS[arm], overrides(command))
         assert cfg["data"]["device_batches"] is True
+        command = command_for(arm, 0, cache_evaluation_batches=True)
+        cfg = load_training_configuration(REPOSITORY / session.ARMS[arm], overrides(command))
+        assert cfg["data"]["cache_evaluation_batches"] and not cfg["data"]["device_batches"]
 
 
 def test_smoke_command_limits_clips_and_epochs():
@@ -82,3 +85,34 @@ def test_notebooks_carry_the_decision_rule_and_pinned_commit():
         header = "".join(notebook["cells"][0]["source"])
         assert rule in header and "f" * 40 in "".join(notebook["cells"][2]["source"])
         assert kernels.metadata(settings)["enable_gpu"] is (name != "smoke_cpu")
+
+
+def test_colab_passes_speed_flags_and_separates_outputs(monkeypatch, tmp_path):
+    import colab_full_fold as launcher
+
+    class Built(Exception):
+        pass
+
+    def fake_git(*args):
+        if args[0] == "status":
+            return ""
+        if args[0] == "show":
+            return (REPOSITORY / "scripts" / "run_full_compare_session.py").read_text()
+        return "abc1234"
+
+    captured = []
+
+    def capture(spec):
+        captured.append(spec)
+        raise Built
+
+    import pytest
+    monkeypatch.setattr(launcher.tempfile, "mkdtemp", lambda prefix: str(tmp_path))
+    monkeypatch.setattr(launcher, "git", fake_git)
+    monkeypatch.setattr(launcher, "build_remote_script", capture)
+    base = ["launch", "--account", "main", "--run", "a2:2", "--code-commit", "abc1234"]
+    for flags in ([], ["--device-batches"], ["--cache-evaluation-batches"]):
+        with pytest.raises(Built):
+            launcher.main(base + flags)
+        assert captured[-1]["speed_flags"] == flags
+    assert len({spec["output_dataset"] for spec in captured}) == 3

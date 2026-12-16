@@ -141,7 +141,8 @@ def prepare_inputs(arguments, runs) -> dict:
 
 
 def common_overrides(arguments) -> list[str]:
-    return COMMON_OVERRIDES + [f"data.device_batches={str(arguments.device_batches).lower()}"]
+    return COMMON_OVERRIDES + [f"data.device_batches={str(arguments.device_batches).lower()}",
+                               f"data.cache_evaluation_batches={str(arguments.cache_evaluation_batches).lower()}"]
 
 
 def build_command(arguments, inputs, arm: str, fold: int, deadline_at: float) -> list[str]:
@@ -228,6 +229,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--expected-bank-sentences", type=int, default=65)
     parser.add_argument("--expected-commit", help="stop unless the code is this commit")
     parser.add_argument("--pose-path-remapping", help="JSON; default: detect the attached pose dataset")
+    parser.add_argument("--cache-evaluation-batches", action="store_true", help="reuse validation inputs without changing training")
     parser.add_argument("--device-batches", action="store_true", help="prepare both baseline and hand-shape batches on the training device")
     parser.add_argument("--num-workers", type=int, default=2, help="loader workers per run (a T4 x2 session has 4 CPU cores)")
     parser.add_argument("--session-limit-hours", type=float, default=12.0)
