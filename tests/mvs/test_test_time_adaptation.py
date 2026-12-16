@@ -17,9 +17,9 @@ import evaluate_test_time_adaptation as script  # noqa: E402
 from raabta_mvs.feature_extraction import build_feature_schema  # noqa: E402
 from raabta_mvs.model import RaabtaMVS  # noqa: E402
 from raabta_mvs.sentence_matching import SentenceBank  # noqa: E402
-from raabta_mvs.test_time_adaptation import (AdaptationSettings, SignerClip, adapt_and_rescore_signer, adapt_model,  # noqa: E402
-                                             build_default_grid, choose_pseudo_labels, describe_ranking, score_clips,
-                                             select_adaptation_parameters)
+from raabta_mvs.test_time_adaptation import (PARAMETER_GROUPS, AdaptationSettings, SignerClip, adapt_and_rescore_signer,  # noqa: E402
+                                             adapt_model, build_default_grid, choose_pseudo_labels, describe_ranking, embed_clips,
+                                             score_clips, select_adaptation_parameters, touches_spatial_encoder)
 from raabta_mvs.vocabulary import build_vocabulary  # noqa: E402
 
 SMALL = {"projection_dimension": 16, "temporal_channels": 16, "lstm_hidden_dimension": 8}
@@ -53,16 +53,64 @@ def test_parameter_groups_hold_only_layer_norms_and_optionally_the_classifier():
     assert sum(p.numel() for p in norm.values()) == sum(p.numel() for m in layer_norms for p in m.parameters())
     head = dict(select_adaptation_parameters(model, "norm_head"))
     assert set(head) - set(norm) == {"classifier.weight", "classifier.bias"}
+    temporal = dict(select_adaptation_parameters(model, "temporal_norm"))
+    assert set(temporal) == {name for name in norm if not name.startswith("encoder.spatial_encoder.")} and len(temporal) < len(norm)
+    assert set(select_adaptation_parameters(model, "temporal_norm_head")) - set(select_adaptation_parameters(model, "temporal_norm"))
+    assert not touches_spatial_encoder(model, "temporal_norm_head") and touches_spatial_encoder(model, "norm")
     with pytest.raises(ValueError):
         select_adaptation_parameters(model, "everything")
     with pytest.raises(ValueError):
         AdaptationSettings(parameters="lstm")
 
 
-def test_hand_shape_graph_model_exposes_its_layer_norms():
+def make_hand_shape_model():
     schema = build_feature_schema("mvs_core_hand_shape").describe()
     model = make_model(configuration={"spatial_encoder": "ctr_gcn_stja", "graph_channels": [8, 12], "hand_shape_branch": True,
                                       "hand_shape_dimension": 8}, dimension=schema["dimension"], schema=schema)
+    return model, schema
+
+
+def make_hand_shape_clips(schema, count=6, seed=0):
+    generator = np.random.default_rng(seed)
+    clips = []
+    for index in range(count):
+        features = generator.normal(size=(int(generator.integers(10, 30)), schema["dimension"])).astype(np.float32)
+        for group in ("joint_validity", "part_validity", "hand_shape_validity"):
+            start, end = schema["group_column_ranges"][group]
+            features[:, start:end] = generator.random((features.shape[0], end - start)) > 0.2
+        clips.append(SignerClip(f"h{index}", features))
+    return clips
+
+
+def test_forward_from_the_cached_graph_output_equals_the_full_forward():
+    model, schema = make_hand_shape_model()
+    clips = make_hand_shape_clips(schema)
+    full = score_clips(model, clips, BANK, torch.device("cpu"), batch_size=4)
+    cached = score_clips(model, embed_clips(model, clips, torch.device("cpu"), batch_size=3), BANK, torch.device("cpu"), batch_size=4,
+                         from_spatial=True)
+    for first, second in zip(full, cached):
+        assert first["greedy_token_ids"] == second["greedy_token_ids"] and first["best_sentence_id"] == second["best_sentence_id"]
+        assert first["margin"] == pytest.approx(second["margin"], rel=1e-4, abs=1e-4)
+
+
+def test_cached_and_full_adaptation_agree_when_the_graph_encoder_is_frozen():
+    model, schema = make_hand_shape_model()
+    clips = make_hand_shape_clips(schema, count=8)
+    settings = AdaptationSettings(minimum_margin=-math.inf, steps=6, learning_rate=1e-2, parameters="temporal_norm_head", batch_size=4)
+    scored = score_clips(model, clips, BANK, torch.device("cpu"))
+    labels = choose_pseudo_labels(clips, scored, VOCABULARY, settings.minimum_margin)
+    original = {key: value.clone() for key, value in model.state_dict().items()}
+    embedded = embed_clips(model, clips, torch.device("cpu"))
+    cached = adapt_model(model, embedded, labels, settings, torch.device("cpu"), from_spatial=True)
+    cached_state = {key: value.clone() for key, value in model.state_dict().items()}
+    model.load_state_dict(original)
+    full = adapt_model(model, clips, labels, settings, torch.device("cpu"), from_spatial=False)
+    assert cached["losses"] == pytest.approx(full["losses"], rel=1e-4, abs=1e-5)
+    assert all(torch.allclose(cached_state[key], value, atol=1e-5) for key, value in model.state_dict().items())
+
+
+def test_hand_shape_graph_model_exposes_its_layer_norms():
+    model, _ = make_hand_shape_model()
     names = [name for name, _ in select_adaptation_parameters(model, "norm")]
     assert any(name.startswith("encoder.spatial_encoder.blocks.") for name in names)
     assert any(name.startswith("encoder.spatial_encoder.hand_shape.") for name in names)
@@ -70,7 +118,7 @@ def test_hand_shape_graph_model_exposes_its_layer_norms():
     assert "encoder.output_normalization.weight" in names
 
 
-@pytest.mark.parametrize("group", ["norm", "norm_head"])
+@pytest.mark.parametrize("group", PARAMETER_GROUPS)
 def test_adaptation_moves_only_the_chosen_numbers(group):
     model, clips = make_model(), make_clips()
     original = {key: value.clone() for key, value in model.state_dict().items()}
@@ -89,6 +137,10 @@ def test_weights_are_restored_exactly_after_each_signer_and_after_an_error(monke
     model, clips = make_model(), make_clips()
     original = {key: value.clone() for key, value in model.state_dict().items()}
     settings = AdaptationSettings(minimum_margin=-math.inf, steps=4, learning_rate=1e-2, parameters="norm_head", batch_size=4)
+    for group in PARAMETER_GROUPS:
+        adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, AdaptationSettings(minimum_margin=-math.inf, steps=4, learning_rate=1e-2,
+                                                                                   parameters=group, batch_size=4))
+        assert states_equal(model.state_dict(), original)
     result = adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, settings)
     assert result["adaptation"]["updates"] == 4 and result["pseudo_labels"]
     assert states_equal(model.state_dict(), original) and not model.training
@@ -158,7 +210,7 @@ def test_no_confident_clip_means_no_update_and_the_same_scores():
 def test_default_grid_is_unique_and_starts_mild():
     grid = build_default_grid()
     assert len({settings.name for settings in grid}) == len(grid)
-    assert grid[0].parameters == "norm" and grid[0].steps == min(s.steps for s in grid) and grid[0].minimum_margin == max(s.minimum_margin for s in grid)
+    assert grid[0].parameters == "temporal_norm" and grid[0].steps == min(s.steps for s in grid) and grid[0].minimum_margin == max(s.minimum_margin for s in grid)
     assert AdaptationSettings.from_description(grid[5].describe()) == grid[5]
 
 
