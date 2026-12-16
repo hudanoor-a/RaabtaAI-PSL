@@ -64,6 +64,8 @@ def test_label_exclusion_list_matches_false_sentences_multi_repetition_and_long_
     assert exclusions.reasons(clip(10, 56, hands=0.1), training=True) == ["professional_check_false"]
     with pytest.raises(LabelExclusionError, match="frame_count"):
         exclusions.is_excluded({"clip_id": "10_30_01", "signer_id": 10, "sentence_id": "30"})
+    unknown_hands = {"clip_id": "08_30_01", "signer_id": 8, "sentence_id": "30", "frame_count": 200}
+    assert not exclusions.is_excluded(unknown_hands)   # no quality data: kept, not an error
 
 
 def test_bone_length_jitter_keeps_the_torso_and_moves_children_with_their_parent():
