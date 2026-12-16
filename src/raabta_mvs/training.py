@@ -28,7 +28,8 @@ pass without clips all stop the run with a clear error.
 
 Speed switch training.validation_every_n_epochs (default 1): validation (and the sealed test) run every N-th epoch of a
 phase and at its last epoch. The scheduler, early stopping and best.pt only act on validated epochs, so their
-patience then counts validation passes, not epochs.
+patience then counts validation passes, not epochs. training.sealed_test_every_n_epochs logs the sealed test every
+N epochs and at every epoch that writes a new best.pt (so the chosen epoch always has a sealed test number).
 
 Phases: `scratch` (one phase), or transfer `head_warmup` (encoder frozen, only the new head trained) followed by
 `full_finetuning` (encoder and head with separate learning rates). Each phase gets a NEW optimizer and scheduler.
@@ -439,7 +440,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 periodic = sorted(checkpoints.glob("epoch_*.pt"))
                 for old in periodic[:-configuration["checkpointing"]["keep_periodic_checkpoints"]]:
                     old.unlink()
-            if context.test_loader is not None and validate_now:   # sealed: written to its own log after every decision of this epoch
+            sealed_every = training["sealed_test_every_n_epochs"]
+            if context.test_loader is not None and validate_now and (better or epoch % sealed_every == 0):
+                # sealed: written to its own log after every decision of this epoch (every N epochs and at each new best.pt)
                 write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"], bank)
             if stop_early:
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,

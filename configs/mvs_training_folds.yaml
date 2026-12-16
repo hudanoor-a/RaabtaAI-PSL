@@ -5,14 +5,15 @@
 #   augmentation.bone_length_jitter  per-clip body proportions
 #   augmentation.hand_segment_dropout long missing-hand stretches (some signers lose a hand in most frames)
 #   training.sealed_test_monitoring  per-epoch test WER in a separate log, never used for any choice
-#   training.maximum_epochs 120, early_stopping_patience 20 (about 150 s per epoch on a T4: fits one 12-hour session)
+#   training.maximum_epochs 80, early_stopping_patience 20; speed: FP16 + GradScaler on T4, cudnn.benchmark, clips in RAM,
+#   persistent loader workers, no training-WER pass, sentence scoring only for best.pt at the end
 # Paths marked PLACEHOLDER must be set (notebook settings cell or --override section.key=value).
 
 experiment:
   name: PSL_STJA_FOLD
   training_mode: psl_scratch
   seed: 20261125
-  deterministic: true
+  deterministic: false               # speed: cudnn.benchmark on (runs may differ slightly)
   output_root: /kaggle/working/raabta_mvs
 
 data:
@@ -28,15 +29,15 @@ data:
   pose_path_remapping: {}       # e.g. {/kaggle/input/old-slug: /kaggle/input/datasets/owner/old-slug} if mounts moved
   batch_size: 16
   validation_batch_size: 16
-  num_workers: 2
+  num_workers: 4
   pin_memory: true
   length_bucketing: true
   bucket_size_multiplier: 50
   cache_folder: /kaggle/working/raabta_mvs/cache
   maximum_invalid_alignment_fraction: 0.02
-  training_wer_subset_size: 256
-  preload_prepared_sequences: false   # speed switch: keep every prepared clip in RAM (about 1.5 GB)
-  persistent_workers: false           # speed switch: reuse loader workers across epochs (augmentation stays per epoch)
+  training_wer_subset_size: 0          # speed: no training-WER pass
+  preload_prepared_sequences: true    # speed switch: keep every prepared clip in RAM (about 1.5 GB)
+  persistent_workers: true            # speed switch: reuse loader workers across epochs (augmentation stays per epoch)
   prefetch_factor: 2                  # batches queued per worker
   label_exclusion_list_path: configs/psl_label_exclusions.csv   # relative paths resolve from the repository root
 
@@ -84,9 +85,9 @@ model:
 ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
-  maximum_epochs: 120
+  maximum_epochs: 80
   compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
-  sentence_accuracy_every_n_epochs: 1 # 0 = no sentence scoring during training (WER is always measured)
+  sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
   learning_rate: 0.0003
   weight_decay: 0.0001
   optimizer: adamw
@@ -105,7 +106,8 @@ training:
   device: auto
   session_deadline_minutes: 630        # Kaggle: stop training early enough to evaluate best.pt on validation and test
   sealed_test_monitoring: true
-  validation_every_n_epochs: 1         # speed switch: validate (and log the sealed test) every N epochs and at the last one
+  validation_every_n_epochs: 1         # speed switch: validate every N epochs and at the last one
+  sealed_test_every_n_epochs: 5        # sealed test every 5 epochs and at every new best.pt (keeps it under about 10% of epoch time)
   maximum_nonfinite_batch_fraction: 0.05
 
 decoding:

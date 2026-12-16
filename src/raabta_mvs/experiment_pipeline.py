@@ -277,6 +277,9 @@ def set_seeds(seed: int, deterministic: bool) -> None:
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
         torch.use_deterministic_algorithms(True, warn_only=True)   # CUDA CTC has no deterministic kernel: warned, not fatal
+    else:   # speed: cuDNN picks the fastest kernels (results may differ slightly between runs)
+        torch.backends.cudnn.deterministic = False
+        torch.backends.cudnn.benchmark = True
 
 
 def run_experiment(configuration: dict, resume_checkpoint_path: str | None = None, initialize_from_checkpoint_path: str | None = None,
