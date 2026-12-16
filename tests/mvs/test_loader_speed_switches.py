@@ -85,6 +85,8 @@ def test_loader_switches_are_validated():
     assert configuration["data"]["persistent_workers"] and configuration["data"]["prefetch_factor"] == 4
     with pytest.raises(TrainingConfigurationError):
         load_training_configuration(None, ["data.prefetch_factor=0"])
+    with pytest.raises(TrainingConfigurationError, match="compile_spatial_encoder"):
+        load_training_configuration(None, ["training.compile_eager_random=true"])
 
 
 @pytest.mark.parametrize("device", ["cpu"] + (["cuda"] if torch.cuda.is_available() else []))

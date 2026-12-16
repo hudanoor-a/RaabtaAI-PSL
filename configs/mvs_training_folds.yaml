@@ -93,6 +93,7 @@ training:
   cudnn_benchmark: true              # false skips kernel searches for varying lengths
   fused_adamw: false                 # combine AdamW operations on CUDA
   compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
+  compile_eager_random: false         # use ordinary PyTorch dropout draws with the compiled encoder
   sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
   learning_rate: 0.0003
   weight_decay: 0.0001
