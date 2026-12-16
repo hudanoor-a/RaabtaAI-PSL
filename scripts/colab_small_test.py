@@ -361,8 +361,9 @@ def run_remote(spec: dict, root: Path) -> int:
         "data.sentence_bank_path": str(bank_path), "data.label_exclusion_list_path": str(root / settings["label_exclusions"]),
         "data.cache_folder": str(work / "cache"), "data.pose_path_remapping": {},
         "training.device": "cuda" if gpu else "cpu"}.items()]
-    if spec.get("epochs"):
+    if spec.get("epochs"):   # dry runs: fewer epochs, warm-up kept shorter than the run
         overrides.append(as_override("training.maximum_epochs", spec["epochs"]))
+        overrides.append(as_override("training.warmup_epochs", min(settings["fixed_overrides"]["training.warmup_epochs"], spec["epochs"] - 1)))
     if spec.get("clip_limit"):
         overrides.append(as_override("data.clip_limit_per_partition", spec["clip_limit"]))
     if gpu is None:
