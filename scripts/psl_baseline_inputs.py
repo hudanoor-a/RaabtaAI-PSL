@@ -141,3 +141,23 @@ def load_psl_baseline_manifest(path):
     canonical_rows = [{"dataset_name": "psl", "sentence_id": sentence, "gloss_sequence": glosses, "urdu_text": urdu}
                       for sentence, (glosses, urdu) in sorted(sentences.items())]
     return load_annotation_rows(canonical_rows, "psl", str(path), require_urdu=True), clips, signer_partitions
+
+
+def infer_pose_path_remapping(manifest_path, input_root="/kaggle/input"):
+    """{} when the manifest's pose paths exist here; else {old_prefix: new_prefix} for the attached pose tree.
+
+    The prepared manifest stores absolute paths from the session that built it. Another account may mount the same
+    pose dataset at another path; the part from `psl/signerNN/...` onward stays the same."""
+    from raabta_mvs.dataset_manifest import load_manifest
+
+    entry = next(e for e in load_manifest(manifest_path) if e.get("landmark_path"))
+    path = PurePosixPath(entry["landmark_path"])
+    if Path(path).is_file():
+        return {}
+    parts = path.parts
+    anchor = max(index for index, part in enumerate(parts) if part == "psl")
+    old_prefix, relative = str(PurePosixPath(*parts[:anchor])), PurePosixPath(*parts[anchor:])
+    matches = [folder for folder, signers, _ in _attached_files(input_root) if folder.name == "psl" and signers
+               and (folder.parent / relative).is_file()]
+    root = _choose_attachment(f"pose tree holding {relative}", [folder.parent for folder in matches], required=True)
+    return {old_prefix: str(root)}
