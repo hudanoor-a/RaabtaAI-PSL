@@ -20,6 +20,13 @@ Normalisation (offline, complete clip):
 z (ablation R6 only): each component's z is scaled like x but pose, hand and face z have different origins, so
 the XYZ variant is NOT a unified 3D skeleton.
 
+Temporal smoothing (optional, `temporal_smoothing`, off by default): after normalisation (and interpolation), a centred
+moving average over `window_frames` frames of every joint's coordinates, at the clip's own frame rate, before rest
+trimming, resampling and features. Only frames where that joint is usable enter the average and only usable frames are
+changed, so a missing point is never smeared into a valid one and stays missing. It sits inside normalise_pose_clip, so
+training, evaluation, the stress test and the app all smooth the same way. Reason: shaky shoulders and body points
+took WER from 14.9% to 39.3% in the stress test; a 5-frame filter brought it back to 15.2% with no loss on clean clips.
+
 Masks kept separately: `observed_joint_mask` (detector observations), `joint_mask` (usable after optional
 interpolation); sequence padding is added later by the collation. hand_source 3 marks interpolated hands.
 """
@@ -57,7 +64,10 @@ DEFAULT_PREPROCESSING = {
     "sequence_length": {"minimum_sequence_frames": 8, "maximum_sequence_frames": 600, "above_maximum_policy": "reject"},
     # Off by default; when off it is left out of the cache hash (dataset.PreparedSequenceStore), so older caches still match.
     "rest_trimming": {"enabled": False, "margin_frames": 4, "raised_level_in_shoulder_widths": 0.75, "maximum_trimmed_fraction": 0.5},
+    # Off by default and then left out of the cache hash too (the same rule as rest_trimming).
+    "temporal_smoothing": {"enabled": False, "window_frames": 5},
 }
+OPTIONAL_PREPROCESSING_STEPS = ("rest_trimming", "temporal_smoothing")   # hashed only when enabled
 
 
 @dataclass
@@ -169,7 +179,33 @@ def normalise_pose_clip(clip: PoseClip, configuration: dict | None = None) -> No
                                   np.arange(clip.frame_count), reliable, selection.name, notes)
     if configuration["interpolation"]["enabled"]:
         interpolate_short_gaps(sequence, selection, configuration["interpolation"], clip.record.frames_per_second)
+    if configuration["temporal_smoothing"]["enabled"]:
+        window = configuration["temporal_smoothing"]["window_frames"]
+        sequence.positions = smooth_positions(sequence.positions, sequence.joint_mask, window)
+        sequence.notes.append(f"temporal smoothing: centred {window}-frame moving average of usable points")
     return sequence
+
+
+def smooth_positions(positions: np.ndarray, joint_mask: np.ndarray, window_frames: int) -> np.ndarray:
+    """Centred moving average over `window_frames` (odd) frames, per joint, over the frames where that joint is usable.
+    Unusable entries stay exactly as they are (0); a usable entry averages only the usable entries in its window."""
+    window = int(window_frames)
+    if window < 1 or window % 2 == 0:
+        raise ValueError("preprocessing.temporal_smoothing.window_frames must be an odd positive integer")
+    if window == 1 or positions.shape[0] == 0:
+        return positions.copy()
+    half = window // 2
+    weight = joint_mask.astype(np.float64)
+    values = np.where(joint_mask[..., None], positions.astype(np.float64), 0.0)
+
+    def window_sum(array: np.ndarray) -> np.ndarray:
+        padded = np.concatenate([np.zeros((half + 1,) + array.shape[1:]), array, np.zeros((half,) + array.shape[1:])])
+        total = np.cumsum(padded, axis=0)
+        return total[window:] - total[:-window]
+
+    counts = window_sum(weight)
+    averaged = window_sum(values) / np.maximum(counts, 1.0)[..., None]
+    return np.where(joint_mask[..., None], averaged, positions).astype(positions.dtype)
 
 
 def find_gaps(valid: np.ndarray) -> list[tuple[int, int]]:

@@ -30,7 +30,8 @@ import numpy as np
 from raabta_mvs.data_augmentation import augment_sequence, create_augmentation_generator
 from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, extract_features
 from raabta_mvs.pose_loading import PoseClipRecord, PoseDataError, read_pose_clip
-from raabta_mvs.pose_preprocessing import NormalizedSequence, merge_preprocessing_configuration, normalise_pose_clip
+from raabta_mvs.pose_preprocessing import (OPTIONAL_PREPROCESSING_STEPS, NormalizedSequence, merge_preprocessing_configuration,
+                                          normalise_pose_clip)
 from raabta_mvs.run_provenance import compute_json_hash
 from raabta_mvs.temporal_resampling import SequenceLengthError, apply_sequence_length_policy, resample_to_frame_rate, trim_rest_frames
 from raabta_mvs.vocabulary import GlossVocabulary
@@ -45,7 +46,7 @@ class PreparedSequenceStore:
         configuration = merge_preprocessing_configuration(preprocessing_configuration)
         configuration["use_recovered_hands"] = bool(configuration["use_recovered_hands"] and use_recovered_hands)
         self.configuration = configuration
-        hashed = {key: value for key, value in configuration.items() if key != "rest_trimming" or value.get("enabled")}
+        hashed = {key: value for key, value in configuration.items() if key not in OPTIONAL_PREPROCESSING_STEPS or value.get("enabled")}
         self.configuration_hash = compute_json_hash({"configuration": hashed, "version": PREPROCESSING_VERSION})[:16]
         self.cache_folder = Path(cache_folder) / self.configuration_hash if cache_folder else None
         if self.cache_folder:

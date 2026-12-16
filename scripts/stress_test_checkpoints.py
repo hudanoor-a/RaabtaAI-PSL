@@ -13,6 +13,8 @@ Output: <output>/records_fold<k>.jsonl, one line per (clip, condition) with the 
   python scripts/stress_test_checkpoints.py run --runs-root RUNS --templates-root TEMPLATES --pose-root POSES \\
       --manifest psl_previous.jsonl --sentence-bank psl_sentence_bank.jsonl --output OUT --takes-per-sentence 1 --workers 2
   python scripts/stress_test_checkpoints.py run ... --conditions clean --all-test-clips --output OUT_CLEAN   # Check 2 input
+  python scripts/stress_test_checkpoints.py run ... --conditions clean --all-test-clips --partition validation \
+      --output OUT_CLEAN_VALIDATION   # validation signers' clips (scripts/safe_matcher_check.py tunes on these)
   python scripts/stress_test_checkpoints.py summarise --output OUT --sentence-bank psl_sentence_bank.jsonl
 """
 
@@ -120,6 +122,7 @@ def run_clip(task: tuple) -> list[dict]:
                           model_margin=result["signals"].get("top_two_score_margin"), hard_rejected=hard,
                           scores={sid: (round(v, 4) if np.isfinite(v) else None) for sid, v in scores.items()},
                           distances=None if distances is None else {sid: round(v, 6) for sid, v in distances.items()},
+                          right_hand_coverage=block["right_hand_coverage"],
                           fused_sentence_id=block["choice"]["sentence_id"], fused_decided_by=block["choice"]["decided_by"],
                           fused_accepted=block["accepted"], fused_rejection_reason=block["rejection_reason"],
                           seconds=round(time.perf_counter() - started, 3))
@@ -153,11 +156,12 @@ def run(parsed) -> int:
     output.mkdir(parents=True, exist_ok=True)
     tasks = []
     for fold in folds:
-        predictions = [json.loads(line) for line in (Path(parsed.runs_root) / FOLD_FOLDERS[fold] / "evaluation" / "test" / "predictions.jsonl").open()]
+        predictions = [json.loads(line) for line in
+                       (Path(parsed.runs_root) / FOLD_FOLDERS[fold] / "evaluation" / parsed.partition / "predictions.jsonl").open()]
         clips = choose_clips(predictions, manifest, None if parsed.all_test_clips else parsed.takes_per_sentence, parsed.seed + fold)
         clips = clips[:parsed.limit] if parsed.limit else clips
         tasks += [(fold, entry, str(Path(parsed.pose_root) / relative_pose_path(entry["landmark_path"])), conditions, parsed.seed) for entry in clips]
-    (output / "plan.json").write_text(json.dumps({"folds": folds, "conditions": conditions, "clips": len(tasks),
+    (output / "plan.json").write_text(json.dumps({"folds": folds, "partition": parsed.partition, "conditions": conditions, "clips": len(tasks),
                                                   "clips_by_fold": {f: sum(t[0] == f for t in tasks) for f in folds},
                                                   "takes_per_sentence": None if parsed.all_test_clips else parsed.takes_per_sentence,
                                                   "seed": parsed.seed}, indent=1))
@@ -253,7 +257,9 @@ def main(arguments=None) -> int:
     parser.add_argument("--folds", default="0,1,2")
     parser.add_argument("--conditions", default="all")
     parser.add_argument("--takes-per-sentence", type=int, default=1)
-    parser.add_argument("--all-test-clips", action="store_true")
+    parser.add_argument("--all-test-clips", action="store_true", help="every clip of the partition (not a sample)")
+    parser.add_argument("--partition", choices=("test", "validation"), default="test",
+                        help="whose clips: each fold's test signers (default) or its validation signers")
     parser.add_argument("--limit", type=int, help="first clips per fold only (timing checks)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=2)

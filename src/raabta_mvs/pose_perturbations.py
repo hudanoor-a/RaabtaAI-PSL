@@ -30,12 +30,11 @@ import zlib
 
 import numpy as np
 
+# mirror partners (landmark_schema): body pairs, and the pairs among the 20 face-mesh points the compact_89 model uses;
+# other face points are mirrored in place (the model does not use them).
+from raabta_mvs.landmark_schema import BODY_MIRROR_PAIRS, FACE_MIRROR_PAIRS  # noqa: F401
+
 BODY_SLICE, LEFT_SLICE, RIGHT_SLICE, FACE_SLICE = slice(0, 132), slice(132, 195), slice(195, 258), slice(258, 1662)
-BODY_MIRROR_PAIRS = ((1, 4), (2, 5), (3, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16), (17, 18), (19, 20), (21, 22),
-                     (23, 24), (25, 26), (27, 28), (29, 30), (31, 32))
-# mirror partners among the 20 face-mesh points the compact_89 model uses (landmark_schema.COMPACT_FACE_MESH_POINTS);
-# 0, 17, 13 and 14 lie on the middle line. Other face points are mirrored in place (the model does not use them).
-FACE_MIRROR_PAIRS = ((61, 291), (33, 263), (133, 362), (159, 386), (145, 374), (70, 300), (105, 334), (107, 336))
 LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
 
 

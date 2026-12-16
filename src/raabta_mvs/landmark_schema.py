@@ -266,6 +266,35 @@ def build_joint_selection(name: str, body: tuple[int, ...], include_hands: bool,
     return JointSelection(name, tuple(indices), tuple(parts), tuple(edges), status)
 
 
+# Left-right mirror partners (a left-handed signer): MediaPipe pose landmark pairs, and the pairs among the 20 compact
+# face points (0, 17, 13 and 14 lie on the middle line). Face points outside COMPACT_FACE_MESH_POINTS have no partner here.
+BODY_MIRROR_PAIRS = ((1, 4), (2, 5), (3, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16), (17, 18), (19, 20), (21, 22),
+                     (23, 24), (25, 26), (27, 28), (29, 30), (31, 32))
+FACE_MIRROR_PAIRS = ((61, 291), (33, 263), (133, 362), (159, 386), (145, 374), (70, 300), (105, 334), (107, 336))
+
+
+def mirror_raw_joint_index() -> np.ndarray:
+    """(543,) raw joint index of each joint's mirror partner: body pairs, left hand <-> right hand, compact face pairs;
+    every other joint is its own partner."""
+    partner = np.arange(RAW_JOINT_COUNT)
+    for first, second in BODY_MIRROR_PAIRS:
+        partner[BODY.first_joint + first], partner[BODY.first_joint + second] = BODY.first_joint + second, BODY.first_joint + first
+    for landmark in range(LEFT_HAND.landmark_count):
+        partner[LEFT_HAND.first_joint + landmark] = RIGHT_HAND.first_joint + landmark
+        partner[RIGHT_HAND.first_joint + landmark] = LEFT_HAND.first_joint + landmark
+    for first, second in FACE_MIRROR_PAIRS:
+        partner[FACE.first_joint + first], partner[FACE.first_joint + second] = FACE.first_joint + second, FACE.first_joint + first
+    return partner
+
+
+def mirror_joint_permutation(selection: "JointSelection") -> np.ndarray:
+    """(J,) for each position of the selection, the position of its mirror partner (itself when the partner is not
+    selected). Mirrored positions = positions[:, permutation] with x negated."""
+    partner = mirror_raw_joint_index()
+    position = {joint: index for index, joint in enumerate(selection.joint_indices)}
+    return np.array([position.get(int(partner[joint]), index) for index, joint in enumerate(selection.joint_indices)], dtype=int)
+
+
 JOINT_SELECTIONS = {
     "compact_89_landmarks": build_joint_selection("compact_89_landmarks", COMPACT_BODY_LANDMARKS, True, COMPACT_FACE_MESH_POINTS,
                                                   COMPACT_SCHEMA_STATUS),

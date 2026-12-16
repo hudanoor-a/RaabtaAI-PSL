@@ -54,7 +54,11 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "test_time_speeds": [1.0], "test_time_combination": "average",
                  # bank_matcher.py: hand-shape templates of the training signers fused with the bank ranking (an extra score
                  # and, in the app, the answer). Off by default.
-                 "bank_matcher": {"enabled": False, "sampled_frames": 32, "minimum_hand_frames": 8}},
+                 "bank_matcher": {"enabled": False, "sampled_frames": 32, "minimum_hand_frames": 8,
+                                  # safety switches (null = off): the matcher may change the answer only when the model's
+                                  # top-two margin is at least minimum_model_margin and the right hand is in at least
+                                  # minimum_right_hand_coverage of the frames. Tune on validation (scripts/safe_matcher_check.py).
+                                  "minimum_model_margin": None, "minimum_right_hand_coverage": None}},
     "rejection": copy.deepcopy(DEFAULT_REJECTION),
     "checkpointing": {"save_best": True, "save_last": True, "save_every_n_epochs": 5, "keep_periodic_checkpoints": 2},
 }
@@ -145,6 +149,16 @@ def validate_training_configuration(configuration: dict) -> list[str]:
     for name, value in configuration["model"].items():
         if name.endswith("dropout") and not 0 <= value < 1:
             problems.append(f"model.{name} must be in [0, 1)")
+    smoothing = configuration["preprocessing"]["temporal_smoothing"]
+    if type(smoothing["enabled"]) is not bool:
+        problems.append("preprocessing.temporal_smoothing.enabled must be a boolean")
+    if type(smoothing["window_frames"]) is not int or smoothing["window_frames"] < 1 or smoothing["window_frames"] % 2 == 0:
+        problems.append("preprocessing.temporal_smoothing.window_frames must be an odd positive integer")
+    flip = configuration["augmentation"]["horizontal_flip"]
+    if type(flip["enabled"]) is not bool or not isinstance(flip["probability"], (int, float)) or not 0 <= flip["probability"] <= 1:
+        problems.append("augmentation.horizontal_flip needs enabled (boolean) and probability in [0, 1]")
+    if flip["enabled"] and data["device_batches"]:
+        problems.append("augmentation.horizontal_flip runs only in the CPU loader: set data.device_batches to false")
     from raabta_mvs.feature_extraction import FEATURE_PRESETS
     if data["feature_schema"] not in FEATURE_PRESETS:
         problems.append(f"data.feature_schema must be one of {sorted(FEATURE_PRESETS)}")

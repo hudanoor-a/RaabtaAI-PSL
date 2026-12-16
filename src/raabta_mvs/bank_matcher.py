@@ -15,6 +15,11 @@ scripts/reproduce_bank_matcher.py). numpy only (runs where the raw poses are, wi
 4. Fusion: if the model's top-two score margin is below `maximum_model_margin` and the clip has a signature, the answer
    is the model candidate (among its top `candidates`) with the smallest hand distance; otherwise the model's best.
    The two numbers are tuned on VALIDATION signers only (`tune_fusion`).
+   Safety switches (off when None; tuned on VALIDATION signers by scripts/safe_matcher_check.py): the matcher acts only
+   when the model's margin is at least `minimum_model_margin` (a floor: below it the model is lost, the right sentence
+   may not be in the list, and the model's own rule says "no match"), and only when the right hand is detected in at
+   least `minimum_right_hand_coverage` of the clip's frames (the matcher reads only the right hand; with the right hand
+   missing for 25-50% of the frames it was worse than the bank sentence alone in the stress test).
 5. Rejection for answers the matcher decided: accept iff the relative distance gap between the best and the second-best
    candidate is at least `minimum_relative_distance_gap` and the best distance is at most `maximum_hand_distance`,
    both calibrated on VALIDATION signers (`calibrate_matcher_rejection`, balanced accuracy of accept-iff-correct, the
@@ -34,7 +39,8 @@ import numpy as np
 SIGNATURE_VERSION = "right_wrist_path_and_fingertips_v1"
 TEMPLATE_FILE_NAME = "bank_matcher_templates.npz"
 DEFAULT_BANK_MATCHER = {"enabled": False, "sampled_frames": 32, "minimum_hand_frames": 8, "maximum_model_margin": 8.0, "candidates": 5,
-                        "minimum_relative_distance_gap": None, "maximum_hand_distance": None, "rejection_calibrated": False}
+                        "minimum_relative_distance_gap": None, "maximum_hand_distance": None, "rejection_calibrated": False,
+                        "minimum_model_margin": None, "minimum_right_hand_coverage": None}
 FUSION_GRID = {"maximum_model_margin": (0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, float("inf")), "candidates": (2, 3, 5)}
 BODY_VALUES, RIGHT_HAND_FIRST_VALUE = 132, 195
 LEFT_SHOULDER, RIGHT_SHOULDER, RIGHT_WRIST = 11, 12, 16
@@ -58,6 +64,15 @@ def compute_hand_signature(raw_clip: np.ndarray, sampled_frames: int = 32, minim
     wrist = wrist - wrist.mean(axis=0)
     tips = (hand[chosen][:, list(FINGERTIPS), :2] - hand[chosen][:, [0], :2]) / shoulder_width
     return np.concatenate([wrist.ravel(), tips.ravel()]).astype(np.float32)
+
+
+def compute_right_hand_coverage(raw_clip: np.ndarray) -> float:
+    """Share of the raw clip's frames in which the right hand is detected (0 for an empty clip)."""
+    raw = np.asarray(raw_clip)
+    if raw.shape[0] == 0:
+        return 0.0
+    hand = raw[:, RIGHT_HAND_FIRST_VALUE:RIGHT_HAND_FIRST_VALUE + 63]
+    return float(np.any(hand != 0, axis=1).mean())
 
 
 def compute_signature_distances(templates: np.ndarray, signature: np.ndarray, sampled_frames: int = 32) -> np.ndarray:
@@ -131,16 +146,28 @@ def find_templates_next_to(checkpoint_path: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def fuse_sentence_choice(ranked_sentence_ids: list[str], model_margin: float | None, distances: dict | None, settings: dict) -> dict:
+def matcher_may_act(model_margin: float, right_hand_coverage: float | None, settings: dict) -> bool:
+    """The safety switches: the model's margin is at or above the floor and the right hand covers enough of the clip
+    (an unknown coverage counts as too low when a coverage limit is set)."""
+    floor, coverage = settings.get("minimum_model_margin"), settings.get("minimum_right_hand_coverage")
+    if floor is not None and model_margin < floor:
+        return False
+    if coverage is not None and (right_hand_coverage is None or right_hand_coverage < coverage):
+        return False
+    return True
+
+
+def fuse_sentence_choice(ranked_sentence_ids: list[str], model_margin: float | None, distances: dict | None, settings: dict,
+                         right_hand_coverage: float | None = None) -> dict:
     """The fused answer for one clip and the signals of the decision.
 
-    decided_by: model (margin high enough, or no hand signature), matcher (the hand distance picked among the model's top
-    candidates; it may equal the model's best) or none (no feasible candidate)."""
+    decided_by: model (margin high enough, no hand signature, or a safety switch said no), matcher (the hand distance
+    picked among the model's top candidates; it may equal the model's best) or none (no feasible candidate)."""
     ranked = [str(sentence) for sentence in ranked_sentence_ids or []]
     if not ranked:
         return {"sentence_id": None, "decided_by": "none", "changed": False}
     margin = float("inf") if model_margin is None else float(model_margin)
-    if distances is None or margin >= settings["maximum_model_margin"]:
+    if distances is None or margin >= settings["maximum_model_margin"] or not matcher_may_act(margin, right_hand_coverage, settings):
         return {"sentence_id": ranked[0], "decided_by": "model", "changed": False}
     candidates = ranked[:settings["candidates"]]
     ordered = sorted(candidates, key=lambda sentence: distances.get(sentence, np.inf))
@@ -172,7 +199,7 @@ def decide_acceptance(choice: dict, model_accepted: bool, settings: dict, hard_r
 
 # ---- tuning on validation records -----------------------------------------------------------------------------------
 # A record is one clip: {"signer_id", "reference_glosses", "ranked_sentence_ids", "model_margin", "distances" (or None),
-# "model_accepted" (bool), "is_known_sentence"}. `bank` maps sentence_id -> gloss sequence.
+# "model_accepted" (bool), "is_known_sentence", optional "right_hand_coverage"}. `bank` maps sentence_id -> gloss sequence.
 
 def edit_distance(first: list, second: list) -> int:
     previous = list(range(len(second) + 1))
@@ -195,7 +222,8 @@ def mean_signer_word_error_rate(records: list[dict], choices: list[str | None], 
 
 
 def choose(records: list[dict], settings: dict) -> list[dict]:
-    return [fuse_sentence_choice(record["ranked_sentence_ids"], record["model_margin"], record["distances"], settings) for record in records]
+    return [fuse_sentence_choice(record["ranked_sentence_ids"], record["model_margin"], record["distances"], settings,
+                                 record.get("right_hand_coverage")) for record in records]
 
 
 def tune_fusion(records: list[dict], bank: dict, settings: dict | None = None) -> dict:
@@ -259,10 +287,12 @@ def describe_clip(templates: HandShapeTemplates, raw_clip: np.ndarray | None, ra
     candidates, the fused choice with the templates' settings and its accept decision."""
     signature = templates.signature(raw_clip) if raw_clip is not None else None
     distances = templates.distances(signature) if signature is not None else None
+    coverage = compute_right_hand_coverage(raw_clip) if raw_clip is not None else None
     ranked = [str(sentence) for sentence in ranked_sentence_ids or []]
-    choice = fuse_sentence_choice(ranked, model_margin, distances, templates.settings)
+    choice = fuse_sentence_choice(ranked, model_margin, distances, templates.settings, coverage)
     accepted, reason = decide_acceptance(choice, model_accepted, templates.settings, hard_rejected)
-    return {"has_hand_signature": signature is not None, "ranked_sentence_ids": ranked, "hard_rejected": bool(hard_rejected),
+    return {"has_hand_signature": signature is not None, "right_hand_coverage": coverage, "ranked_sentence_ids": ranked,
+            "hard_rejected": bool(hard_rejected),
             "model_margin": None if model_margin is None or not np.isfinite(model_margin) else float(model_margin),
             "candidate_distances": None if distances is None else {sentence: distances[sentence] for sentence in ranked if sentence in distances},
             "model_accepted": bool(model_accepted), "choice": choice, "accepted": accepted, "rejection_reason": reason}
@@ -280,7 +310,7 @@ def records_from_rows(rows: list[dict]) -> list[dict]:
                         "reference_glosses": row["reference_glosses"], "ranked_sentence_ids": block["ranked_sentence_ids"],
                         "model_margin": float("inf") if margin is None else margin, "distances": block["candidate_distances"],
                         "model_accepted": block["model_accepted"], "hard_rejected": block.get("hard_rejected", False),
-                        "is_known_sentence": row.get("is_known_sentence", True)})
+                        "is_known_sentence": row.get("is_known_sentence", True), "right_hand_coverage": block.get("right_hand_coverage")})
     return records
 
 

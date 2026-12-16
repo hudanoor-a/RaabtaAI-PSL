@@ -140,5 +140,5 @@ def test_augmentation_is_deterministic_consistent_and_respects_the_minimum_lengt
     kept, applied = augment_sequence(sequence, settings, create_augmentation_generator(1, 2, 3), parts, minimum_frames=40)
     assert kept.frame_count == 40 and "temporal_speed" not in applied
     with pytest.raises(ValueError, match="horizontal_flip"):
-        augment_sequence(sequence, dict(settings, horizontal_flip={"enabled": True}), create_augmentation_generator(0, 0, 0), parts, 1)
+        augment_sequence(sequence, dict(settings, horizontal_flip={"enabled": True, "probability": 1.5}), create_augmentation_generator(0, 0, 0), parts, 1)
     assert set(FEATURE_PRESETS) >= {"r1", "r2", "r3", "r4", "r5", "r6_xyz", "r7_no_face", "r8_no_recovery"}

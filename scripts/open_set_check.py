@@ -75,7 +75,7 @@ def decide(record: dict, keep: list[str], glosses: dict, rejection: dict, settin
     elif rejection["minimum_top_two_score_margin"] is not None and margin < rejection["minimum_top_two_score_margin"] + margin_bonus:
         reason = "insufficient_margin"
     top = [sentence for sentence, value in ranked[:5] if math.isfinite(value)]
-    choice = matcher.fuse_sentence_choice(top, margin, record["distances"], settings)
+    choice = matcher.fuse_sentence_choice(top, margin, record["distances"], settings, record.get("right_hand_coverage"))
     accepted, _ = matcher.decide_acceptance(choice, reason is None, settings, reason in matcher.HARD_REJECTION_REASONS)
     return {"model_sentence": best_id if finite_best else None, "model_accepted": reason is None, "top5": top,
             "fused_sentence": choice["sentence_id"], "fused_accepted": accepted, "decided_by": choice["decided_by"]}
