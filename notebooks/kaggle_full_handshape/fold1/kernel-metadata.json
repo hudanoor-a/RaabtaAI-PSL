@@ -1,0 +1,21 @@
+{
+  "id": "justletmehaveaname/raabta-v3-handshape-fold-1",
+  "title": "raabta-v3-handshape-fold-1",
+  "code_file": "raabta-v3-handshape-fold-1.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "justletmehaveaname/raabta-psl-code-v3-handshape",
+    "hudanahmad/raabtaai-psl-poses-by-sentence"
+  ],
+  "kernel_sources": [
+    "hudanahmad/6-psl-data-prep"
+  ],
+  "competition_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaT4"
+}
