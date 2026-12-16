@@ -147,16 +147,16 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
     exclusions = load_label_exclusions(data["label_exclusion_list_path"])
     exclusion_report, flagged_clip_ids = None, set()
     if exclusions is not None:
-        expected = [entry for entry in partitions.get("train", []) if exclusions.is_excluded(entry)]
-        kept = [entry for entry in partitions.get("train", []) if not exclusions.is_excluded(entry)]
+        expected = [entry for entry in partitions.get("train", []) if exclusions.is_excluded(entry, training=True)]
+        kept = [entry for entry in partitions.get("train", []) if not exclusions.is_excluded(entry, training=True)]
         if "train" in partitions:
             partitions["train"] = kept
-        if len(kept) + len(expected) != intended.get("train", 0) or any(exclusions.is_excluded(entry) for entry in kept):
+        if len(kept) + len(expected) != intended.get("train", 0) or any(exclusions.is_excluded(entry, training=True) for entry in kept):
             raise ExperimentDataError("label exclusion list was not applied completely to the training clips.")
         flagged_clip_ids = {entry["clip_id"] for name in ("validation", "test") for entry in partitions.get(name, []) if exclusions.is_excluded(entry)}
         exclusion_report = dict(exclusions.describe(), training_clips_excluded=len(expected),
                                 training_clips_excluded_by_signer=dict(Counter(str(e["signer_id"]) for e in expected)),
-                                training_clips_excluded_by_reason=dict(Counter(r for e in expected for r in exclusions.reasons(e))),
+                                training_clips_excluded_by_reason=dict(Counter(r for e in expected for r in exclusions.reasons(e, training=True))),
                                 flagged_evaluation_clips={name: sum(e["clip_id"] in flagged_clip_ids for e in partitions.get(name, []))
                                                           for name in ("validation", "test") if name in partitions})
         LOGGER.info("label exclusion list %s (%d rules): %d training clips excluded %s; flagged but kept for evaluation: %s",

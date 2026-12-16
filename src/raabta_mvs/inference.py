@@ -29,7 +29,7 @@ from raabta_mvs.pose_loading import PoseClip, PoseDataError, read_pose_file
 from raabta_mvs.pose_preprocessing import normalise_pose_clip
 from raabta_mvs.sentence_matching import SentenceBank, URDU_REJECTION_MESSAGE, match_sentence
 from raabta_mvs.speech_synthesis import synthesise_urdu_speech
-from raabta_mvs.temporal_resampling import SequenceLengthError, apply_sequence_length_policy, resample_to_frame_rate
+from raabta_mvs.temporal_resampling import SequenceLengthError, apply_sequence_length_policy, resample_to_frame_rate, trim_rest_frames
 
 REPOSITORY_ROOT_FOLDER = Path(__file__).resolve().parents[2]
 
@@ -45,6 +45,7 @@ def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: Sentence
     tier = assign_quality_tier(metrics)
     preprocessing = bundle.preprocessing
     sequence = normalise_pose_clip(clip, preprocessing)
+    sequence, _ = trim_rest_frames(sequence, preprocessing.get("rest_trimming") or {})
     sequence, time_base = resample_to_frame_rate(sequence, clip.record.frames_per_second, preprocessing["temporal"])
     try:
         sequence, _ = apply_sequence_length_policy(sequence, preprocessing["sequence_length"])

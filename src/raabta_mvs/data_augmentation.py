@@ -21,7 +21,8 @@ Optional transforms (off unless configured, so older configurations give the sam
                                   Children follow their parent, so a hand moves with its wrist.
   hand_segment_dropout            long missing-hand stretches, like real tracking loss: 1 to maximum_segments
                                   segments of one hand, each up to maximum_segment_fraction of the clip; with
-                                  whole_clip_probability one hand is removed for the whole clip.
+                                  whole_clip_probability one hand is removed for the whole clip. Optional left_hand_share:
+                                  chance that the dropped hand is the left one (default: even odds).
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ DEFAULT_AUGMENTATION = {
     "short_hand_dropout": {"probability": 0.10, "maximum_gap_in_frames": 2},
     "horizontal_flip": {"enabled": False},
     "bone_length_jitter": {"probability": 0.0, "part_scale_maximum": 0.12, "per_bone_standard_deviation": 0.03},
-    "hand_segment_dropout": {"probability": 0.0, "maximum_segments": 2, "maximum_segment_fraction": 0.4, "whole_clip_probability": 0.1},
+    "hand_segment_dropout": {"probability": 0.0, "maximum_segments": 2, "maximum_segment_fraction": 0.4, "whole_clip_probability": 0.1,
+                             "left_hand_share": None},
 }
 BODY_LEFT_SHOULDER, BODY_RIGHT_SHOULDER, BODY_LEFT_WRIST, BODY_RIGHT_WRIST, BODY_NOSE = 11, 12, 15, 16, 0
 TORSO_BODY_LANDMARKS = {11, 12, 23, 24}
@@ -193,14 +195,16 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
         applied.append("bone_length_jitter")
     segments = settings.get("hand_segment_dropout") or {}
     if segments.get("probability", 0) > 0 and generator.random() < segments["probability"] and sequence.frame_count > 2:
+        share = segments.get("left_hand_share")
+        pick = (lambda: 0 if generator.random() < share else 1) if share is not None else (lambda: int(generator.integers(0, 2)))
         if generator.random() < segments["whole_clip_probability"]:
-            spans = [(int(generator.integers(0, 2)), 0, sequence.frame_count)]
+            spans = [(pick(), 0, sequence.frame_count)]
         else:
             longest = max(1, int(segments["maximum_segment_fraction"] * sequence.frame_count))
             spans = []
             for _ in range(int(generator.integers(1, segments["maximum_segments"] + 1))):
                 length = int(generator.integers(1, longest + 1))
-                spans.append((int(generator.integers(0, 2)), int(generator.integers(0, max(1, sequence.frame_count - length + 1))), length))
+                spans.append((pick(), int(generator.integers(0, max(1, sequence.frame_count - length + 1))), length))
         for slot, start, length in spans:
             hand = part_of_joint == 1 + slot
             joint_mask[start:start + length][:, hand] = False

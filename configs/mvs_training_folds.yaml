@@ -52,6 +52,8 @@ preprocessing:
   temporal: {target_frames_per_second: 20, unknown_frame_rate_policy: preserve_frame_indices, resampling_method: nearest,
              use_container_frame_rate_when_timestamps_missing: true}
   sequence_length: {minimum_sequence_frames: 8, maximum_sequence_frames: 600, above_maximum_policy: reject}
+  # Hard-signer fix: signers 8 and 9 (7) start and end with hands down for about 20% (9%) of each clip; others under 6%.
+  rest_trimming: {enabled: true, margin_frames: 4, raised_level_in_shoulder_widths: 0.75, maximum_trimmed_fraction: 0.5}
 
 standardization: {enabled: true, minimum_standard_deviation: 0.0001, clipping_standard_deviations: 5.0}
 
@@ -66,7 +68,8 @@ augmentation:
   short_hand_dropout: {probability: 0.10, maximum_gap_in_frames: 2}
   horizontal_flip: {enabled: false}
   bone_length_jitter: {probability: 0.5, part_scale_maximum: 0.12, per_bone_standard_deviation: 0.03}
-  hand_segment_dropout: {probability: 0.3, maximum_segments: 2, maximum_segment_fraction: 0.4, whole_clip_probability: 0.1}
+  # Hard-signer fix: signers 7, 8, 9 show the left hand in only 15-24% of frames and WER rises as it goes missing.
+  hand_segment_dropout: {probability: 0.5, maximum_segments: 3, maximum_segment_fraction: 0.8, whole_clip_probability: 0.3, left_hand_share: 0.75}
 
 model:
   spatial_encoder: ctr_gcn_stja          # PSL default; ctr_gcn reproduces the graph baseline
@@ -112,6 +115,8 @@ training:
 
 decoding:
   beam_search: {enabled: true, beam_width: 10, token_pruning_top_k: 20}
+  test_time_speeds: [1.0]               # tried [0.75, 1, 1.33] and 0.5-2.0 on validation: no gain (scripts/compare_test_time_speeds.py)
+  test_time_combination: average
 
 rejection:
   reject_quality_tiers: [C]

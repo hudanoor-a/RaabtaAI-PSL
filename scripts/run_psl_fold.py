@@ -39,7 +39,8 @@ def run_fold(fold: int, config: str, manifest: str, split: str, sentence_bank: s
     experiment = Path(output_root) / name
     summary = evaluate_fold(experiment, manifest, split, sentence_bank, exclusions, device=device, cache_folder=f"{output_root}/cache",
                             pose_path_remapping=configuration["data"]["pose_path_remapping"], maximum_clips=evaluation_clip_limit,
-                            training_summary=result["summary"])
+                            training_summary=result["summary"], test_time_speeds=configuration["decoding"]["test_time_speeds"],
+                            test_time_combination=configuration["decoding"]["test_time_combination"])
     summary["wall_seconds"] = round(time.time() - started, 1)
     publish = Path(publish_folder)
     publish.mkdir(parents=True, exist_ok=True)

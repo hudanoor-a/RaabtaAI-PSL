@@ -32,7 +32,7 @@ from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, ex
 from raabta_mvs.pose_loading import PoseClipRecord, PoseDataError, read_pose_clip
 from raabta_mvs.pose_preprocessing import NormalizedSequence, merge_preprocessing_configuration, normalise_pose_clip
 from raabta_mvs.run_provenance import compute_json_hash
-from raabta_mvs.temporal_resampling import SequenceLengthError, apply_sequence_length_policy, resample_to_frame_rate
+from raabta_mvs.temporal_resampling import SequenceLengthError, apply_sequence_length_policy, resample_to_frame_rate, trim_rest_frames
 from raabta_mvs.vocabulary import GlossVocabulary
 
 LOGGER = logging.getLogger("raabta_mvs")
@@ -45,7 +45,8 @@ class PreparedSequenceStore:
         configuration = merge_preprocessing_configuration(preprocessing_configuration)
         configuration["use_recovered_hands"] = bool(configuration["use_recovered_hands"] and use_recovered_hands)
         self.configuration = configuration
-        self.configuration_hash = compute_json_hash({"configuration": configuration, "version": PREPROCESSING_VERSION})[:16]
+        hashed = {key: value for key, value in configuration.items() if key != "rest_trimming" or value.get("enabled")}
+        self.configuration_hash = compute_json_hash({"configuration": hashed, "version": PREPROCESSING_VERSION})[:16]
         self.cache_folder = Path(cache_folder) / self.configuration_hash if cache_folder else None
         if self.cache_folder:
             self.cache_folder.mkdir(parents=True, exist_ok=True)
@@ -98,6 +99,9 @@ class PreparedSequenceStore:
         except (PoseDataError, OSError, ValueError) as error:
             return None, {"status": "unreadable", "reason": str(error), "notes": []}
         sequence = normalise_pose_clip(clip, self.configuration)
+        sequence, trim_note = trim_rest_frames(sequence, self.configuration["rest_trimming"])
+        if trim_note:
+            sequence.notes = sequence.notes + [trim_note]
         sequence, time_base = resample_to_frame_rate(sequence, record.frames_per_second, self.configuration["temporal"])
         try:
             sequence, length_note = apply_sequence_length_policy(sequence, self.configuration["sequence_length"])
