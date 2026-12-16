@@ -16,10 +16,10 @@ sys.path.insert(0, str(REPOSITORY / "scripts"))
 import evaluate_test_time_adaptation as script  # noqa: E402
 from raabta_mvs.feature_extraction import build_feature_schema  # noqa: E402
 from raabta_mvs.model import RaabtaMVS  # noqa: E402
-from raabta_mvs.sentence_matching import SentenceBank  # noqa: E402
+from raabta_mvs.sentence_matching import SentenceBank, match_sentence  # noqa: E402
 from raabta_mvs.test_time_adaptation import (PARAMETER_GROUPS, AdaptationSettings, SignerClip, adapt_and_rescore_signer,  # noqa: E402
                                              adapt_model, build_default_grid, choose_pseudo_labels, describe_ranking, embed_clips,
-                                             score_clips, select_adaptation_parameters, touches_spatial_encoder)
+                                             rejection_reason, score_clips, select_adaptation_parameters, touches_spatial_encoder)
 from raabta_mvs.vocabulary import build_vocabulary  # noqa: E402
 
 SMALL = {"projection_dimension": 16, "temporal_channels": 16, "lstm_hidden_dimension": 8}
@@ -37,7 +37,7 @@ def make_model(seed=0, configuration=None, dimension=DIMENSION, schema=None):
 
 def make_clips(count=12, seed=0, dimension=DIMENSION):
     generator = np.random.default_rng(seed)
-    return [SignerClip(f"c{index}", generator.normal(size=(int(generator.integers(10, 30)), dimension)).astype(np.float32))
+    return [SignerClip(f"c{index}", generator.normal(size=(int(generator.integers(10, 30)), dimension)).astype(np.float32), part=index % 2)
             for index in range(count)]
 
 
@@ -78,7 +78,7 @@ def make_hand_shape_clips(schema, count=6, seed=0):
         for group in ("joint_validity", "part_validity", "hand_shape_validity"):
             start, end = schema["group_column_ranges"][group]
             features[:, start:end] = generator.random((features.shape[0], end - start)) > 0.2
-        clips.append(SignerClip(f"h{index}", features))
+        clips.append(SignerClip(f"h{index}", features, part=index % 2))
     return clips
 
 
@@ -204,7 +204,7 @@ def test_batched_scoring_matches_one_clip_at_a_time():
 def test_no_confident_clip_means_no_update_and_the_same_scores():
     model, clips = make_model(), make_clips()
     result = adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, AdaptationSettings(minimum_margin=1e12))
-    assert result["adaptation"]["updates"] == 0 and result["after"] is result["before"]
+    assert result["adaptation"]["updates"] == 0 and result["after"] == result["before"]
 
 
 def test_default_grid_is_unique_and_starts_mild():
@@ -241,3 +241,60 @@ def test_measure_counts_failed_inputs_as_empty_and_reports_verified_only():
     result = script.measure(rows, scored, VOCABULARY, {"1": ["A", "B"], "2": ["C"]})
     assert result["wer_greedy"] == pytest.approx(1 / 3) and result["wer_bank_sentence"] == pytest.approx(1 / 3)
     assert result["sentence_accuracy"] == 0.5 and result["verified_clips"] == 1 and result["verified_wer_greedy"] == 0.0
+
+
+def test_cross_fitting_never_scores_a_clip_with_a_model_taught_its_own_answer(monkeypatch):
+    import raabta_mvs.test_time_adaptation as module
+    model, clips = make_model(), make_clips(10)
+    rounds, real_adapt, real_score = [], module.adapt_model, module.score_clips
+
+    def recording_adapt(model, working, labels, *arguments, **keywords):
+        rounds.append({"taught": {working[index].clip_id for index, _ in labels}})
+        return real_adapt(model, working, labels, *arguments, **keywords)
+
+    def recording_score(model, working, *arguments, **keywords):
+        if rounds:
+            rounds[-1]["scored"] = {clip.clip_id for clip in working}
+        return real_score(model, working, *arguments, **keywords)
+    monkeypatch.setattr(module, "adapt_model", recording_adapt)
+    monkeypatch.setattr(module, "score_clips", recording_score)
+    result = module.adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, AdaptationSettings(minimum_margin=-math.inf, steps=2, batch_size=4))
+    assert len(rounds) == 2 and all(r["taught"] and r["scored"] and not r["taught"] & r["scored"] for r in rounds)
+    assert rounds[0]["scored"] | rounds[1]["scored"] == {clip.clip_id for clip in clips}
+    assert set(result["adaptation"]["parts"]) == {"0", "1"}
+    with pytest.raises(ValueError):
+        module.adapt_and_rescore_signer(model, [SignerClip(c.clip_id, c.features) for c in clips], BANK, VOCABULARY, AdaptationSettings())
+
+
+def test_no_match_rule_agrees_with_sentence_matching():
+    model, clips = make_model(seed=3), make_clips(16, seed=3)
+    clips[1].quality_tier, clips[2].normalization_reliable = "C", False
+    scored = score_clips(model, clips, BANK, torch.device("cpu"))
+    per_frame = sorted(r["best_log_probability"] / r["output_length"] for r in scored)
+    margins = sorted(r["margin"] for r in scored if math.isfinite(r["margin"]))
+    rules = [{}, {"minimum_best_log_probability_per_output_frame": per_frame[len(per_frame) // 2]},
+             {"minimum_top_two_score_margin": margins[len(margins) // 2]}, {"maximum_normalized_greedy_edit_distance": 0.5}]
+    for rule in rules:
+        for clip, result in zip(clips, scored):
+            features = torch.from_numpy(clip.features)[None]
+            log_probabilities, lengths = model(features, torch.tensor([features.shape[1]]))
+            expected = match_sentence(BANK, log_probabilities.detach(), int(lengths[0]), rule, clip.quality_tier, [], clip.normalization_reliable)
+            assert rejection_reason(clip, result, rule) == expected["rejection_reason"]
+
+
+def test_measure_applies_the_no_match_rule_as_an_empty_answer():
+    rows = [{"clip_id": "a", "reference_glosses": ["A", "B"], "reference_sentence_id": "1"},
+            {"clip_id": "b", "reference_glosses": ["C"], "reference_sentence_id": "2"}]
+    clips = [SignerClip("a", np.zeros((3, DIMENSION), np.float32)), SignerClip("b", np.zeros((3, DIMENSION), np.float32), quality_tier="C")]
+    scored = [{"failed_input": False, "greedy_token_ids": VOCABULARY.encode(["A", "B"]), "best_sentence_id": "1", "best_gloss_sequence": ["A", "B"],
+               "best_log_probability": -1.0, "output_length": 5, "margin": 30.0, "normalized_greedy_edit_distance": 0.0},
+              {"failed_input": False, "greedy_token_ids": VOCABULARY.encode(["C"]), "best_sentence_id": "2", "best_gloss_sequence": ["C"],
+               "best_log_probability": -1.0, "output_length": 5, "margin": 30.0, "normalized_greedy_edit_distance": 0.0}]
+    result = script.measure(rows, scored, VOCABULARY, {"1": ["A", "B"], "2": ["C"]}, clips, {})
+    assert result["wer_bank_sentence"] == 0.0 and result["wer_bank_sentence_after_no_match_rule"] == pytest.approx(1 / 3)
+    assert result["accepted_share"] == 0.5 and result["accepted_correct_share"] == 0.5
+
+
+def test_take_numbers_split_the_clips_without_labels():
+    assert [script.take_part({"repetition_id": take}, 0) for take in (1, 2, 3, 4)] == [0, 1, 0, 1]
+    assert script.take_part(None, 3) == 1 and script.take_part({"repetition_id": None}, 2) == 0

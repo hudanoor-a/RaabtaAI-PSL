@@ -19,8 +19,14 @@ For ONE unseen signer, with that signer's clips and no labels:
      When no chosen number sits in the graph (spatial) encoder, its output is computed once per clip and the
      update and the new scores run on the part after it (model.forward_from_spatial): same numbers, many times
      cheaper on a CPU, because the graph encoder is most of the work.
-  5. score every clip of the signer again with the adapted model
+  5. score the clips again with the adapted model
   6. restore the original weights exactly, before the next signer
+
+Cross-fitting (default): a clip never teaches the model its own answer. The signer's clips are split in two parts
+(SignerClip.part; the script uses odd and even take numbers, so both parts hold nearly every sentence). The model
+adapts on the pseudo-labels of part 1 and scores only part 0; it is reset, adapts on part 0 and scores only part 1;
+the two halves of scores are combined. Without cross-fitting a confident clip would be scored by a model that was
+just trained on its own pseudo-label, which can only confirm it.
 
 Reference glosses are never read here. The caller measures WER afterwards. Every setting (margin, steps, learning
 rate, parameter group) must be chosen on validation signers only, then frozen and run once on test signers.
@@ -38,7 +44,7 @@ from __future__ import annotations
 import math
 import time
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 import torch
@@ -46,6 +52,8 @@ from torch import nn
 
 from raabta_mvs.batch_collation import collate_batch
 from raabta_mvs.ctc_decoding import count_required_ctc_frames, greedy_decode
+from raabta_mvs.metrics import align_sequences
+from raabta_mvs.sentence_matching import DEFAULT_REJECTION
 from raabta_mvs.training import compute_ctc_loss
 
 PARAMETER_GROUPS = ("temporal_norm", "temporal_norm_head", "norm", "norm_head")
@@ -99,6 +107,9 @@ class SignerClip:
     clip_id: str
     features: np.ndarray | None
     usable_for_pseudo_label: bool = True
+    part: int = 0                         # cross-fitting part (0 or 1); never derived from a label
+    quality_tier: str | None = None       # input quality, for the normal no-match rule
+    normalization_reliable: bool = True
 
 
 def select_adaptation_parameters(model: nn.Module, group: str) -> list[tuple[str, nn.Parameter]]:
@@ -124,7 +135,7 @@ def touches_spatial_encoder(model: nn.Module, group: str) -> bool:
 def embed_clips(model: nn.Module, clips: list[SignerClip], device: torch.device, batch_size: int = 16) -> list[SignerClip]:
     """The same clips with the graph encoder's output [T, C] in place of the features (frozen part, computed once)."""
     model.eval()
-    embedded = [SignerClip(clip.clip_id, None, clip.usable_for_pseudo_label) for clip in clips]
+    embedded = [replace(clip, features=None) for clip in clips]
     with torch.no_grad():
         for indices in length_batches(clips, batch_size):
             batch = make_batch(clips, indices)
@@ -158,7 +169,7 @@ def score_clips(model: nn.Module, clips: list[SignerClip], bank, device: torch.d
     from_spatial: the clips hold embed_clips output, not features."""
     model.eval()
     results: list[dict] = [{"failed_input": True, "greedy_token_ids": [], "best_sentence_id": None, "best_gloss_sequence": None,
-                            "margin": None, "output_length": 0} for _ in clips]
+                            "margin": None, "best_log_probability": None, "output_length": 0} for _ in clips]
     with torch.no_grad():
         for indices in length_batches(clips, batch_size):
             log_probabilities, output_lengths = run_model(model, make_batch(clips, indices), device, from_spatial)
@@ -168,17 +179,48 @@ def score_clips(model: nn.Module, clips: list[SignerClip], bank, device: torch.d
             for position, index in enumerate(indices):
                 results[index] = dict(failed_input=False, greedy_token_ids=greedy[position], output_length=int(output_lengths[position]),
                                       **describe_ranking(rankings[position]))
+                if results[index]["best_gloss_sequence"] is not None:
+                    counts = align_sequences(results[index]["best_gloss_sequence"], bank.vocabulary.decode(greedy[position]))
+                    edits = counts["substitutions"] + counts["deletions"] + counts["insertions"]
+                    results[index]["normalized_greedy_edit_distance"] = edits / max(len(results[index]["best_gloss_sequence"]), 1)
+                    results[index]["ambiguous"] = bool(bank.indistinguishable.get(tuple(results[index]["best_gloss_sequence"])))
     return results
+
+
+def rejection_reason(clip: SignerClip, result: dict, rejection: dict) -> str | None:
+    """The normal no-match rule of sentence_matching.match_sentence, on score_clips output (same order of checks)."""
+    rejection = dict(DEFAULT_REJECTION, **(rejection or {}))
+    if result["failed_input"]:
+        return "failed_input"
+    if clip.quality_tier in rejection["reject_quality_tiers"]:
+        return "insufficient_input_quality"
+    if rejection["reject_unreliable_normalization"] and not clip.normalization_reliable:
+        return "unreliable_normalization"
+    if result["best_sentence_id"] is None:
+        return "no_feasible_candidate"
+    if result.get("ambiguous"):
+        return "indistinguishable_sentences"
+    per_frame = result["best_log_probability"] / max(result["output_length"], 1)
+    threshold = rejection["minimum_best_log_probability_per_output_frame"]
+    if threshold is not None and per_frame < threshold:
+        return "insufficient_confidence"
+    if rejection["minimum_top_two_score_margin"] is not None and result["margin"] < rejection["minimum_top_two_score_margin"]:
+        return "insufficient_margin"
+    if (rejection["maximum_normalized_greedy_edit_distance"] is not None
+            and result["normalized_greedy_edit_distance"] > rejection["maximum_normalized_greedy_edit_distance"]):
+        return "decoding_disagreement"
+    return None
 
 
 def describe_ranking(ranked: list[dict]) -> dict:
     """Best sentence and the margin to the best sentence with a DIFFERENT gloss sequence (as match_sentence)."""
     best = ranked[0] if ranked else None
     if best is None or not math.isfinite(best["log_probability"]):
-        return {"best_sentence_id": None, "best_gloss_sequence": None, "margin": None}
+        return {"best_sentence_id": None, "best_gloss_sequence": None, "margin": None, "best_log_probability": None}
     second = next((item for item in ranked[1:] if tuple(item["gloss_sequence"]) != tuple(best["gloss_sequence"])), None)
     margin = best["ranking_score"] - second["ranking_score"] if second and math.isfinite(second["ranking_score"]) else math.inf
-    return {"best_sentence_id": best["sentence_id"], "best_gloss_sequence": list(best["gloss_sequence"]), "margin": float(margin)}
+    return {"best_sentence_id": best["sentence_id"], "best_gloss_sequence": list(best["gloss_sequence"]), "margin": float(margin),
+            "best_log_probability": float(best["log_probability"])}
 
 
 def choose_pseudo_labels(clips: list[SignerClip], scored: list[dict], vocabulary, minimum_margin: float) -> list[tuple[int, list[int]]]:
@@ -234,10 +276,11 @@ def adapt_model(model: nn.Module, clips: list[SignerClip], pseudo_labels: list[t
 
 def adapt_and_rescore_signer(model: nn.Module, clips: list[SignerClip], bank, vocabulary, settings: AdaptationSettings,
                              device: torch.device | str = "cpu", before: list[dict] | None = None, batch_size: int = 16,
-                             length_normalization: str = "none", embedded: list[SignerClip] | None = None) -> dict:
+                             length_normalization: str = "none", embedded: list[SignerClip] | None = None, cross_fit: bool = True) -> dict:
     """The whole per-signer step. `before` (the frozen model's scores of these clips) and `embedded` (embed_clips of
-    these clips) may be passed in to share them between settings. The model's weights are restored exactly before
-    returning, also after an error."""
+    these clips) may be passed in to share them between settings. cross_fit (default): each part of the clips is
+    scored by a model adapted on the OTHER part only (module docstring). The model's weights are restored exactly
+    before returning, also after an error."""
     device = torch.device(device)
     original = {key: value.detach().clone() for key, value in model.state_dict().items()}
     wall_started, cpu_started = time.perf_counter(), time.process_time()
@@ -250,15 +293,31 @@ def adapt_and_rescore_signer(model: nn.Module, clips: list[SignerClip], bank, vo
             before = score_clips(model, working, bank, device, batch_size, length_normalization, from_spatial)
         pseudo_labels = choose_pseudo_labels(clips, before, vocabulary, settings.minimum_margin)
         adapt_started = time.process_time()
-        adaptation = adapt_model(model, working, pseudo_labels, settings, device, from_spatial)
-        adaptation["cpu_seconds"] = round(time.process_time() - adapt_started, 2)
-        adaptation["graph_encoder_frozen_and_cached"] = from_spatial
-        after = score_clips(model, working, bank, device, batch_size, length_normalization, from_spatial) if adaptation["updates"] else before
+        parts = sorted({clip.part for clip in clips}) if cross_fit else [None]
+        if cross_fit and len(parts) < 2:
+            raise ValueError("cross-fitting needs clips in two parts (SignerClip.part)")
+        after, per_part = list(before), {}
+        for part in parts:
+            model.load_state_dict(original)
+            teaching = [(index, target) for index, target in pseudo_labels if part is None or clips[index].part != part]
+            stats = adapt_model(model, working, teaching, settings, device, from_spatial)
+            per_part[str(part)] = {key: value for key, value in stats.items() if key != "losses"} | {
+                "pseudo_labels_used": len(teaching), "loss_first": stats["losses"][0] if stats["losses"] else None,
+                "loss_last": stats["losses"][-1] if stats["losses"] else None}
+            if stats["updates"]:
+                scored = [index for index, clip in enumerate(clips) if part is None or clip.part == part]
+                for index, result in zip(scored, score_clips(model, [working[i] for i in scored], bank, device, batch_size,
+                                                             length_normalization, from_spatial)):
+                    after[index] = result
+        adaptation = {"updates": sum(value["updates"] for value in per_part.values()), "parts": per_part, "cross_fit": cross_fit,
+                      "trainable_parameters": next(iter(per_part.values()))["trainable_parameters"],
+                      "cpu_seconds": round(time.process_time() - adapt_started, 2), "graph_encoder_frozen_and_cached": from_spatial}
     finally:
         model.load_state_dict(original)
         model.eval()
     return {"settings": settings.describe(), "before": before, "after": after,
-            "pseudo_labels": [{"clip_id": clips[index].clip_id, "sentence_id": before[index]["best_sentence_id"]} for index, _ in pseudo_labels],
+            "pseudo_labels": [{"clip_id": clips[index].clip_id, "sentence_id": before[index]["best_sentence_id"], "part": clips[index].part}
+                              for index, _ in pseudo_labels],
             "adaptation": adaptation, "wall_seconds": round(time.perf_counter() - wall_started, 2),
             "cpu_seconds": round(time.process_time() - cpu_started, 2)}
 
