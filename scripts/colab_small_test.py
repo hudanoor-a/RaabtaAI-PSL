@@ -333,17 +333,25 @@ def run_remote(spec: dict, root: Path) -> int:
     manifest_path, bank_path, split_path = data_folder / "manifest.jsonl", data_folder / "sentence_bank.jsonl", data_folder / "split.json"
     manifest_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in header["manifest"]), encoding="utf-8")
     bank_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in header["sentence_bank"]), encoding="utf-8")
-    split = create_split_from_fold_file(header["manifest"], "psl", root / settings["fold_file"])
-    write_split_manifest(split, split_path)
-    fold = select_fold(split, mini["fold"])
-    if fold["clips"]["test"] or set(fold["signers"]["test"]) & {row["signer_id"] for row in header["manifest"]}:
+    # A one-fold design with an empty test list: the fold's test signers are not in the pack and get no partition.
+    design = json.loads((root / settings["fold_file"]).read_text(encoding="utf-8"))
+    signers = design["folds"][mini["fold"]]
+    if set(signers["test"]) & {row["signer_id"] for row in header["manifest"]}:
         raise RuntimeError("test-signer clips reached the small test: stopping.")
+    design_path = data_folder / "small_test_fold.json"
+    design_path.write_text(json.dumps({"seed": design["seed"], "source": f"{settings['fold_file']} fold {mini['fold']} without its test signers",
+                                       "folds": [{"train": signers["train"], "validation": signers["validation"], "test": []}]}), encoding="utf-8")
+    split = create_split_from_fold_file(header["manifest"], "psl", design_path)
+    write_split_manifest(split, split_path)
+    fold = select_fold(split, 0)
+    if fold["clips"]["test"]:
+        raise RuntimeError("the small-test split has a test partition: stopping.")
     variant = settings["variants"][spec["variant"]]
     overrides = [as_override(key, value) for key, value in settings["fixed_overrides"].items()]
     overrides += [as_override(key, value) for key, value in (variant.get("overrides") or {}).items()]
     overrides += [as_override(key, value) for key, value in {
         "experiment.name": "SMALL_TEST", "experiment.output_root": str(work / "runs"), "experiment.seed": spec["seed"],
-        "data.manifest_path": str(manifest_path), "data.split_manifest_path": str(split_path), "data.fold_index": mini["fold"],
+        "data.manifest_path": str(manifest_path), "data.split_manifest_path": str(split_path), "data.fold_index": 0,
         "data.sentence_bank_path": str(bank_path), "data.label_exclusion_list_path": str(root / settings["label_exclusions"]),
         "data.cache_folder": str(work / "cache"), "data.pose_path_remapping": {},
         "training.device": "cuda" if gpu else "cpu"}.items()]
@@ -366,14 +374,17 @@ def run_remote(spec: dict, root: Path) -> int:
     say(started, f"training {run['summary']['status']} after {run['summary']['epochs_run']} epochs; scoring the last epoch")
     validation = score_last_epoch(configuration, experiment, torch.device("cuda" if gpu else "cpu"))
     durations = sorted(row["epoch_duration_seconds"] for row in history)
+    summary_path = experiment / "dataset_summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
     result = {
         "name": spec["name"], "commit": spec["commit"], "branch": spec["branch"], "variant": spec["variant"],
         "variant_recipe": variant, "mini_set": spec["mini_set"], "fold": mini["fold"], "seed": spec["seed"], "gpu": gpu,
         "torch": torch.__version__, "account": spec.get("account"),
         "signers": {"train": fold["signers"]["train"], "validation": fold["signers"]["validation"],
-                    "test_never_loaded": header["signers"]["test_never_packed"]},
-        "clips": {"packed": len(header["clips"]), **run["ctc_feasibility"]} if isinstance(run.get("ctc_feasibility"), dict) else
-                 {"packed": len(header["clips"])},
+                    "test_never_loaded": signers["test"]},
+        "clips": {"packed": len(header["clips"]), "training_used": summary.get("training_clips"),
+                  "validation": summary.get("validation_clips"), "validation_failed_inputs": summary.get("validation_failed_inputs"),
+                  "training_excluded": summary.get("exclusions", {}).get("train")},
         "training_status": run["summary"]["status"], "epochs_run": run["summary"]["epochs_run"],
         "trainable_parameters": run["trainable_parameters"], "training_seconds": run["summary"]["training_seconds"],
         "seconds_per_epoch_median": durations[len(durations) // 2], "seconds_per_epoch_mean": round(sum(durations) / len(durations), 2),
