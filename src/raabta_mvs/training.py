@@ -121,7 +121,11 @@ def select_mixed_precision(setting: str, device: torch.device) -> tuple[torch.dt
     """(autocast dtype or None, use a gradient scaler)."""
     if device.type != "cuda" or setting == "none":
         return None, False
-    if setting == "bf16" or (setting == "auto" and torch.cuda.is_bf16_supported()):
+    # is_bf16_supported() includes emulation on recent PyTorch versions.
+    # Check the selected CUDA device. A T4 (7.5) has native FP16 only.
+    if setting == "auto" and torch.cuda.get_device_capability(device)[0] >= 8:
+        return torch.bfloat16, False
+    if setting == "bf16":
         if not torch.cuda.is_bf16_supported():
             raise RuntimeError("mixed_precision bf16 requested but this GPU does not support bfloat16.")
         return torch.bfloat16, False
@@ -155,16 +159,22 @@ def build_scheduler(optimizer, phase: TrainingPhase, training: dict):
 def compute_ctc_loss(log_probabilities: torch.Tensor, output_lengths: torch.Tensor, batch: dict) -> tuple[torch.Tensor | None, int, int]:
     """(mean loss over VALID samples or None, valid count, invalid-alignment count). PyTorch 'mean' semantics:
     each sample's loss divided by its target length, then averaged."""
-    target_lengths = batch["target_lengths"].to(log_probabilities.device)
-    feasible = torch.tensor([length >= count_required_ctc_frames(target) and len(target) > 0
-                             for length, target in zip(output_lengths.tolist(), batch["target_sequences"])], device=log_probabilities.device)
-    invalid = int((~feasible).sum())
-    if not feasible.any():
+    device = log_probabilities.device
+    output_lengths = output_lengths.cpu()
+    target_lengths = batch["target_lengths"].cpu()
+    valid_indices = [i for i, (length, target) in enumerate(zip(output_lengths.tolist(), batch["target_sequences"]))
+                     if target and length >= count_required_ctc_frames(target)]
+    valid = len(valid_indices)
+    invalid = len(output_lengths) - valid
+    if not valid:
         return None, 0, invalid
-    losses = functional.ctc_loss(log_probabilities.float(), batch["flattened_ctc_targets"].to(log_probabilities.device),
-                                 output_lengths, target_lengths, blank=BLANK_INDEX, reduction="none", zero_infinity=True)
-    per_sample = losses / target_lengths.clamp(min=1).float()
-    return per_sample[feasible].mean(), int(feasible.sum()), invalid
+    targets = batch["flattened_ctc_targets"].to(device, non_blocking=True)
+    losses = functional.ctc_loss(log_probabilities.float(), targets, output_lengths, target_lengths,
+                                 blank=BLANK_INDEX, reduction="none", zero_infinity=True)
+    per_sample = losses / target_lengths.to(device, non_blocking=True).clamp(min=1).float()
+    if invalid:
+        per_sample = per_sample.index_select(0, torch.tensor(valid_indices, device=device))
+    return per_sample.mean(), valid, invalid
 
 
 def compute_wer_by_signer(signers: list, references: list, hypotheses: list) -> dict:
@@ -187,22 +197,24 @@ def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, d
     signers, clip_ids = [], []
     with torch.no_grad():
         for batch in loader:
-            features, lengths = batch["features"].to(device), batch["input_lengths"].to(device)
+            features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"]
             with torch.autocast(device_type=device.type, dtype=autocast_dtype, enabled=autocast_dtype is not None):
                 log_probabilities, output_lengths = model(features, lengths)
             loss, valid, bad = compute_ctc_loss(log_probabilities, output_lengths, batch)
             invalid += bad
-            if loss is not None and torch.isfinite(loss):
-                total_loss += float(loss) * valid
+            value = float(loss) if loss is not None else math.nan
+            if math.isfinite(value):
+                total_loss += value * valid
                 counted += valid
             decoded = greedy_decode(log_probabilities, output_lengths)
+            ranked_batch = sentence_bank.score_batch(log_probabilities, output_lengths) if sentence_bank is not None else None
             for index, tokens in enumerate(decoded):
                 references.append(list(batch["reference_gloss_sequences"][index]))
                 hypotheses.append(vocabulary.decode(tokens))
                 signers.append(batch["signer_ids"][index])
                 clip_ids.append(batch["clip_ids"][index])
                 if sentence_bank is not None:
-                    ranked = sentence_bank.score(log_probabilities[:, index].cpu(), int(output_lengths[index]))
+                    ranked = ranked_batch[index]
                     sentence_hits += bool(ranked and math.isfinite(ranked[0]["log_probability"])
                                           and ranked[0]["sentence_id"] == str(batch["sentence_ids"][index]))
                     sentence_total += 1
@@ -242,7 +254,7 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
     for batch_index, batch in enumerate(context.train_loader):
         group_start = (batch_index // accumulation) * accumulation
         group_size = min(accumulation, batches - group_start)
-        features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"].to(device)
+        features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"]   # lengths stay on the CPU
         if features.size(0) == 0 or int(lengths.min()) < 1:
             raise RuntimeError(f"empty training batch or empty clip in batch {batch_index}: {batch['clip_ids']}")
         if not bool(torch.isfinite(features).all()):
@@ -251,18 +263,23 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
             log_probabilities, output_lengths = model(features, lengths)
         loss, valid, bad = compute_ctc_loss(log_probabilities, output_lengths, batch)
         invalid += bad
-        if loss is not None and not torch.isfinite(loss):
+        value = float(loss.detach()) if loss is not None else math.nan
+        if loss is not None and not math.isfinite(value):
             nonfinite += 1
             loss = None
         if loss is not None:
             scaler.scale(loss / group_size).backward()
-            total_loss += float(loss.detach()) * valid
+            total_loss += value * valid
             counted += valid
         if batch_index - group_start + 1 == group_size:
-            scaler.unscale_(optimizer)
             parameters = [p for p in model.parameters() if p.requires_grad and p.grad is not None]
-            norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm) if parameters else torch.tensor(0.0)
-            if parameters and torch.isfinite(norm):
+            # GradScaler requires a backward pass before unscale and update.
+            if not parameters:
+                skipped += 1
+                continue
+            scaler.unscale_(optimizer)
+            norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm)
+            if torch.isfinite(norm):
                 scaler.step(optimizer)
                 global_step += 1
             else:
@@ -312,6 +329,10 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
     """Train through the phases; returns the run summary (status, best epoch and WER, checkpoint paths)."""
     configuration, training, device = context.configuration, context.configuration["training"], context.device
     autocast_dtype, use_scaler = select_mixed_precision(training["mixed_precision"], device)
+    if training["compile_spatial_encoder"]:
+        # Compile only the spatial operations with variable frame counts.
+        # Module.compile keeps state dict keys unchanged for checkpoint reuse.
+        context.model.encoder.spatial_encoder.compile(dynamic=True)
     checkpoints = context.output_folder / "checkpoints"
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
@@ -332,7 +353,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
             optimizer.load_state_dict(resume["optimizer_state_dict"])
             if scheduler is not None and "scheduler_state_dict" in resume:
                 scheduler.load_state_dict(resume["scheduler_state_dict"])
-            if "gradient_scaler_state_dict" in resume:
+            # A BF16 or CPU checkpoint has an empty scaler state.
+            if use_scaler and resume.get("gradient_scaler_state_dict"):
                 scaler.load_state_dict(resume["gradient_scaler_state_dict"])
             phase_state = EarlyStoppingState(**resume["metadata"].get("phase_early_stopping_state", asdict(phase_state)))
         LOGGER.info("phase %s: epochs %d..%d", phase.name, phase_epoch + 1, phase.maximum_epochs)
@@ -354,9 +376,11 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
             validate_now = (phase_epoch + 1) % training["validation_every_n_epochs"] == 0 or phase_epoch + 1 >= phase.maximum_epochs
             validation, training_wer, better = SKIPPED_VALIDATION, None, False
+            interval = training["sentence_accuracy_every_n_epochs"]
+            bank = context.sentence_bank if interval and (epoch + 1) % interval == 0 else None
             if validate_now:
                 flagged = context.flagged_clip_ids if context.flagged_clip_ids else None
-                validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device,
+                validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, bank, device,
                                              autocast_dtype, context.validation_failed_entries, flagged)
                 if validation["word_error_rate"] is None or not validation["clips"]:
                     raise RuntimeError("validation produced no WER (no reference glosses).")
@@ -416,7 +440,7 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 for old in periodic[:-configuration["checkpointing"]["keep_periodic_checkpoints"]]:
                     old.unlink()
             if context.test_loader is not None and validate_now:   # sealed: written to its own log after every decision of this epoch
-                write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"])
+                write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"], bank)
             if stop_early:
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,
                             phase_state.epochs_without_improvement)
@@ -438,9 +462,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
     return summary
 
 
-def write_sealed_test_epoch(context: TrainingContext, epoch: int, autocast_dtype, validation_wer: float) -> None:
+def write_sealed_test_epoch(context: TrainingContext, epoch: int, autocast_dtype, validation_wer: float, bank) -> None:
     flagged = context.flagged_clip_ids if context.flagged_clip_ids else None
-    test = evaluate_loader(context.model, context.test_loader, context.vocabulary, context.sentence_bank, context.device, autocast_dtype,
+    test = evaluate_loader(context.model, context.test_loader, context.vocabulary, bank, context.device, autocast_dtype,
                            context.test_failed_entries, flagged)
     append_history(context.output_folder, {"epoch": epoch, "sealed_test_wer": test["word_error_rate"],
                                            "sealed_test_wer_verified": test.get("verified_word_error_rate"),

@@ -6,8 +6,8 @@ Feature arrays are zero-padded to the longest clip of the batch; `padding_mask` 
 separately. CTC targets are concatenated WITHOUT padding (the blank index is never used as padding).
 Length bucketing: an epoch-seeded shuffle, then chunks of batch_size x bucket_size_multiplier clips sorted by
 length and cut into batches, then the batch order shuffled. It groups by LENGTH only, never by signer, and the
-same (seed, epoch) always gives the same batches. EpochTaggedBatchSampler wraps it and yields (epoch, index) pairs,
-so a persistent DataLoader worker (whose dataset copy never sees set_epoch) still augments with the right epoch.
+same (seed, epoch) always gives the same batches. With include_epoch it yields (epoch, index) pairs, so a persistent
+DataLoader worker (whose dataset copy never sees set_epoch) still augments with the right epoch.
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ def collate_batch(samples: list[dict]) -> dict:
 
 class LengthBucketBatchSampler:
     def __init__(self, lengths: list[int], batch_size: int, shuffle: bool, seed: int, bucket_size_multiplier: int = 50,
-                 use_buckets: bool = True):
+                 use_buckets: bool = True, include_epoch: bool = False):
+        self.include_epoch = include_epoch
         self.lengths, self.batch_size, self.shuffle, self.seed = list(lengths), batch_size, shuffle, seed
         self.bucket_size_multiplier, self.use_buckets = bucket_size_multiplier, use_buckets
         self.epoch = 0
@@ -64,24 +65,12 @@ class LengthBucketBatchSampler:
         return batches
 
     def __iter__(self):
-        return iter(self.build_batches())
+        batches = self.build_batches()
+        if self.include_epoch:
+            epoch = self.epoch
+            return ([(epoch, index) for index in batch] for batch in batches)
+        return iter(batches)
 
     def __len__(self) -> int:
         return (len(self.lengths) + self.batch_size - 1) // self.batch_size
 
-
-class EpochTaggedBatchSampler:
-    """Same batches as the wrapped sampler, each index paired with the sampler's current epoch: [(epoch, index), ...]."""
-
-    def __init__(self, sampler: LengthBucketBatchSampler):
-        self.sampler = sampler
-
-    def set_epoch(self, epoch: int) -> None:
-        self.sampler.set_epoch(epoch)
-
-    def __iter__(self):
-        epoch = self.sampler.epoch
-        return iter([[(epoch, index) for index in batch] for batch in self.sampler.build_batches()])
-
-    def __len__(self) -> int:
-        return len(self.sampler)

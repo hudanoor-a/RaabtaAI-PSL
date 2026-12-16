@@ -36,6 +36,8 @@ data:
   maximum_invalid_alignment_fraction: 0.02
   training_wer_subset_size: 256
   preload_prepared_sequences: false   # speed switch: keep every prepared clip in RAM (about 1.5 GB)
+  persistent_workers: false           # speed switch: reuse loader workers across epochs (augmentation stays per epoch)
+  prefetch_factor: 2                  # batches queued per worker
   label_exclusion_list_path: configs/psl_label_exclusions.csv   # relative paths resolve from the repository root
 
 preprocessing:
@@ -83,6 +85,8 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 120
+  compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
+  sentence_accuracy_every_n_epochs: 1 # 0 = no sentence scoring during training (WER is always measured)
   learning_rate: 0.0003
   weight_decay: 0.0001
   optimizer: adamw
@@ -90,7 +94,7 @@ training:
   adam_epsilon: 0.00000001
   gradient_clip_norm: 1.0
   gradient_accumulation_steps: 1       # memory-constrained: batch_size 8 + accumulation 2
-  mixed_precision: auto                # bf16 where supported, else fp16 with gradient scaling, fp32 on CPU
+  mixed_precision: auto                # native bf16 on compute capability 8+, else fp16 with GradScaler (T4), fp32 on CPU
   scheduler: reduce_on_plateau
   scheduler_factor: 0.5
   scheduler_patience: 4
