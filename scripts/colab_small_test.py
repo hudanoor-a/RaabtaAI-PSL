@@ -327,23 +327,29 @@ def run_remote(spec: dict, root: Path) -> int:
     say(started, f"restored {len(header['clips'])} clips of signers {sorted({row['signer_id'] for row in header['manifest']})}")
 
     from raabta_mvs.configuration import load_training_configuration
-    from raabta_mvs.dataset_splitting import create_split_from_fold_file, select_fold, write_split_manifest
+    from raabta_mvs.dataset_splitting import (PARTITIONS, SPLIT_FORMAT_VERSION, assign_clips, check_split_leakage, compute_split_hash,
+                                              write_split_manifest)
+    from raabta_mvs.run_provenance import compute_json_hash
     data_folder = work / "data"
     data_folder.mkdir(parents=True, exist_ok=True)
     manifest_path, bank_path, split_path = data_folder / "manifest.jsonl", data_folder / "sentence_bank.jsonl", data_folder / "split.json"
     manifest_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in header["manifest"]), encoding="utf-8")
     bank_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in header["sentence_bank"]), encoding="utf-8")
-    # A one-fold design with an empty test list: the fold's test signers are not in the pack and get no partition.
+    # One fold, the real fold index, an empty test partition: the fold's test signers are not in the pack at all.
     design = json.loads((root / settings["fold_file"]).read_text(encoding="utf-8"))
     signers = design["folds"][mini["fold"]]
     if set(signers["test"]) & {row["signer_id"] for row in header["manifest"]}:
         raise RuntimeError("test-signer clips reached the small test: stopping.")
-    design_path = data_folder / "small_test_fold.json"
-    design_path.write_text(json.dumps({"seed": design["seed"], "source": f"{settings['fold_file']} fold {mini['fold']} without its test signers",
-                                       "folds": [{"train": signers["train"], "validation": signers["validation"], "test": []}]}), encoding="utf-8")
-    split = create_split_from_fold_file(header["manifest"], "psl", design_path)
+    partition = {"fold_index": mini["fold"], "train": sorted(signers["train"]), "validation": sorted(signers["validation"]), "test": []}
+    clips = assign_clips(header["manifest"], partition, None, "grouped_cross_validation")
+    fold = {"fold_index": mini["fold"], "signers": {name: partition[name] for name in PARTITIONS}, "clips": clips,
+            "clip_counts": {name: len(clips[name]) for name in PARTITIONS}}
+    check_split_leakage(fold, header["manifest"], "grouped_cross_validation")
+    split = {"format_version": SPLIT_FORMAT_VERSION, "dataset_name": "psl", "protocol": "grouped_cross_validation", "seed": design["seed"],
+             "folds": [fold], "source": f"{settings['fold_file']} fold {mini['fold']}, small test without its test signers",
+             "manifest_clip_inventory_hash": compute_json_hash(sorted(row["clip_id"] for row in header["manifest"]))}
+    split["split_hash"] = compute_split_hash(split)
     write_split_manifest(split, split_path)
-    fold = select_fold(split, 0)
     if fold["clips"]["test"]:
         raise RuntimeError("the small-test split has a test partition: stopping.")
     variant = settings["variants"][spec["variant"]]
@@ -351,7 +357,7 @@ def run_remote(spec: dict, root: Path) -> int:
     overrides += [as_override(key, value) for key, value in (variant.get("overrides") or {}).items()]
     overrides += [as_override(key, value) for key, value in {
         "experiment.name": "SMALL_TEST", "experiment.output_root": str(work / "runs"), "experiment.seed": spec["seed"],
-        "data.manifest_path": str(manifest_path), "data.split_manifest_path": str(split_path), "data.fold_index": 0,
+        "data.manifest_path": str(manifest_path), "data.split_manifest_path": str(split_path), "data.fold_index": mini["fold"],
         "data.sentence_bank_path": str(bank_path), "data.label_exclusion_list_path": str(root / settings["label_exclusions"]),
         "data.cache_folder": str(work / "cache"), "data.pose_path_remapping": {},
         "training.device": "cuda" if gpu else "cpu"}.items()]
