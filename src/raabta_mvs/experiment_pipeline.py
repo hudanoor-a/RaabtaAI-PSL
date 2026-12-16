@@ -240,11 +240,23 @@ def build_data_loader(dataset: MVSDataset, batch_size: int, shuffle: bool, confi
     """(loader, sampler). With data.persistent_workers the sampler passes the epoch with every index (include_epoch),
     so persistent workers cannot freeze the augmentation at the epoch they started in."""
     data = configuration["data"]
-    persistent = data["num_workers"] > 0 and data["persistent_workers"]
+    persistent = data["num_workers"] > 0 and data["persistent_workers"] and not data["device_batches"]
     # Keep worker startup draws separate from model dropout on resume.
     generator = torch.Generator().manual_seed(configuration["experiment"]["seed"]) if persistent else None
     sampler = LengthBucketBatchSampler(dataset.lengths(), batch_size, shuffle, configuration["experiment"]["seed"],
                                        data["bucket_size_multiplier"], data["length_bucketing"], include_epoch=persistent)
+    if data["device_batches"]:
+        if not shuffle and dataset.augmentation is None:
+            # Evaluation clips and their batches are identical across epochs.
+            batches = []
+            for indices in sampler:
+                batch = collate_batch([dataset[i] for i in indices])
+                for key in ("features", "flattened_ctc_targets"):
+                    batch[key] = batch[key].to(device, non_blocking=True)
+                batches.append(batch)
+            return batches, sampler
+        from raabta_mvs.device_batches import DeviceBatches
+        return DeviceBatches(dataset, sampler, device), sampler
     loader = torch.utils.data.DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_batch, num_workers=data["num_workers"],
                                          generator=generator, persistent_workers=persistent,
                                          prefetch_factor=data["prefetch_factor"] if data["num_workers"] else None,
@@ -268,7 +280,7 @@ def build_sentence_bank(configuration: dict, data: ExperimentData, vocabulary: G
     return SentenceBank(entries, vocabulary), entries, "derived from verified manifest annotations of training/validation clips"
 
 
-def set_seeds(seed: int, deterministic: bool) -> None:
+def set_seeds(seed: int, deterministic: bool, cudnn_benchmark: bool = True) -> None:
     import random
     random.seed(seed)
     np.random.seed(seed)
@@ -277,9 +289,9 @@ def set_seeds(seed: int, deterministic: bool) -> None:
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
         torch.use_deterministic_algorithms(True, warn_only=True)   # CUDA CTC has no deterministic kernel: warned, not fatal
-    else:   # speed: cuDNN picks the fastest kernels (results may differ slightly between runs)
+    else:   # A search for each distinct clip length can cost more than it saves.
         torch.backends.cudnn.deterministic = False
-        torch.backends.cudnn.benchmark = True
+        torch.backends.cudnn.benchmark = cudnn_benchmark
 
 
 def run_experiment(configuration: dict, resume_checkpoint_path: str | None = None, initialize_from_checkpoint_path: str | None = None,
@@ -288,7 +300,7 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     deadline = session_deadline_at
     if deadline is None and configuration["training"]["session_deadline_minutes"]:
         deadline = time.time() + 60 * configuration["training"]["session_deadline_minutes"]
-    set_seeds(experiment["seed"], experiment["deterministic"])
+    set_seeds(experiment["seed"], experiment["deterministic"], configuration["training"]["cudnn_benchmark"])
     device = select_device(configuration["training"]["device"])
     output_folder = Path(experiment["output_root"]) / experiment["name"]
     output_folder.mkdir(parents=True, exist_ok=True)
