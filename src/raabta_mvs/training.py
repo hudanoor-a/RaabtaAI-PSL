@@ -54,8 +54,10 @@ import torch.nn.functional as functional
 
 from raabta_mvs.checkpointing import restore_random_states, save_checkpoint
 from raabta_mvs.ctc_decoding import compute_ctc_log_likelihoods, count_required_ctc_frames, greedy_decode
+from raabta_mvs.learning_rate_schedules import build_cosine_with_warmup_scheduler, step_scheduler
 from raabta_mvs.metrics import compute_corpus_word_error_rate
 from raabta_mvs.vocabulary import BLANK_INDEX
+from raabta_mvs.weight_averaging import averaged_weights, build_weight_average
 
 LOGGER = logging.getLogger("raabta_mvs")
 OUT_OF_MEMORY_ADVICE = ("CUDA ran out of memory. Resume explicitly with a revised configuration, e.g. "
@@ -103,6 +105,7 @@ class TrainingContext:
     test_loader: object | None = None                               # sealed per-epoch test monitoring (never used for decisions)
     test_failed_entries: list = field(default_factory=list)
     flagged_clip_ids: set = field(default_factory=set)              # label exclusion list clips (validation/test)
+    weight_average: object | None = None                            # set by run_training (training.weight_averaging)
 
 
 SKIPPED_VALIDATION = {"ctc_loss": None, "word_error_rate": None, "exact_gloss_sequence_accuracy": None, "sentence_accuracy": None,
@@ -153,6 +156,8 @@ def build_optimizer(model: torch.nn.Module, phase: TrainingPhase, training: dict
 def build_scheduler(optimizer, phase: TrainingPhase, training: dict):
     if training["scheduler"] == "none":
         return None
+    if training["scheduler"] == "cosine_with_warmup":
+        return build_cosine_with_warmup_scheduler(optimizer, phase.maximum_epochs, training["warmup_epochs"], training["minimum_learning_rate"])
     return torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=training["scheduler_factor"],
                                                       patience=phase.scheduler_patience, min_lr=training["minimum_learning_rate"])
 
@@ -283,6 +288,8 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
             if torch.isfinite(norm):
                 scaler.step(optimizer)
                 global_step += 1
+                if context.weight_average is not None:
+                    context.weight_average.update(model)
             else:
                 skipped += 1
             scaler.update()
@@ -335,6 +342,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
         # Module.compile keeps state dict keys unchanged for checkpoint reuse.
         context.model.encoder.spatial_encoder.compile(dynamic=True)
     checkpoints = context.output_folder / "checkpoints"
+    average = context.weight_average = build_weight_average(context.model, training)
+    if average is not None and resume is not None and (checkpoints / "last_weight_average.pt").exists():
+        average.load_state_dict(torch.load(checkpoints / "last_weight_average.pt", map_location="cpu", weights_only=True))
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
         metadata = resume["metadata"]
@@ -381,17 +391,17 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
             bank = context.sentence_bank if interval and (epoch + 1) % interval == 0 else None
             if validate_now:
                 flagged = context.flagged_clip_ids if context.flagged_clip_ids else None
-                validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, bank, device,
-                                             autocast_dtype, context.validation_failed_entries, flagged)
+                with averaged_weights(context.model, average):
+                    validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, bank, device,
+                                                 autocast_dtype, context.validation_failed_entries, flagged)
+                    training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
+                                    if context.training_wer_loader is not None else None)
                 if validation["word_error_rate"] is None or not validation["clips"]:
                     raise RuntimeError("validation produced no WER (no reference glosses).")
-                training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
-                                if context.training_wer_loader is not None else None)
             epoch += 1
             phase_epoch += 1
+            step_scheduler(scheduler, validation["word_error_rate"] if validate_now else None)
             if validate_now:
-                if scheduler is not None:
-                    scheduler.step(validation["word_error_rate"])
                 better, improved = is_better_checkpoint(validation, state, training["early_stopping_minimum_delta"])
                 if better:
                     state.best_validation_wer, state.best_validation_loss, state.best_epoch = validation["word_error_rate"], validation["ctc_loss"], epoch
@@ -430,20 +440,27 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                             phase_index=next_phase_index, epoch_in_phase=next_epoch_in_phase, best_validation_wer=state.best_validation_wer,
                             last_validation=validation, phase_name=phase.name)
             arguments = dict(optimizer=optimizer, scheduler=scheduler, scaler=scaler, epoch=epoch, global_step=global_step)
+            weights = {"model_weights": "exponential_moving_average" if average is not None else "raw"}
             if better and configuration["checkpointing"]["save_best"]:
-                save_checkpoint(checkpoints / "best.pt", context.model, dict(metadata, checkpoint_kind="best"), **arguments)
+                with averaged_weights(context.model, average):
+                    save_checkpoint(checkpoints / "best.pt", context.model, dict(metadata, checkpoint_kind="best", **weights), **arguments)
             if configuration["checkpointing"]["save_last"]:
-                save_checkpoint(checkpoints / "last.pt", context.model, dict(metadata, checkpoint_kind="last"), **arguments)
+                save_checkpoint(checkpoints / "last.pt", context.model, dict(metadata, checkpoint_kind="last", model_weights="raw"), **arguments)
+                if average is not None:
+                    average.save(checkpoints / "last_weight_average.pt")
             every = configuration["checkpointing"]["save_every_n_epochs"]
             if every and epoch % every == 0:
-                save_checkpoint(checkpoints / f"epoch_{epoch:04d}.pt", context.model, dict(metadata, checkpoint_kind="periodic"), **arguments)
+                with averaged_weights(context.model, average):
+                    save_checkpoint(checkpoints / f"epoch_{epoch:04d}.pt", context.model, dict(metadata, checkpoint_kind="periodic", **weights),
+                                    **arguments)
                 periodic = sorted(checkpoints.glob("epoch_*.pt"))
                 for old in periodic[:-configuration["checkpointing"]["keep_periodic_checkpoints"]]:
                     old.unlink()
             sealed_every = training["sealed_test_every_n_epochs"]
             if context.test_loader is not None and validate_now and (better or epoch % sealed_every == 0):
                 # sealed: written to its own log after every decision of this epoch (every N epochs and at each new best.pt)
-                write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"], bank)
+                with averaged_weights(context.model, average):
+                    write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"], bank)
             if stop_early:
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,
                             phase_state.epochs_without_improvement)
