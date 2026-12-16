@@ -16,15 +16,30 @@ Groups (J joints of the selection, C = 2 for XY or 3 for XYZ):
   motion_validity           J
   bone_vectors              E x C   child - parent on the documented MediaPipe pose/hand edges (no face edges)
   bone_validity             E
+  hand_shape                2 x 59  per hand, left hand MIRRORED (x -> -x) so one shared encoder reads both hands:
+                                    20 joints minus the wrist / clip-median palm length (40), 15 finger bend angles
+                                    (3 per finger, signed, / pi) and 4 spread angles between neighbouring fingers (/ pi);
+                                    all zero when the hand is missing in that frame
+  hand_shape_validity       2       left, right: all 21 hand joints valid and a palm length exists
 Presets (compact 89-joint selection unless noted):
   r1  global XY                                   178        r2 = mvs_core  r1 + joint + part validity   271
   r3  r2 + hand-local XY + hand-local validity    397        r4 = mvs_enhanced  r3 + motion + motion mask 664
   r5  r4 + bones + bone validity                  871        r6_xyz  r2 with XYZ                          360
   r7_no_face  r2 on hands_and_body (69 joints)    211        r8_no_recovery: r2 with recovered hands masked out (preprocessing)
-The groups are not separate learned streams: one shared spatial projection sees the whole vector.
+  mvs_core_hand_shape        r2 + hand_shape + hand_shape_validity     391  (for model.hand_shape_branch)
+  mvs_core_centered          r2 with hand paths centred per clip        271
+  mvs_core_hand_shape_centered  both                                    391
+The groups are not separate learned streams: one shared spatial projection sees the whole vector (the CTR-GCN
+encoder reads only global_coordinates and joint_validity; model.hand_shape_branch reads hand_shape).
+
+Hand-path centring (schema flag center_hand_paths, presets *_centered): per clip and side, the mean position of the
+body wrist (or of the hand wrist when the body wrist is never valid) is subtracted from that side's body wrist, body
+hand points (pinky, index, thumb) and all 21 hand joints. Finger shape and the motion inside the clip are kept; the
+average hand location (signer 1 holds the hands higher) is removed. Elbows and shoulders are not moved.
 
 Standardisation: mean and standard deviation per non-binary column, fitted on TRAINING clips over VALID entries
-only; masks are never standardised; values are clipped to +-5 standard deviations and invalid entries are reset
+only; masks are never standardised; hand_shape is already in palm units and is passed through (mean 0, sd 1) so the
+mirrored left hand and the right hand stay in one scale for the shared encoder; values are clipped to +-5 standard deviations and invalid entries are reset
 to 0 after standardisation.
 """
 
@@ -36,12 +51,13 @@ from pathlib import Path
 
 import numpy as np
 
-from raabta_mvs.landmark_schema import HAND_MIDDLE_FINGER_MCP, HAND_WRIST, JOINT_SELECTIONS, PART_NAMES
+from raabta_mvs.landmark_schema import (BODY_LEFT_WRIST, BODY_RIGHT_WRIST, HAND_MIDDLE_FINGER_MCP, HAND_WRIST, JOINT_SELECTIONS,
+                                       PART_NAMES)
 from raabta_mvs.pose_preprocessing import NormalizedSequence
 from raabta_mvs.run_provenance import compute_json_hash
 
 FEATURE_GROUPS = ("global_coordinates", "joint_validity", "part_validity", "hand_local_coordinates", "hand_local_validity",
-                  "motion", "motion_validity", "bone_vectors", "bone_validity")
+                  "motion", "motion_validity", "bone_vectors", "bone_validity", "hand_shape", "hand_shape_validity")
 FEATURE_SCHEMA_VERSION = "mvs_feature_schema_v1"
 CORE_GROUPS = ("global_coordinates", "joint_validity", "part_validity")
 FEATURE_PRESETS = {
@@ -62,7 +78,19 @@ FEATURE_PRESETS = {
 }
 FEATURE_PRESETS["r2"] = FEATURE_PRESETS["mvs_core"]
 FEATURE_PRESETS["r4"] = FEATURE_PRESETS["mvs_enhanced"]
-BINARY_GROUPS = {"joint_validity", "part_validity", "hand_local_validity", "motion_validity", "bone_validity"}
+HAND_SHAPE_GROUPS = ("hand_shape", "hand_shape_validity")
+FEATURE_PRESETS["mvs_core_hand_shape"] = {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2,
+                                          "groups": CORE_GROUPS + HAND_SHAPE_GROUPS}
+FEATURE_PRESETS["mvs_core_centered"] = dict(FEATURE_PRESETS["mvs_core"], center_hand_paths=True)
+FEATURE_PRESETS["mvs_core_hand_shape_centered"] = dict(FEATURE_PRESETS["mvs_core_hand_shape"], center_hand_paths=True)
+BINARY_GROUPS = {"joint_validity", "part_validity", "hand_local_validity", "motion_validity", "bone_validity", "hand_shape_validity"}
+UNSCALED_GROUPS = {"hand_shape"}   # already in palm units: never standardised (mean 0, sd 1), still clipped
+
+# Hand landmark chains (wrist first) for bend angles, and the MCP joints whose finger directions give spread angles.
+FINGER_CHAINS = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (0, 9, 10, 11, 12), (0, 13, 14, 15, 16), (0, 17, 18, 19, 20))
+FINGER_BASE_AND_TIP = ((1, 4), (5, 8), (9, 12), (13, 16), (17, 20))
+HAND_SHAPE_WIDTH = 20 * 2 + 3 * len(FINGER_CHAINS) + len(FINGER_CHAINS) - 1   # 59 per hand
+BODY_HAND_POINTS = {"left": (BODY_LEFT_WRIST, 17, 19, 21), "right": (BODY_RIGHT_WRIST, 18, 20, 22)}
 
 
 class FeatureSchemaError(ValueError):
@@ -76,6 +104,7 @@ class FeatureSchema:
     coordinate_dimensions: int
     groups: tuple[str, ...]
     use_recovered_hands: bool = True
+    center_hand_paths: bool = False
 
     def __post_init__(self) -> None:
         unknown = set(self.groups) - set(FEATURE_GROUPS)
@@ -96,7 +125,8 @@ class FeatureSchema:
         hand_joints = sum(len(positions) for positions in self.hand_positions())
         widths = {"global_coordinates": joints * dimensions, "joint_validity": joints, "part_validity": len(PART_NAMES),
                   "hand_local_coordinates": hand_joints * 2, "hand_local_validity": hand_joints, "motion": joints * dimensions,
-                  "motion_validity": joints, "bone_vectors": edges * dimensions, "bone_validity": edges}
+                  "motion_validity": joints, "bone_vectors": edges * dimensions, "bone_validity": edges,
+                  "hand_shape": 2 * HAND_SHAPE_WIDTH, "hand_shape_validity": 2}
         return {group: widths[group] for group in self.groups}
 
     @property
@@ -109,6 +139,12 @@ class FeatureSchema:
             flags.extend([group in BINARY_GROUPS] * width)
         return np.asarray(flags, dtype=bool)
 
+    def unscaled_columns(self) -> np.ndarray:
+        flags = []
+        for group, width in self.group_widths().items():
+            flags.extend([group in UNSCALED_GROUPS] * width)
+        return np.asarray(flags, dtype=bool)
+
     def describe(self) -> dict:
         offsets, start = {}, 0
         for group, width in self.group_widths().items():
@@ -119,9 +155,12 @@ class FeatureSchema:
                        "dimension": self.dimension, "use_recovered_hands": self.use_recovered_hands,
                        "global_coordinate_layout": "joint-major: column = joint * coordinate_dimensions + coordinate (for graph encoders)",
                        "motion_definition": "displacement per sampled frame"}
-        description["identity"] = compute_json_hash({key: description[key] for key in ("name", "coordinate_dimensions", "groups",
-                                                                                         "use_recovered_hands")}
-                                                    | {"joints": list(self.selection.joint_indices)})[:16]
+        identity = {key: description[key] for key in ("name", "coordinate_dimensions", "groups", "use_recovered_hands")}
+        if self.center_hand_paths:   # only when on, so every older schema keeps its identity (and cache key)
+            description["center_hand_paths"] = identity["center_hand_paths"] = True
+        if "hand_shape" in self.groups:
+            description["hand_shape_layout"] = {"hands": ["left (mirrored)", "right"], "width_per_hand": HAND_SHAPE_WIDTH}
+        description["identity"] = compute_json_hash(identity | {"joints": list(self.selection.joint_indices)})[:16]
         return description
 
     @property
@@ -134,7 +173,14 @@ def build_feature_schema(preset: str) -> FeatureSchema:
         raise FeatureSchemaError(f"unknown feature schema {preset!r}; choose one of {sorted(FEATURE_PRESETS)}")
     values = FEATURE_PRESETS[preset]
     return FeatureSchema(preset, values["joint_selection"], values["coordinate_dimensions"], tuple(values["groups"]),
-                         values.get("use_recovered_hands", True))
+                         values.get("use_recovered_hands", True), values.get("center_hand_paths", False))
+
+
+def rebuild_feature_schema(description: dict) -> FeatureSchema:
+    """The FeatureSchema a checkpoint was trained with, from its saved description (keeps every schema flag)."""
+    return FeatureSchema(description["name"], description["joint_selection"]["name"], description["coordinate_dimensions"],
+                         tuple(description["groups"]), description.get("use_recovered_hands", True),
+                         description.get("center_hand_paths", False))
 
 
 def check_feature_schema_compatibility(expected: dict, found: dict) -> None:
@@ -170,6 +216,62 @@ def compute_hand_local_coordinates(sequence: NormalizedSequence, schema: Feature
     return np.concatenate(values, axis=1), np.concatenate(valid, axis=1)
 
 
+def signed_angle(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Signed angle from 2D vectors `first` to `second` (..., 2) in units of pi; 0 where either vector is zero."""
+    cross = first[..., 0] * second[..., 1] - first[..., 1] * second[..., 0]
+    dot = (first * second).sum(axis=-1)
+    return np.arctan2(cross, dot) / np.pi
+
+
+def compute_hand_shape(sequence: NormalizedSequence, schema: FeatureSchema) -> tuple[np.ndarray, np.ndarray]:
+    """(T, 2, 59) hand-shape values (left mirrored, right) and (T, 2) validity. See the module docstring."""
+    frames = sequence.frame_count
+    values = np.zeros((frames, 2, HAND_SHAPE_WIDTH))
+    valid = np.zeros((frames, 2), dtype=bool)
+    for side, positions in enumerate(schema.hand_positions()):
+        if positions.size != 21:
+            continue
+        hand = sequence.positions[:, positions, :2].astype(np.float64)
+        present = sequence.joint_mask[:, positions].all(axis=1)
+        palm = np.linalg.norm(hand[:, HAND_MIDDLE_FINGER_MCP] - hand[:, HAND_WRIST], axis=1)
+        palm_scale = float(np.median(palm[present])) if present.any() else 0.0
+        if palm_scale <= 1e-6:
+            continue
+        local = (hand - hand[:, [HAND_WRIST]]) / palm_scale
+        if side == 0:
+            local[..., 0] *= -1.0   # mirror the left hand inside its own frame (the body is never flipped)
+        bends = []
+        for chain in FINGER_CHAINS:
+            bones = local[:, list(chain[1:])] - local[:, list(chain[:-1])]
+            bends.append(signed_angle(bones[:, :-1], bones[:, 1:]))
+        directions = np.stack([local[:, tip] - local[:, base] for base, tip in FINGER_BASE_AND_TIP], axis=1)
+        spreads = signed_angle(directions[:, :-1], directions[:, 1:])
+        row = np.concatenate([local[:, 1:].reshape(frames, -1), np.concatenate(bends, axis=1), spreads], axis=1)
+        values[:, side] = np.where(present[:, None], row, 0.0)
+        valid[:, side] = present
+    return values, valid
+
+
+def center_hand_paths(positions: np.ndarray, mask: np.ndarray, schema: FeatureSchema) -> np.ndarray:
+    """Subtract, per side, the clip-mean wrist position from that side's wrist, body hand points and hand joints."""
+    positions = positions.copy()
+    selection = schema.selection
+    body = selection.positions_of_part("body")
+    for side, hand in zip(("left", "right"), schema.hand_positions()):
+        body_points = [int(body[landmark]) for landmark in BODY_HAND_POINTS[side] if landmark < len(body)]
+        anchors = [joint for joint in (body_points[:1] + ([int(hand[HAND_WRIST])] if hand.size else []))]
+        offset = None
+        for anchor in anchors:   # body wrist first, the hand wrist when the body wrist is never valid
+            if mask[:, anchor].any():
+                offset = positions[mask[:, anchor], anchor, :2].mean(axis=0)
+                break
+        if offset is None:
+            continue
+        moved = np.asarray(body_points + [int(joint) for joint in hand], dtype=int)
+        positions[:, moved, :2] = np.where(mask[:, moved, None], positions[:, moved, :2] - offset, positions[:, moved, :2])
+    return positions
+
+
 def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tuple[np.ndarray, np.ndarray]:
     """(features (T, D) float32, value_valid (T, D) bool). Binary columns are always 'valid'."""
     frames = sequence.frame_count
@@ -178,6 +280,8 @@ def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tup
     if positions.shape[2] != dimensions:
         raise FeatureSchemaError(f"sequence has {positions.shape[2]} coordinates, schema needs {dimensions}")
     mask = sequence.joint_mask
+    if schema.center_hand_paths:
+        positions = center_hand_paths(positions, mask, schema)
     blocks, valid_blocks = [], []
 
     def add(values: np.ndarray, valid: np.ndarray) -> None:
@@ -215,6 +319,12 @@ def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tup
                 add(bones, np.repeat(bone_valid[:, :, None], dimensions, axis=2))
             else:
                 add(bone_valid.astype(np.float64), np.ones_like(bone_valid))
+        elif group in HAND_SHAPE_GROUPS:
+            shape, shape_valid = compute_hand_shape(sequence, schema)
+            if group == "hand_shape":
+                add(shape, np.repeat(shape_valid[:, :, None], HAND_SHAPE_WIDTH, axis=2))
+            else:
+                add(shape_valid.astype(np.float64), np.ones_like(shape_valid))
     features = np.concatenate(blocks, axis=1).astype(np.float32)
     valid = np.concatenate(valid_blocks, axis=1).astype(bool)
     if features.shape[1] != schema.dimension:
@@ -231,6 +341,7 @@ class FeatureStandardizer:
                  enabled: bool = True):
         self.schema_identity = schema.identity
         self.binary = schema.binary_columns()
+        self.unscaled = schema.unscaled_columns()
         self.minimum_standard_deviation = minimum_standard_deviation
         self.clipping_standard_deviations = clipping_standard_deviations
         self.enabled = enabled
@@ -254,8 +365,9 @@ class FeatureStandardizer:
             mean = np.where(self.count > 0, self.total / np.maximum(self.count, 1), 0.0)
             variance = np.where(self.count > 1, self.total_squares / np.maximum(self.count, 1) - mean ** 2, 1.0)
         deviation = np.sqrt(np.clip(variance, 0, None))
-        self.mean = np.where(self.binary, 0.0, mean).astype(np.float32)
-        self.standard_deviation = np.where(self.binary, 1.0, np.maximum(deviation, self.minimum_standard_deviation)).astype(np.float32)
+        fixed = self.binary | self.unscaled
+        self.mean = np.where(fixed, 0.0, mean).astype(np.float32)
+        self.standard_deviation = np.where(fixed, 1.0, np.maximum(deviation, self.minimum_standard_deviation)).astype(np.float32)
         self.fitted, self.fitted_on = True, fitted_on
 
     def apply(self, features: np.ndarray, valid: np.ndarray) -> np.ndarray:
