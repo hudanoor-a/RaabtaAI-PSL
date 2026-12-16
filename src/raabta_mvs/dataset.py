@@ -8,6 +8,9 @@ policy). Raw pose arrays are memory-mapped and never all held in RAM. The result
 the preprocessing configuration hash and PREPROCESSING_VERSION, so an incompatible cache entry is never reused.
 Standardisation and augmentation are applied on the fly AFTER the cache, so the normalisation statistics and the
 split are not part of the cache key (they never change cached content).
+With keep_in_memory (data.preload_prepared_sequences) every prepared sequence also stays in RAM after its first
+preparation (experiment_pipeline prepares all clips up front), so epochs read no files; DataLoader workers
+started by fork share that memory. About 1.5 GB for the 8,333 PSL clips.
 
 MVSDataset yields standardised single-stream feature arrays plus CTC targets and evaluation metadata. Training
 samples are augmented with a generator seeded by (seed, epoch, index); evaluation samples never are.
@@ -35,7 +38,8 @@ PREPROCESSING_VERSION = "mvs_preprocessing_v1"
 
 
 class PreparedSequenceStore:
-    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True):
+    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True,
+                 keep_in_memory: bool = False):
         configuration = merge_preprocessing_configuration(preprocessing_configuration)
         configuration["use_recovered_hands"] = bool(configuration["use_recovered_hands"] and use_recovered_hands)
         self.configuration = configuration
@@ -45,6 +49,8 @@ class PreparedSequenceStore:
             self.cache_folder.mkdir(parents=True, exist_ok=True)
             (self.cache_folder / "preprocessing_configuration.json").write_text(json.dumps(configuration, indent=1), encoding="utf-8")
         self.information: dict = {}
+        self.keep_in_memory = bool(keep_in_memory)
+        self.memory: dict = {}
 
     def cache_key(self, entry: dict) -> str:
         path = Path(entry["landmark_path"])
@@ -58,6 +64,15 @@ class PreparedSequenceStore:
         """(sequence or None, information {status, reason, time_base, frames, notes})."""
         if entry.get("status") != "available" or not entry.get("landmark_path"):
             return None, {"status": "unavailable", "reason": entry.get("failure_reason") or entry.get("status")}
+        memory_key = (entry["dataset_name"], entry["clip_id"], entry["landmark_path"])
+        if memory_key in self.memory:
+            return self.memory[memory_key]
+        result = self.prepare_from_disk(entry)
+        if self.keep_in_memory:
+            self.memory[memory_key] = result
+        return result
+
+    def prepare_from_disk(self, entry: dict) -> tuple[NormalizedSequence | None, dict]:
         cache_file = self.cache_folder / f"{entry['dataset_name']}_{entry['clip_id']}_{self.cache_key(entry)}.npz" if self.cache_folder else None
         if cache_file is not None and cache_file.exists():
             with np.load(cache_file) as stored:

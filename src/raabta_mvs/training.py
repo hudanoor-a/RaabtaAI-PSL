@@ -26,6 +26,10 @@ Checks: an empty loader or batch, non-finite input features, an epoch without on
 training.maximum_nonfinite_batch_fraction non-finite loss batches, non-finite weights after an epoch, or a validation
 pass without clips all stop the run with a clear error.
 
+Speed switch training.validation_every_n_epochs (default 1): validation (and the sealed test) run every N-th epoch of a
+phase and at its last epoch. The scheduler, early stopping and best.pt only act on validated epochs, so their
+patience then counts validation passes, not epochs.
+
 Phases: `scratch` (one phase), or transfer `head_warmup` (encoder frozen, only the new head trained) followed by
 `full_finetuning` (encoder and head with separate learning rates). Each phase gets a NEW optimizer and scheduler.
 
@@ -98,6 +102,10 @@ class TrainingContext:
     test_loader: object | None = None                               # sealed per-epoch test monitoring (never used for decisions)
     test_failed_entries: list = field(default_factory=list)
     flagged_clip_ids: set = field(default_factory=set)              # label exclusion list clips (validation/test)
+
+
+SKIPPED_VALIDATION = {"ctc_loss": None, "word_error_rate": None, "exact_gloss_sequence_accuracy": None, "sentence_accuracy": None,
+                      "invalid_alignments": None, "failed_inputs": None, "clips": 0, "skipped": "training.validation_every_n_epochs"}
 
 
 def select_device(setting: str) -> torch.device:
@@ -344,26 +352,30 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 training_result, global_step = train_one_epoch(context, optimizer, scaler, autocast_dtype, phase, global_step)
             except torch.cuda.OutOfMemoryError as error:
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
-            flagged = context.flagged_clip_ids if context.flagged_clip_ids else None
-            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype,
-                                         context.validation_failed_entries, flagged)
-            if validation["word_error_rate"] is None or not validation["clips"]:
-                raise RuntimeError("validation produced no WER (no reference glosses).")
-            training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
-                            if context.training_wer_loader is not None else None)
+            validate_now = (phase_epoch + 1) % training["validation_every_n_epochs"] == 0 or phase_epoch + 1 >= phase.maximum_epochs
+            validation, training_wer, better = SKIPPED_VALIDATION, None, False
+            if validate_now:
+                flagged = context.flagged_clip_ids if context.flagged_clip_ids else None
+                validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device,
+                                             autocast_dtype, context.validation_failed_entries, flagged)
+                if validation["word_error_rate"] is None or not validation["clips"]:
+                    raise RuntimeError("validation produced no WER (no reference glosses).")
+                training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
+                                if context.training_wer_loader is not None else None)
             epoch += 1
             phase_epoch += 1
-            if scheduler is not None and validation["word_error_rate"] is not None:
-                scheduler.step(validation["word_error_rate"])
-            better, improved = is_better_checkpoint(validation, state, training["early_stopping_minimum_delta"])
-            if better:
-                state.best_validation_wer, state.best_validation_loss, state.best_epoch = validation["word_error_rate"], validation["ctc_loss"], epoch
-            _, phase_improved = is_better_checkpoint(validation, phase_state, training["early_stopping_minimum_delta"])
-            if phase_improved:
-                phase_state.best_validation_wer, phase_state.best_validation_loss, phase_state.epochs_without_improvement = \
-                    validation["word_error_rate"], validation["ctc_loss"], 0
-            else:
-                phase_state.epochs_without_improvement += 1
+            if validate_now:
+                if scheduler is not None:
+                    scheduler.step(validation["word_error_rate"])
+                better, improved = is_better_checkpoint(validation, state, training["early_stopping_minimum_delta"])
+                if better:
+                    state.best_validation_wer, state.best_validation_loss, state.best_epoch = validation["word_error_rate"], validation["ctc_loss"], epoch
+                _, phase_improved = is_better_checkpoint(validation, phase_state, training["early_stopping_minimum_delta"])
+                if phase_improved:
+                    phase_state.best_validation_wer, phase_state.best_validation_loss, phase_state.epochs_without_improvement = \
+                        validation["word_error_rate"], validation["ctc_loss"], 0
+                else:
+                    phase_state.epochs_without_improvement += 1
             row = {"epoch": epoch, "phase": phase.name, "epoch_in_phase": phase_epoch, **training_result,
                    "validation_ctc_loss": validation["ctc_loss"], "training_wer": training_wer, "validation_wer": validation["word_error_rate"],
                    "validation_sentence_accuracy": validation["sentence_accuracy"],
@@ -372,7 +384,7 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                    "validation_failed_inputs": validation["failed_inputs"],
                    "validation_wer_verified": validation.get("verified_word_error_rate"),
                    "validation_verified_clips": validation.get("verified_clips"),
-                   "validation_wer_by_signer": json.dumps(validation["word_error_rate_by_signer"]),
+                   "validation_wer_by_signer": json.dumps(validation["word_error_rate_by_signer"]) if validate_now else None,
                    "learning_rate": max(group["lr"] for group in optimizer.param_groups),
                    "learning_rates": json.dumps({group.get("name", str(i)): group["lr"] for i, group in enumerate(optimizer.param_groups)}),
                    "epoch_duration_seconds": round(time.time() - epoch_started, 2),
@@ -380,11 +392,12 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                    "best_checkpoint_updated": better}
             append_history(context.output_folder, row)
             context.history.append(row)
-            LOGGER.info("epoch %d (%s %d): train loss %.4f | val loss %.4f | val WER %s | sentence acc %s | lr %.2e | %.0f s", epoch, phase.name,
+            LOGGER.info("epoch %d (%s %d): train loss %.4f | val loss %s | val WER %s | sentence acc %s | lr %.2e | %.0f s", epoch, phase.name,
                         phase_epoch, row["training_ctc_loss"], row["validation_ctc_loss"], row["validation_wer"],
                         row["validation_sentence_accuracy"], row["learning_rate"], row["epoch_duration_seconds"])
-            LOGGER.info("epoch %d validation WER by signer %s | verified-only %s", epoch, row["validation_wer_by_signer"],
-                        row["validation_wer_verified"])
+            if validate_now:
+                LOGGER.info("epoch %d validation WER by signer %s | verified-only %s", epoch, row["validation_wer_by_signer"],
+                            row["validation_wer_verified"])
             stop_early = phase.early_stopping_patience is not None and phase_state.epochs_without_improvement >= phase.early_stopping_patience
             # an early stop finishes the phase; reaching maximum_epochs does not (a resume with more epochs continues it)
             next_phase_index, next_epoch_in_phase = (phase_index + 1, 0) if stop_early else (phase_index, phase_epoch)
@@ -402,7 +415,7 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 periodic = sorted(checkpoints.glob("epoch_*.pt"))
                 for old in periodic[:-configuration["checkpointing"]["keep_periodic_checkpoints"]]:
                     old.unlink()
-            if context.test_loader is not None:   # sealed: written to its own log after every decision of this epoch
+            if context.test_loader is not None and validate_now:   # sealed: written to its own log after every decision of this epoch
                 write_sealed_test_epoch(context, epoch, autocast_dtype, validation["word_error_rate"])
             if stop_early:
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,

@@ -143,7 +143,8 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
         f"data.sentence_bank_path={(tmp_path / 'bank.jsonl').as_posix()}", f"data.cache_folder={(tmp_path / 'cache').as_posix()}",
         f"data.label_exclusion_list_path={(tmp_path / 'exclusions.csv').as_posix()}",
         f"experiment.output_root={(tmp_path / 'runs').as_posix()}", "experiment.name=FOLD_CHECK", "data.batch_size=4", "data.validation_batch_size=4",
-        "data.num_workers=0", "training.maximum_epochs=2", "training.device=cpu", "training.session_deadline_minutes=null",
+        "data.num_workers=0", "training.maximum_epochs=3", "training.device=cpu",
+        "training.validation_every_n_epochs=2", "data.preload_prepared_sequences=true", "training.session_deadline_minutes=null",
         "model.spatial_encoder=linear_projection", "model.projection_dimension=16", "model.temporal_channels=16", "model.lstm_hidden_dimension=8",
         "data.training_wer_subset_size=0"])
     result = run_experiment(configuration)
@@ -154,7 +155,8 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
     assert summary["label_exclusions"]["flagged_evaluation_clips"]["test"] > 0
     history = [json.loads(line) for line in (experiment / "logs" / "training_history.jsonl").read_text(encoding="utf-8").splitlines()]
     sealed = [json.loads(line) for line in (experiment / "logs" / "sealed_test_history.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(history) == len(sealed) == 2 and "sealed_test_wer" not in history[0]
+    assert len(history) == 3 and [row["epoch"] for row in sealed] == [2, 3] and "sealed_test_wer" not in history[1]
+    assert history[0]["validation_wer"] is None and history[1]["validation_wer"] is not None   # validation every 2nd epoch and the last
     assert set(json.loads(history[-1]["validation_wer_by_signer"])) == {str(s) for s in signers["validation"]}
     assert set(json.loads(sealed[-1]["sealed_test_wer_by_signer"])) == {str(test_signer)} and sealed[-1]["sealed_test_wer_verified"] is not None
     for plot in ("loss", "wer", "validation_wer_by_signer", "sealed_test_wer"):

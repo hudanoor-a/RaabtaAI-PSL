@@ -905,6 +905,11 @@ EXPECTED_SPLIT_HASH = "{FOLD_SPLIT_HASH}"
 POSE_PATH_REMAPPING = None               # None = detect; {{}} = manifest paths as they are
 BATCH_SIZE = 16
 SEED = 20261125
+# ---- speed switches (None = value in CONFIG_FILE) ----
+NUM_WORKERS = None                       # data.num_workers
+DETERMINISTIC = None                     # experiment.deterministic
+PRELOAD_IN_RAM = None                    # data.preload_prepared_sequences
+VALIDATION_EVERY_N_EPOCHS = None         # training.validation_every_n_epochs
 SMOKE_TEST = {smoke_test}
 EXTRA_OVERRIDES = []                     # e.g. ["augmentation.bone_length_jitter.probability=0.0"] for an ablation
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
@@ -949,6 +954,10 @@ overrides = [f"experiment.name={EXPERIMENT_NAME}", f"experiment.seed={SEED}", f"
              f"data.label_exclusion_list_path={REPOSITORY / LABEL_EXCLUSION_LIST}",
              f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}", f"data.cache_folder={OUTPUT_ROOT}/cache",
              f"training.session_deadline_minutes={SESSION_LIMIT_HOURS * 60 - FINAL_EVALUATION_RESERVE_MINUTES}"]
+for key, value in (("data.num_workers", NUM_WORKERS), ("experiment.deterministic", DETERMINISTIC),
+                   ("data.preload_prepared_sequences", PRELOAD_IN_RAM), ("training.validation_every_n_epochs", VALIDATION_EVERY_N_EPOCHS)):
+    if value is not None:
+        overrides.append(f"{key}={json.dumps(value)}")
 if SMOKE_TEST:
     overrides += ["training.maximum_epochs=2", "data.clip_limit_per_partition=64", f"training.device={'cuda' if GPU else 'cpu'}",
                   "data.num_workers=0", "experiment.smoke_test=true"]
