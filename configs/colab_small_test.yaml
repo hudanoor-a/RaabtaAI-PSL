@@ -1,0 +1,61 @@
+# Small tests on a free Colab T4 (stage 1 of .helm-research/bold-plan-fable.md). Used by scripts/colab_small_test.py.
+# Half a fold: the fold's 8 training signers, takes 1-5 of every sentence (about 2,600 clips), 30 epochs, cosine schedule
+# that ends at epoch 30, EMA and plain weights of the LAST epoch scored on the fold's 2 validation signers. No best-epoch
+# pick. Test signers are never packed, prepared or scored.
+
+# Private Kaggle dataset with one pack file per mini set (built once by `colab_small_test.py pack` where the raw poses are).
+pack_dataset: justletmehaveaname/raabta-psl-colab-mini-packs
+mini_sets:
+  mini_a: {fold: 0, pack_file: mini_a.pack}     # trains on 2 3 4 5 7 8 10 11, scores 1 (position, style) and 6 (control)
+  mini_b: {fold: 1, pack_file: mini_b.pack}     # trains on 1 3 4 6 9 10 11 12, scores 8 (low framing) and 2 (control)
+training_takes: 5
+fold_file: configs/psl_three_fold_signers.json
+label_exclusions: configs/psl_label_exclusions.csv
+time_limit_minutes: 28            # whole remote script; training stops early to keep 3 minutes for scoring
+scoring_reserve_minutes: 3
+
+# Fixed for every small run, applied after the variant's config and before its own overrides.
+fixed_overrides:
+  training.maximum_epochs: 30
+  training.scheduler: cosine_with_warmup
+  training.warmup_epochs: 2
+  training.weight_averaging: exponential_moving_average
+  training.weight_averaging_decay: 0.999
+  training.early_stopping_patience: 1000    # no early stop: every run is a complete 30-epoch training
+  training.validation_every_n_epochs: 10    # curve points at 10, 20, 30 (EMA weights); the last one is always run
+  training.sealed_test_monitoring: false
+  training.sentence_accuracy_every_n_epochs: 0
+  training.session_deadline_minutes: null
+  checkpointing.save_every_n_epochs: 0
+  data.num_workers: 2                       # a Colab T4 has 2 CPU cores
+  data.preload_prepared_sequences: true
+  data.persistent_workers: true
+
+# Recipes. `config` is the full training config, `overrides` change it (key: value, value as YAML).
+variants:
+  s1_baseline:
+    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
+    overrides: {}
+  s2_parts_hands:
+    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
+    overrides:
+      data.feature_schema: mvs_core_hand_shape
+      model.graph_readout: part_concat
+      model.part_dropout: 0.1
+      model.hand_shape_branch: true
+  s3_parts_hands_framing:
+    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
+    overrides:
+      data.feature_schema: mvs_core_hand_shape
+      model.graph_readout: part_concat
+      model.part_dropout: 0.1
+      model.hand_shape_branch: true
+      augmentation.arm_position_shift: {probability: 0.5, vertical_maximum: 0.2, horizontal_maximum: 0.1, scale_minimum: 0.85, scale_maximum: 1.15}
+      augmentation.low_framing: {probability: 0.25, arm_drop_share: 0.5, left_share: 0.75, whole_clip_probability: 0.3, maximum_segments: 3,
+                                 maximum_segment_fraction: 0.8, bottom_edge_minimum: 0.8, bottom_edge_maximum: 1.8}
+  framing_only:
+    config: configs/v3_ablations/mvs_v3_a3_position_framing.yaml
+    overrides: {}
+  v3_all:
+    config: configs/mvs_training_folds_v3.yaml
+    overrides: {}
