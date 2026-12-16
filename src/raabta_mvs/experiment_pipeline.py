@@ -9,7 +9,9 @@ checkpoints/{best,last}.pt, logs/training_history.{csv,jsonl}, evaluation/, plot
 
 Data rules: training uses clips that are available, have a verified annotation, a quality tier in
 data.allowed_training_quality_tiers, a reliable normalisation (unless disabled) and a length inside the policy;
-validation uses every available annotated clip of the validation signers (all tiers). Every exclusion is counted
+validation uses every annotated clip of the validation signers (all tiers); an annotated validation clip that cannot
+be prepared (unavailable, unreadable, length policy) is a failed input with an empty hypothesis, exactly as in
+evaluation.py, so the WER that selects best.pt is the same metric that is reported on test. Every exclusion is counted
 with its reason in dataset_summary.json. Before training, every training clip's CTC feasibility (output frames after
 the temporal strides >= target length + repeats) is checked; above data.maximum_invalid_alignment_fraction the run
 stops with remedies instead of silently dropping data.
@@ -22,7 +24,7 @@ import logging
 import shutil
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -82,6 +84,7 @@ class ExperimentData:
     fold: dict
     manifest_hash: str
     summary: dict
+    validation_failed_entries: list = field(default_factory=list)   # annotated validation clips that could not be prepared
 
 
 def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("train", "validation", "test")) -> ExperimentData:
@@ -130,6 +133,9 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
             training_entries.append(entry)
     validation_entries = [entry for entry in ready.get("validation", []) if entry["annotation_status"] == "verified"]
     reasons.setdefault("validation", Counter())["excluded:no_verified_annotation"] += len(ready.get("validation", [])) - len(validation_entries)
+    ready_validation_ids = {entry["clip_id"] for entry in ready.get("validation", [])}
+    validation_failed_entries = [entry for entry in partitions.get("validation", [])
+                                 if entry["clip_id"] not in ready_validation_ids and entry.get("annotation_status") == "verified"]
     if not training_entries:
         raise ExperimentDataError(f"no usable training clips: {dict(reasons['train'])}")
     summary = {"dataset_name": data["dataset_name"], "fold_index": data["fold_index"], "split_protocol": split["protocol"],
@@ -137,6 +143,7 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
                "intended_clips": {name: len(values) for name, values in partitions.items()},
                "ready_clips": {name: len(values) for name, values in ready.items()},
                "training_clips": len(training_entries), "validation_clips": len(validation_entries),
+               "validation_failed_inputs": len(validation_failed_entries),
                "training_frames": int(sum(entry["prepared_frames"] for entry in training_entries)),
                "training_signers": sorted({entry["signer_id"] for entry in training_entries}),
                "validation_signers": sorted({entry["signer_id"] for entry in validation_entries}),
@@ -144,7 +151,8 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
                "temporal_sampling": dict(time_bases), "feature_schema": schema.name, "feature_dimension": schema.dimension,
                "preprocessing_configuration_hash": store.configuration_hash,
                "extraction_versions": sorted({f"{e['extraction_label']}/{e['layout']}" for e in entries if e['status'] == 'available'})}
-    return ExperimentData(partitions, ready, training_entries, validation_entries, store, schema, split, fold, summary["manifest_hash"], summary)
+    return ExperimentData(partitions, ready, training_entries, validation_entries, store, schema, split, fold, summary["manifest_hash"], summary,
+                          validation_failed_entries)
 
 
 def check_ctc_feasibility(entries: list[dict], vocabulary: GlossVocabulary, minimum: MinimumInputFrames, maximum_fraction: float) -> tuple[list, dict]:
@@ -296,7 +304,8 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
                 experiment["name"], len(training_entries), len(data.validation_entries), data.schema.dimension, vocabulary.size_including_blank,
                 metadata["trainable_parameters"], device)
     context = TrainingContext(model, train_loader, train_dataset, train_sampler, validation_loader, training_wer_loader, vocabulary,
-                              sentence_bank, configuration, output_folder, device, metadata, deadline)
+                              sentence_bank, configuration, output_folder, device, metadata, deadline,
+                              validation_failed_references=[list(entry["gloss_sequence"]) for entry in data.validation_failed_entries])
     summary = run_training(context, phases, resume)
     run_metadata = {"experiment": experiment["name"], "training_mode": mode, "summary": summary, "phases": [phase.__dict__ for phase in phases],
                     "transfer": transfer_report, "ctc_feasibility": feasibility, "trainable_parameters": metadata["trainable_parameters"],
