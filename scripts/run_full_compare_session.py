@@ -51,7 +51,6 @@ COMMON_OVERRIDES = [
     "training.sealed_test_monitoring=false",        # test signers are scored once, at the end, with best.pt
     "training.sentence_accuracy_every_n_epochs=0",
     "training.mixed_precision=auto",                # FP16 with GradScaler on a T4
-    "data.device_batches=false",                    # the fast path refuses the hand-shape features; off for both arms
     "data.preload_prepared_sequences=true",
     "data.persistent_workers=true",
     "decoding.bank_matcher.enabled=true",           # extra closed-set score after training; never changes the model's WER
@@ -135,6 +134,10 @@ def prepare_inputs(arguments, runs) -> dict:
             "pose_path_remapping": remapping, "split": str(split_path), "split_hash": split["split_hash"], "cache": cache_reports}
 
 
+def common_overrides(arguments) -> list[str]:
+    return COMMON_OVERRIDES + [f"data.device_batches={str(arguments.device_batches).lower()}"]
+
+
 def build_command(arguments, inputs, arm: str, fold: int, deadline_at: float) -> list[str]:
     name = experiment_name(arm, fold)
     command = [sys.executable, str(REPOSITORY / "scripts" / "run_psl_fold.py"), "--fold", str(fold), "--config", str(REPOSITORY / ARMS[arm]),
@@ -142,8 +145,8 @@ def build_command(arguments, inputs, arm: str, fold: int, deadline_at: float) ->
                "--exclusions", str(REPOSITORY / LABEL_EXCLUSIONS), "--output-root", arguments.output_root,
                "--publish-folder", arguments.working_folder, "--name", name, "--publish-prefix", f"{arm}_fold{fold}",
                "--cache-folder", arguments.cache_folder, "--require-fresh-start", "--deadline-at", str(deadline_at)]
-    overrides = COMMON_OVERRIDES + [f"data.pose_path_remapping={json.dumps(inputs['pose_path_remapping'])}",
-                                    f"data.num_workers={arguments.num_workers}"]
+    overrides = common_overrides(arguments) + [f"data.pose_path_remapping={json.dumps(inputs['pose_path_remapping'])}",
+                                               f"data.num_workers={arguments.num_workers}"]
     if arguments.smoke:
         overrides += SMOKE_OVERRIDES + [f"data.clip_limit_per_partition={arguments.smoke_clip_limit}"]
         command += ["--evaluation-clip-limit", str(arguments.smoke_clip_limit)]
@@ -219,6 +222,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--expected-bank-sentences", type=int, default=65)
     parser.add_argument("--expected-commit", help="stop unless the code is this commit")
     parser.add_argument("--pose-path-remapping", help="JSON; default: detect the attached pose dataset")
+    parser.add_argument("--device-batches", action="store_true", help="prepare both baseline and hand-shape batches on the training device")
     parser.add_argument("--num-workers", type=int, default=2, help="loader workers per run (a T4 x2 session has 4 CPU cores)")
     parser.add_argument("--session-limit-hours", type=float, default=12.0)
     parser.add_argument("--evaluation-reserve-minutes", type=float, default=60.0)
@@ -249,7 +253,7 @@ def main(arguments=None) -> int:
     results = run_all(parsed, inputs, runs, gpu_count, deadline_at)
     working = Path(parsed.working_folder)
     session = {"commit": commit, "runs": [describe_run(working, Path(parsed.output_root), result) for result in results], "inputs": inputs,
-               "arms": ARMS, "common_overrides": COMMON_OVERRIDES, "smoke": parsed.smoke,
+               "arms": ARMS, "common_overrides": common_overrides(parsed), "smoke": parsed.smoke,
                "smoke_clip_limit": parsed.smoke_clip_limit if parsed.smoke else None, "gpus": gpu_count,
                "session_wall_seconds": round(time.time() - started, 1)}
     name = "session_summary_smoke.json" if parsed.smoke else "session_summary.json"

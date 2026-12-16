@@ -14,9 +14,9 @@ from raabta_mvs.configuration import load_training_configuration  # noqa: E402
 from raabta_mvs.fold_evaluation import bank_sentence_scores  # noqa: E402
 
 
-def command_for(arm, fold, smoke=False):
+def command_for(arm, fold, smoke=False, device_batches=False):
     arguments = argparse.Namespace(output_root="/out", working_folder="/work", cache_folder="/cache", num_workers=2, smoke=smoke,
-                                   smoke_clip_limit=48)
+                                   smoke_clip_limit=48, device_batches=device_batches)
     inputs = {"manifest": "m.jsonl", "split": "s.json", "sentence_bank": "bank.jsonl", "pose_path_remapping": {}}
     return session.build_command(arguments, inputs, arm, fold, 123.0)
 
@@ -49,6 +49,13 @@ def test_fixed_settings_reach_both_configurations():
     a0["model"] = dict(a0["model"], **{k: a2["model"][k] for k in a2["model"] if k.startswith("hand_shape")})
     for section in ("experiment", "data", "preprocessing", "augmentation", "model", "training", "ctc", "decoding", "checkpointing"):
         assert a0[section] == a2[section], section
+
+
+def test_device_batches_reach_both_arms():
+    for arm in ("a0", "a2"):
+        command = command_for(arm, 0, device_batches=True)
+        cfg = load_training_configuration(REPOSITORY / session.ARMS[arm], overrides(command))
+        assert cfg["data"]["device_batches"] is True
 
 
 def test_smoke_command_limits_clips_and_epochs():
