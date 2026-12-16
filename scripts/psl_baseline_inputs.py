@@ -175,7 +175,7 @@ def link_prepared_cache(store, entries, input_root="/kaggle/input"):
     sources = [folder for folder, _, filenames in _attached_files(input_root)
                if folder.name == store.configuration_hash and any(name.endswith(".npz") for name in filenames)]
     linked = 0
-    for source in sources[:1]:
+    for source in sources:
         for path in source.glob("*.npz"):
             target = store.cache_folder / path.name
             if not target.exists():
@@ -183,4 +183,4 @@ def link_prepared_cache(store, entries, input_root="/kaggle/input"):
                 linked += 1
     matching = sum((store.cache_folder / f"{e['dataset_name']}_{e['clip_id']}_{store.cache_key(e)}.npz").exists()
                    for e in entries if e.get("status") == "available" and e.get("landmark_path"))
-    return {"source": str(sources[0]) if sources else None, "linked": linked, "clips": len(entries), "matching_keys": matching}
+    return {"source": [str(source) for source in sources] or None, "linked": linked, "clips": len(entries), "matching_keys": matching}

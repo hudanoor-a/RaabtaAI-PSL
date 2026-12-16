@@ -85,6 +85,52 @@ def load_model_bundle(checkpoint_path: str | Path, device: str | torch.device = 
                        metadata, device, compute_checkpoint_identity(checkpoint_path))
 
 
+def change_speed(sequence, factor: float):
+    """The clip played `factor` times faster (nearest frames; factor < 1 = slower, more frames). Same rule as the
+    training augmentation temporal_speed."""
+    from raabta_mvs.pose_preprocessing import NormalizedSequence
+    if factor == 1.0:
+        return sequence
+    length = max(1, int(round(sequence.frame_count / factor)))
+    indices = np.clip(np.round(np.linspace(0, sequence.frame_count - 1, length)).astype(int), 0, sequence.frame_count - 1)
+    return NormalizedSequence(sequence.positions[indices], sequence.joint_mask[indices], sequence.observed_joint_mask[indices],
+                              sequence.part_mask[indices], sequence.hand_source[indices], None, sequence.source_frame_indices[indices],
+                              sequence.normalization_reliable, sequence.joint_selection, list(sequence.notes))
+
+
+def combine_speed_outputs(outputs: list[tuple[float, torch.Tensor, int]], mode: str) -> tuple[torch.Tensor, int]:
+    """Test-time speed combination of per-speed CTC outputs [(speed, log_probabilities [T', C], output length)].
+    average: probabilities of every speed resampled in time (linear) to the speed-1.0 output length, averaged, logged.
+    most_confident: the output of the speed with the highest mean per-frame top log-probability. No labels are used."""
+    if len(outputs) == 1:
+        return outputs[0][1], outputs[0][2]
+    if mode == "most_confident":
+        best = max(outputs, key=lambda item: float(item[1][:item[2]].max(dim=-1).values.mean()))
+        return best[1], best[2]
+    if mode != "average":
+        raise ValueError(f"test-time speed combination must be average or most_confident, not {mode!r}")
+    reference = next((item for item in outputs if item[0] == 1.0), outputs[len(outputs) // 2])
+    length = reference[2]
+    probabilities = []
+    for _, log_probabilities, output_length in outputs:
+        values = log_probabilities[:output_length].exp().T[None]          # [1, C, T']
+        if output_length != length:
+            values = torch.nn.functional.interpolate(values, size=length, mode="linear", align_corners=True) if output_length > 1 \
+                else values.expand(-1, -1, length)
+        probabilities.append(values[0].T)
+    return torch.stack(probabilities).mean(0).clamp_min(1e-12).log(), length
+
+
+def run_model_at_speeds(bundle: "ModelBundle", sequence, speeds: list[float], mode: str) -> tuple[torch.Tensor, int, float]:
+    outputs, seconds = [], 0.0
+    for speed in speeds:
+        log_probabilities, output_length, used = run_model_on_sequence(bundle, change_speed(sequence, speed))
+        outputs.append((speed, log_probabilities, output_length))
+        seconds += used
+    combined, length = combine_speed_outputs(outputs, mode)
+    return combined, length, seconds
+
+
 def run_model_on_sequence(bundle: ModelBundle, sequence) -> tuple[torch.Tensor, int, float]:
     """(log_probabilities [T', C] on CPU, output length, model seconds)."""
     features, valid = extract_features(sequence, bundle.schema)
@@ -115,8 +161,11 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                        device: str = "cpu", use_beam_search: bool = True, beam_width: int = 10, token_pruning_top_k: int = 20,
                        calibrate_rejection: bool = False, latency_warmup_runs: int = 3, cache_folder: str | None = None,
                        pose_path_remapping: dict | None = None, label_exclusion_list_path: str | Path | None = None,
-                       maximum_clips: int | None = None) -> dict:
-    """`maximum_clips` (pipeline smoke checks only) evaluates the first clips of the partition."""
+                       maximum_clips: int | None = None, test_time_speeds: list[float] | None = None,
+                       test_time_combination: str = "average") -> dict:
+    """`maximum_clips` (pipeline smoke checks only) evaluates the first clips of the partition. `test_time_speeds`
+    (for example [0.75, 1.0, 1.33]) runs every clip at those speeds and combines the outputs (combine_speed_outputs)."""
+    speeds = [float(speed) for speed in (test_time_speeds or [1.0])]
     from raabta_mvs.annotation_loading import load_sentence_bank
     bundle = load_model_bundle(checkpoint_path, device)
     metadata = bundle.metadata
@@ -154,7 +203,7 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                        beam_glosses=[], predicted_sentence_id=None, predicted_urdu_text="", ranked_sentence_ids=[])
             rows.append(row)
             continue
-        log_probabilities, output_length, seconds = run_model_on_sequence(bundle, sequence)
+        log_probabilities, output_length, seconds = run_model_at_speeds(bundle, sequence, speeds, test_time_combination)
         if warmup > 0:
             warmup -= 1
         else:
@@ -195,6 +244,7 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
         "signer_bootstrap_wer_interval": bootstrap_signer_word_error_rate(annotated),
         "verified_only": describe_verified_only(annotated, exclusions, use_beam_search),
         "rejection_settings": rejection, "rejection_thresholds_calibrated": bool(rejection.get("thresholds_calibrated")),
+        "test_time_speeds": speeds, "test_time_combination": test_time_combination if len(speeds) > 1 else None,
     }
     sentence_rows = [r for r in annotated if r["is_known_sentence"]]
     if bank is not None and sentence_rows:
