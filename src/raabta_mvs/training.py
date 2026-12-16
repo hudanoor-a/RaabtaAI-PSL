@@ -98,7 +98,11 @@ def select_mixed_precision(setting: str, device: torch.device) -> tuple[torch.dt
     """(autocast dtype or None, use a gradient scaler)."""
     if device.type != "cuda" or setting == "none":
         return None, False
-    if setting == "bf16" or (setting == "auto" and torch.cuda.is_bf16_supported()):
+    # is_bf16_supported() includes emulation on recent PyTorch versions.
+    # Check the selected CUDA device. A T4 (7.5) has native FP16 only.
+    if setting == "auto" and torch.cuda.get_device_capability(device)[0] >= 8:
+        return torch.bfloat16, False
+    if setting == "bf16":
         if not torch.cuda.is_bf16_supported():
             raise RuntimeError("mixed_precision bf16 requested but this GPU does not support bfloat16.")
         return torch.bfloat16, False
@@ -200,10 +204,14 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
             total_loss += float(loss.detach()) * valid
             counted += valid
         if batch_index - group_start + 1 == group_size:
-            scaler.unscale_(optimizer)
             parameters = [p for p in model.parameters() if p.requires_grad and p.grad is not None]
-            norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm) if parameters else torch.tensor(0.0)
-            if parameters and torch.isfinite(norm):
+            # GradScaler requires a backward pass before unscale and update.
+            if not parameters:
+                skipped += 1
+                continue
+            scaler.unscale_(optimizer)
+            norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm)
+            if torch.isfinite(norm):
                 scaler.step(optimizer)
                 global_step += 1
             else:
@@ -262,7 +270,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
             optimizer.load_state_dict(resume["optimizer_state_dict"])
             if scheduler is not None and "scheduler_state_dict" in resume:
                 scheduler.load_state_dict(resume["scheduler_state_dict"])
-            if "gradient_scaler_state_dict" in resume:
+            # A BF16 or CPU checkpoint has an empty scaler state.
+            if use_scaler and resume.get("gradient_scaler_state_dict"):
                 scaler.load_state_dict(resume["gradient_scaler_state_dict"])
             phase_state = EarlyStoppingState(**resume["metadata"].get("phase_early_stopping_state", asdict(phase_state)))
         LOGGER.info("phase %s: epochs %d..%d", phase.name, phase_epoch + 1, phase.maximum_epochs)
