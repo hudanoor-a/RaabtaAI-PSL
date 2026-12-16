@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from raabta_mvs.ctc_decoding import compute_ctc_log_likelihoods, greedy_decode
+from raabta_mvs.ctc_decoding import compute_ctc_log_likelihoods, compute_ctc_log_likelihoods_for_batch, greedy_decode
 from raabta_mvs.metrics import align_sequences
 from raabta_mvs.run_provenance import compute_json_hash
 from raabta_mvs.vocabulary import GlossVocabulary
@@ -67,6 +67,14 @@ class SentenceBank:
     def score(self, log_probabilities: torch.Tensor, output_length: int, length_normalization: str = "none") -> list[dict]:
         """Per sentence: best variant, sorted best first. log_probabilities [T, C] (or [T, 1, C])."""
         scores = compute_ctc_log_likelihoods(log_probabilities, output_length, [c["token_ids"] or [] for c in self.candidates])
+        return self.rank(scores, length_normalization)
+
+    def score_batch(self, log_probabilities: torch.Tensor, output_lengths, length_normalization: str = "none") -> list[list[dict]]:
+        """`score` for every sequence of a batch (log_probabilities [T, B, C]) with one CTC call: same rankings."""
+        all_scores = compute_ctc_log_likelihoods_for_batch(log_probabilities, output_lengths, [c["token_ids"] or [] for c in self.candidates])
+        return [self.rank(scores, length_normalization) for scores in all_scores]
+
+    def rank(self, scores: list[float], length_normalization: str = "none") -> list[dict]:
         by_sentence: dict = {}
         for candidate, score in zip(self.candidates, scores):
             ranking = score / len(candidate["gloss_sequence"]) if length_normalization == "per_gloss" and math.isfinite(score) else score
