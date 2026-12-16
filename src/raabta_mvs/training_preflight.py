@@ -68,7 +68,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
     output_folder = Path(output_folder)
     output_folder.mkdir(parents=True, exist_ok=True)
     report = PreflightReport()
-    set_seeds(configuration["experiment"]["seed"], configuration["experiment"]["deterministic"])
+    set_seeds(configuration["experiment"]["seed"], configuration["experiment"]["deterministic"], configuration["training"]["cudnn_benchmark"])
 
     def environment():
         device = select_device(configuration["training"]["device"])

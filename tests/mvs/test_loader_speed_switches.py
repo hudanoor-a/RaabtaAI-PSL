@@ -85,3 +85,83 @@ def test_loader_switches_are_validated():
     assert configuration["data"]["persistent_workers"] and configuration["data"]["prefetch_factor"] == 4
     with pytest.raises(TrainingConfigurationError):
         load_training_configuration(None, ["data.prefetch_factor=0"])
+    with pytest.raises(TrainingConfigurationError, match="compile_spatial_encoder"):
+        load_training_configuration(None, ["training.compile_eager_random=true"])
+
+
+@pytest.mark.parametrize("device", ["cpu"] + (["cuda"] if torch.cuda.is_available() else []))
+def test_packed_augmentation_matches_numpy(device):
+    from raabta_mvs.device_batches import DeviceBatches
+    from raabta_mvs.dataset import fit_standardizer
+
+    lengths = [2, 8, 20, 45, 60, 72, 79]
+    dataset = build_dataset(lengths)
+    for seq in dataset.store.sequences.values():
+        seq.joint_mask[::2, 15] = False
+        seq.joint_mask[::3, 27:48] = False
+        seq.part_mask[::3, 1] = False
+    fold = load_training_configuration("configs/mvs_training_folds.yaml")
+    dataset.standardizer = fit_standardizer(dataset.entries, dataset.store, dataset.schema, fold["standardization"])
+    sampler = LengthBucketBatchSampler(lengths, 3, True, seed=3)
+    loader = DeviceBatches(dataset, sampler, torch.device(device))
+    for epoch, settings in enumerate([dataset.augmentation, fold["augmentation"], None]):
+        dataset.set_epoch(epoch)
+        dataset.augmentation = settings
+        sampler.set_epoch(epoch)
+        seen = []
+        for batch in loader:
+            seen.extend(batch["clip_ids"])
+            reference = collate_batch([dataset[int(index)] for index in batch["clip_ids"]])
+            for key in reference:
+                if torch.is_tensor(reference[key]):
+                    torch.testing.assert_close(batch[key].cpu(), reference[key], atol=1e-6, rtol=1e-6)
+                else:
+                    assert batch[key] == reference[key]
+        assert sorted(seen) == list(map(str, range(len(lengths))))
+
+
+def test_device_batches_use_original_order_and_cache_validation():
+    from raabta_mvs.experiment_pipeline import build_data_loader
+
+    cfg = load_training_configuration(None, ["data.device_batches=true", "data.persistent_workers=true"])
+    dataset = build_dataset([8, 13, 17, 21, 33])
+    for shuffle in (True, False):
+        if not shuffle:
+            dataset.augmentation = None
+        batches, sampler = build_data_loader(dataset, 2, shuffle, cfg, torch.device("cpu"))
+        for epoch in (0, 1):
+            dataset.set_epoch(epoch)
+            sampler.set_epoch(epoch)
+            actual = list(batches)
+            assert len(actual) == len(sampler)
+            for indices, batch in zip(sampler, actual):
+                expected = collate_batch([dataset[index] for index in indices])
+                assert batch["clip_ids"] == expected["clip_ids"]
+                torch.testing.assert_close(batch["features"], expected["features"])
+        if not shuffle:
+            assert actual[0]["features"] is next(iter(batches))["features"]
+    with pytest.raises(TrainingConfigurationError, match="device_batches"):
+        load_training_configuration(None, ["data.device_batches=1"])
+
+
+def test_device_batches_respect_ctc_minimum_and_speed_cap():
+    from raabta_mvs.device_batches import DeviceBatches
+    from raabta_mvs.vocabulary import GlossVocabulary
+
+    dataset = build_dataset([11, 20])
+    dataset.vocabulary = GlossVocabulary("psl", ("a", "b"))
+    dataset.minimum_input_frames = lambda targets: 10
+    for entry in dataset.entries:
+        entry["gloss_sequence"] = ["a", "b", "b"]
+    sampler = LengthBucketBatchSampler(dataset.lengths(), 2, False, seed=3)
+    loader = DeviceBatches(dataset, sampler, torch.device("cpu"))
+    for speed, expected in ((2., [11, 10]), (0.5, [18, 20])):
+        dataset.augmentation["temporal_speed"] = dict(probability=1., minimum=speed, maximum=speed, maximum_output_frames=18)
+        actual = next(iter(loader))
+        reference = collate_batch([dataset[0], dataset[1]])
+        assert actual["input_lengths"].tolist() == expected
+        for key in ("features", "input_lengths", "target_lengths", "flattened_ctc_targets"):
+            torch.testing.assert_close(actual[key], reference[key])
+    dataset.augmentation["unknown_transform"] = {"probability": 0.1}
+    with pytest.raises(ValueError, match="unknown_transform"):
+        DeviceBatches(dataset, sampler, torch.device("cpu"))
