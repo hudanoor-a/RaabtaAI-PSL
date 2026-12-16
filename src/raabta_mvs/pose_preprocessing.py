@@ -55,6 +55,8 @@ DEFAULT_PREPROCESSING = {
     "temporal": {"target_frames_per_second": 20, "unknown_frame_rate_policy": "preserve_frame_indices", "resampling_method": "nearest",
                  "use_container_frame_rate_when_timestamps_missing": True},
     "sequence_length": {"minimum_sequence_frames": 8, "maximum_sequence_frames": 600, "above_maximum_policy": "reject"},
+    # Off by default; when off it is left out of the cache hash (dataset.PreparedSequenceStore), so older caches still match.
+    "rest_trimming": {"enabled": False, "margin_frames": 4, "raised_level_in_shoulder_widths": 0.75, "maximum_trimmed_fraction": 0.5},
 }
 
 

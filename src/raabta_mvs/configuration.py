@@ -47,7 +47,8 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "head_warmup": {"epochs": 3, "freeze_encoder": True, "classifier_learning_rate": 0.001},
                  "full_finetuning": {"maximum_epochs": 50, "encoder_learning_rate": 0.00005, "classifier_learning_rate": 0.0003,
                                      "weight_decay": 0.0001, "gradient_clip_norm": 1.0, "early_stopping_patience": 12, "scheduler_patience": 4}},
-    "decoding": {"beam_search": {"enabled": True, "beam_width": 10, "token_pruning_top_k": 20}},
+    "decoding": {"beam_search": {"enabled": True, "beam_width": 10, "token_pruning_top_k": 20},
+                 "test_time_speeds": [1.0], "test_time_combination": "average"},
     "rejection": copy.deepcopy(DEFAULT_REJECTION),
     "checkpointing": {"save_best": True, "save_last": True, "save_every_n_epochs": 5, "keep_periodic_checkpoints": 2},
 }

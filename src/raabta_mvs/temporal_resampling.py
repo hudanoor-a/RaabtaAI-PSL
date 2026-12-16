@@ -26,6 +26,52 @@ import numpy as np
 from raabta_mvs.pose_preprocessing import NormalizedSequence
 
 
+BODY_LEFT_SHOULDER, BODY_RIGHT_SHOULDER, BODY_LEFT_WRIST, BODY_RIGHT_WRIST, BODY_LEFT_HIP, BODY_RIGHT_HIP = 11, 12, 15, 16, 23, 24
+
+
+def find_active_frames(sequence: NormalizedSequence, raised_level: float) -> np.ndarray | None:
+    """(T,) True where the signer is signing: a hand is detected, or a pose wrist is above the mid torso.
+    Mid torso = halfway between the shoulder and hip midpoints when both hips are seen, else `raised_level`
+    shoulder widths below the shoulder midpoint (normalised coordinates: y grows downward). None without body joints."""
+    from raabta_mvs.landmark_schema import JOINT_SELECTIONS
+    parts = np.asarray(JOINT_SELECTIONS[sequence.joint_selection].part_of_joint)
+    body = np.flatnonzero(parts == 0)
+    if len(body) <= BODY_RIGHT_HIP:
+        return None
+    y, valid = sequence.positions[:, :, 1], sequence.joint_mask
+    shoulders = valid[:, body[BODY_LEFT_SHOULDER]] & valid[:, body[BODY_RIGHT_SHOULDER]]
+    hips = valid[:, body[BODY_LEFT_HIP]] & valid[:, body[BODY_RIGHT_HIP]]
+    shoulder_y = np.where(shoulders, (y[:, body[BODY_LEFT_SHOULDER]] + y[:, body[BODY_RIGHT_SHOULDER]]) / 2, 0.0)
+    hip_y = (y[:, body[BODY_LEFT_HIP]] + y[:, body[BODY_RIGHT_HIP]]) / 2
+    level = np.where(hips, (shoulder_y + hip_y) / 2, shoulder_y + raised_level)
+    raised = np.zeros(sequence.frame_count, dtype=bool)
+    for wrist in (BODY_LEFT_WRIST, BODY_RIGHT_WRIST):
+        raised |= valid[:, body[wrist]] & (y[:, body[wrist]] < level)
+    return raised | sequence.part_mask[:, 1] | sequence.part_mask[:, 2]
+
+
+def trim_rest_frames(sequence: NormalizedSequence, settings: dict) -> tuple[NormalizedSequence, str | None]:
+    """Cut leading and trailing rest frames (hands down, no hand detected), keeping margin_frames of rest on each side.
+    Never cuts more than maximum_trimmed_fraction of the clip and never inside the clip. Label-free: the same rule runs
+    for training, validation, test and inference (preprocessing.rest_trimming)."""
+    if not settings.get("enabled"):
+        return sequence, None
+    active = find_active_frames(sequence, settings["raised_level_in_shoulder_widths"])
+    if active is None or not active.any():
+        return sequence, None
+    indices = np.flatnonzero(active)
+    start = max(0, int(indices[0]) - settings["margin_frames"])
+    stop = min(sequence.frame_count, int(indices[-1]) + 1 + settings["margin_frames"])
+    if (start == 0 and stop == sequence.frame_count) or 1 - (stop - start) / sequence.frame_count > settings["maximum_trimmed_fraction"]:
+        return sequence, None
+    keep = slice(start, stop)
+    times = sequence.frame_times_in_seconds
+    trimmed = NormalizedSequence(sequence.positions[keep], sequence.joint_mask[keep], sequence.observed_joint_mask[keep], sequence.part_mask[keep],
+                                 sequence.hand_source[keep], None if times is None else times[keep], sequence.source_frame_indices[keep],
+                                 sequence.normalization_reliable, sequence.joint_selection, list(sequence.notes))
+    return trimmed, f"rest frames trimmed: kept {start}..{stop - 1} of {sequence.frame_count}"
+
+
 class SequenceLengthError(ValueError):
     """A sequence violates the explicit length policy (the reason is in the message)."""
 

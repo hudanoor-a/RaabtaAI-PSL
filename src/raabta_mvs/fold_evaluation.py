@@ -118,14 +118,16 @@ def write_fold_plot(summary: dict, path: Path) -> None:
 
 def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manifest_path: str, sentence_bank_path: str | None,
                   label_exclusion_list_path: str | None, device: str = "cpu", cache_folder: str | None = None,
-                  pose_path_remapping: dict | None = None, maximum_clips: int | None = None, training_summary: dict | None = None) -> dict:
+                  pose_path_remapping: dict | None = None, maximum_clips: int | None = None, training_summary: dict | None = None,
+                  test_time_speeds: list[float] | None = None, test_time_combination: str = "average") -> dict:
     experiment_folder = Path(experiment_folder)
     best = experiment_folder / "checkpoints" / "best.pt"
     if not best.is_file():
         raise FileNotFoundError(f"no best.pt in {best.parent}")
     output = experiment_folder / "evaluation"
     common = dict(sentence_bank_path=sentence_bank_path, device=device, cache_folder=cache_folder, pose_path_remapping=pose_path_remapping,
-                  label_exclusion_list_path=label_exclusion_list_path, maximum_clips=maximum_clips, use_beam_search=True)
+                  label_exclusion_list_path=label_exclusion_list_path, maximum_clips=maximum_clips, use_beam_search=True,
+                  test_time_speeds=test_time_speeds, test_time_combination=test_time_combination)
     validation = evaluate_partition(best, manifest_path, split_manifest_path, "validation", output, calibrate_rejection=True, **common)
     rejection = load_rejection_settings(output / "validation" / "rejection_calibration.json")
     test = evaluate_partition(best, manifest_path, split_manifest_path, "test", output, rejection_settings=rejection, **common)
@@ -136,7 +138,8 @@ def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manif
     summary = {"fold_index": validation["fold_index"], "split_hash": split["split_hash"], "signers": fold["signers"],
                "best_epoch": best_epoch, "training_status": (training_summary or {}).get("status"),
                "epochs_run": (training_summary or {}).get("epochs_run"), "checkpoint_identity": validation["checkpoint_identity"],
-               "smoke_check_clip_limit": maximum_clips,
+               "smoke_check_clip_limit": maximum_clips, "test_time_speeds": test_time_speeds or [1.0],
+               "test_time_combination": test_time_combination,
                "validation": summarise_partition(validation, output / "validation"), "test": summarise_partition(test, output / "test"),
                "selection_bias": describe_selection_bias(experiment_folder, best_epoch),
                "note": "main numbers count every clip; verified_* drop the clips on the label exclusion list"}

@@ -54,11 +54,14 @@ def test_fold_file_builds_a_split_manifest_the_pipeline_loads(tmp_path):
 
 def test_label_exclusion_list_matches_false_sentences_multi_repetition_and_long_clips():
     exclusions = load_label_exclusions("configs/psl_label_exclusions.csv")
-    clip = lambda signer, sentence, frames=200: {"clip_id": f"{signer:02d}_{sentence:02d}_01", "signer_id": signer, "sentence_id": str(sentence), "frame_count": frames}
+    clip = lambda signer, sentence, frames=200, hands=0.9: {"clip_id": f"{signer:02d}_{sentence:02d}_01", "signer_id": signer, "sentence_id": str(sentence),
+                                                            "frame_count": frames, "quality": {"any_hand_coverage": hands}}
     assert exclusions.reasons(clip(10, 56)) == ["professional_check_false"]
     assert exclusions.reasons(clip(10, 2, 691)) == ["multi_repetition_clip", "over_600_frames"]
     assert exclusions.reasons(clip(10, 30, 601)) == ["over_600_frames"] and not exclusions.is_excluded(clip(10, 30, 600))
     assert exclusions.is_excluded(clip(12, 62)) and not exclusions.is_excluded(clip(11, 62)) and not exclusions.is_excluded(clip(9, 56))
+    assert exclusions.reasons(clip(8, 30, hands=0.42)) == ["missing_hands"] and not exclusions.is_excluded(clip(8, 30, hands=0.42), training=True)
+    assert exclusions.reasons(clip(10, 56, hands=0.1), training=True) == ["professional_check_false"]
     with pytest.raises(LabelExclusionError, match="frame_count"):
         exclusions.is_excluded({"clip_id": "10_30_01", "signer_id": 10, "sentence_id": "30"})
 
@@ -102,6 +105,10 @@ def test_hand_segment_dropout_and_wide_speed_change_only_what_they_should():
     whole = dict(settings, hand_segment_dropout=dict(settings["hand_segment_dropout"], whole_clip_probability=1.0))
     augmented, _ = augment_sequence(sequence, whole, create_augmentation_generator(3, 1, 7), PARTS, 1)
     assert (~augmented.joint_mask).sum() == 60 * 21
+    left = dict(whole, hand_segment_dropout=dict(whole["hand_segment_dropout"], left_hand_share=1.0))
+    for clip_index in range(5):                                                       # left_hand_share 1: always the left hand
+        dropped = ~augment_sequence(sequence, left, create_augmentation_generator(3, 1, clip_index), PARTS, 1)[0].joint_mask
+        assert dropped[:, PARTS == 1].all() and not dropped[:, PARTS == 2].any()
     slow = dict(settings, hand_segment_dropout={"probability": 0.0},
                 temporal_speed={"probability": 1.0, "minimum": 0.6, "maximum": 0.6, "distribution": "log_uniform", "maximum_output_frames": 80})
     stretched, applied = augment_sequence(sequence, slow, create_augmentation_generator(0, 0, 0), PARTS, 1)
@@ -200,3 +207,22 @@ def test_test_time_speeds_change_length_and_combine_without_labels():
     assert combine_speed_outputs([(1.0, base, 20), (2.0, peaked, 20)], "most_confident")[0] is peaked
     with pytest.raises(ValueError):
         combine_speed_outputs([(1.0, base, 20), (2.0, base, 20)], "median")
+
+
+def test_rest_trimming_cuts_only_the_hands_down_edges():
+    from raabta_mvs.temporal_resampling import trim_rest_frames
+    sequence = make_sequence(frames=60)
+    body = np.flatnonzero(PARTS == 0)
+    sequence.positions[:, body[[11, 12]], 1] = 0.0                       # shoulders
+    sequence.positions[:, body[[23, 24]], 1] = 1.6                       # hips: mid torso at 0.8
+    sequence.positions[:, body[[15, 16]], 1] = 1.4                       # wrists down (rest)
+    sequence.part_mask[:, 1:3] = False
+    sequence.positions[12:50, body[16], 1] = 0.2                         # right wrist raised: signing in frames 12..49
+    settings = {"enabled": True, "margin_frames": 4, "raised_level_in_shoulder_widths": 0.75, "maximum_trimmed_fraction": 0.5}
+    trimmed, note = trim_rest_frames(sequence, settings)
+    assert trimmed.frame_count == 46 and list(trimmed.source_frame_indices[[0, -1]]) == [8, 53] and "trimmed" in note
+    assert trim_rest_frames(sequence, dict(settings, enabled=False))[0] is sequence
+    assert trim_rest_frames(sequence, dict(settings, maximum_trimmed_fraction=0.1))[0] is sequence     # would cut too much: untouched
+    sequence.part_mask[30, 2] = True                                     # a detected hand alone also counts as signing
+    sequence.positions[12:50, body[16], 1] = 1.4
+    assert trim_rest_frames(sequence, dict(settings, maximum_trimmed_fraction=0.99))[0].frame_count == 9
