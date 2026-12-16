@@ -271,8 +271,7 @@ def build_tasks(arguments, partition: str, settings: list[tuple[int, dict]], sha
     tasks = []
     for fold, folder in sorted(parse_runs(arguments.run).items()):
         by_signer = load_partition_rows(folder, partition, fold, arguments.signers, arguments.clip_limit)
-        size = max(1, getattr(arguments, "settings_per_task", None) or len(settings) or 1)
-        chunks = [settings[start:start + size] for start in range(0, len(settings), size)] or [[]]
+        chunks = split_settings(settings, getattr(arguments, "settings_per_task", None))
         for (signer, rows), (chunk_index, chunk) in ((item, chunk) for item in sorted(by_signer.items()) for chunk in enumerate(chunks)):
             tasks.append({"fold": fold, "partition": partition, "signer": signer, "rows": rows, "checkpoint": str(find_checkpoint(folder)),
                           "include_none": chunk_index == 0,
@@ -281,8 +280,23 @@ def build_tasks(arguments, partition: str, settings: list[tuple[int, dict]], sha
                           "threads": arguments.threads, "batch_size": arguments.batch_size, "settings": chunk,
                           "rejection": load_rejection(folder), "saved_rejection": load_rejection(folder, partition),
                           "share_before": share_before, "keep_predictions": keep_predictions})
-    # Longest tasks first keeps the workers busy to the end.
-    return sorted(tasks, key=lambda task: -len(task["rows"]))
+    # Longest tasks first (full-depth settings, then long signers) keeps the workers busy to the end.
+    return sorted(tasks, key=lambda task: (-sum(is_full_depth(values) for _, values in task["settings"]), -len(task["rows"])))
+
+
+def is_full_depth(values: dict) -> bool:
+    return values["parameters"] in ("norm", "norm_head")
+
+
+def split_settings(settings: list[tuple[int, dict]], size: int | None) -> list[list[tuple[int, dict]]]:
+    """Cheap settings in chunks of `size`; with a size, every full-depth setting (graph encoder updated) is its own
+    task, because one of them costs about as much as all the cheap ones together."""
+    if not size:
+        return [settings] if settings else [[]]
+    cheap = [item for item in settings if not is_full_depth(item[1])]
+    chunks = [cheap[start:start + size] for start in range(0, len(cheap), size)]
+    chunks += [[item] for item in settings if is_full_depth(item[1])]
+    return chunks or [[]]
 
 
 # ---- subcommands ---------------------------------------------------------------------------------------------------
