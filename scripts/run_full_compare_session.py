@@ -131,6 +131,12 @@ def prepare_inputs(arguments, runs) -> dict:
         if store.configuration_hash not in cache_reports:
             cache_reports[store.configuration_hash] = link_prepared_cache(store, psl_entries, arguments.input_root)
             print("prepared cache", store.configuration_hash, json.dumps(cache_reports[store.configuration_hash]), flush=True)
+            # A portable prepared-clip bundle (scripts/build_prepared_bundle.py) with this settings fingerprint, if attached:
+            # a few clips are prepared again and must match it exactly, otherwise every clip is prepared from the raw poses.
+            from raabta_mvs.prepared_cache_bundle import install_bundle
+            bundle = install_bundle(store, psl_entries, arguments.input_root)
+            cache_reports[store.configuration_hash]["bundle"] = bundle
+            print("prepared bundle", store.configuration_hash, json.dumps(bundle), flush=True)
     return {"manifest": manifest, "sentence_bank": bank, "sentence_bank_sha256": file_hash(bank), "sentence_bank_sentences": len(sentences),
             "pose_path_remapping": remapping, "split": str(split_path), "split_hash": split["split_hash"], "cache": cache_reports}
 
