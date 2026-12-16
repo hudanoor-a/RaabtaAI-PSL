@@ -211,7 +211,12 @@ def run_remote(spec: dict, root: Path) -> int:
     command = [sys.executable, "-u", str(root / "scripts" / "run_full_compare_session.py"), "--runs", spec["run"],
                "--input-root", str(input_root), "--working-folder", str(working), "--cache-folder", str(work / "cache"),
                "--expected-commit", spec["code_commit"], "--num-workers", "2", "--session-limit-hours", str(spec["session_limit_hours"])]
-    status = subprocess.run(command).returncode
+    # Print the child's lines from this process: on Colab only the kernel's own prints reach the client (and the client
+    # gives up after --timeout seconds without output).
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+        status = process.wait()
     say(started, f"session script exit {status}")
     # Outputs: everything under the working folder (the cache is elsewhere), as a private Kaggle dataset.
     upload = work / "upload"
