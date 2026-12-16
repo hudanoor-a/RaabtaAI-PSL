@@ -27,7 +27,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "data": {"dataset_name": "psl", "manifest_path": None, "split_manifest_path": None, "fold_index": 0, "sentence_bank_path": None,
              "feature_schema": "mvs_core", "allowed_training_quality_tiers": ["A", "B"], "allow_mixed_extraction_versions": False,
              "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
-             "device_batches": False,
+             "device_batches": False, "cache_evaluation_batches": False,
              "preload_prepared_sequences": False, "persistent_workers": False, "prefetch_factor": 2,
              "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
              "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None,
@@ -95,7 +95,7 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append(f"data.{name} must be a positive integer")
     if not isinstance(data["num_workers"], int) or data["num_workers"] < 0:
         problems.append("data.num_workers must be >= 0")
-    for name in ("preload_prepared_sequences", "persistent_workers", "device_batches"):
+    for name in ("preload_prepared_sequences", "persistent_workers", "device_batches", "cache_evaluation_batches"):
         if type(data[name]) is not bool:
             problems.append(f"data.{name} must be a boolean")
     if type(data["prefetch_factor"]) is not int or data["prefetch_factor"] < 1:

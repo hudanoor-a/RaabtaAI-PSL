@@ -198,3 +198,22 @@ def test_hand_scale_uses_complete_frames_per_clip_before_padding():
     assert actual[0, :, 271 + 16].tolist() == [-0.5, -1.5, 0, 0]
     assert not actual[:, :, -1].any() and not actual[2, :, 271:].any()
     assert not actual[1, 2:].any()
+
+
+def test_cache_evaluation_keeps_worker_training_and_only_reuses_fixed_inputs():
+    from raabta_mvs.experiment_pipeline import build_data_loader
+
+    cfg = load_training_configuration(None, ["data.cache_evaluation_batches=true", "data.persistent_workers=true"])
+    dataset = build_dataset([11, 14, 17], "mvs_core_hand_shape")
+    training, _ = build_data_loader(dataset, 2, True, cfg, torch.device("cpu"))
+    assert isinstance(training, torch.utils.data.DataLoader) and training.persistent_workers
+    augmented, _ = build_data_loader(dataset, 2, False, cfg, torch.device("cpu"))
+    assert isinstance(augmented, torch.utils.data.DataLoader)
+    dataset.augmentation = None
+    state = torch.get_rng_state()
+    cached, sampler = build_data_loader(dataset, 2, False, cfg, torch.device("cpu"))
+    assert isinstance(cached, list)
+    for batch, indices in zip(cached, sampler):
+        ref = collate_batch([dataset[i] for i in indices])
+        assert torch.equal(batch["features"], ref["features"])
+    assert torch.equal(torch.get_rng_state(), state)

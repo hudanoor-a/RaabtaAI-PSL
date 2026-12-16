@@ -240,21 +240,22 @@ def build_data_loader(dataset: MVSDataset, batch_size: int, shuffle: bool, confi
     """(loader, sampler). With data.persistent_workers the sampler passes the epoch with every index (include_epoch),
     so persistent workers cannot freeze the augmentation at the epoch they started in."""
     data = configuration["data"]
-    persistent = data["num_workers"] > 0 and data["persistent_workers"] and not data["device_batches"]
+    cache = (data["device_batches"] or data.get("cache_evaluation_batches", False)) and not shuffle and dataset.augmentation is None
+    persistent = data["num_workers"] > 0 and data["persistent_workers"] and not data["device_batches"] and not cache
     # Keep worker startup draws separate from model dropout on resume.
     generator = torch.Generator().manual_seed(configuration["experiment"]["seed"]) if persistent else None
     sampler = LengthBucketBatchSampler(dataset.lengths(), batch_size, shuffle, configuration["experiment"]["seed"],
                                        data["bucket_size_multiplier"], data["length_bucketing"], include_epoch=persistent)
+    if cache:
+        # Reuse fixed inputs, never model outputs. Every epoch still evaluates its own weights.
+        batches = []
+        for indices in sampler:
+            batch = collate_batch([dataset[i] for i in indices])
+            for key in ("features", "flattened_ctc_targets"):
+                batch[key] = batch[key].to(device, non_blocking=True)
+            batches.append(batch)
+        return batches, sampler
     if data["device_batches"]:
-        if not shuffle and dataset.augmentation is None:
-            # Evaluation clips and their batches are identical across epochs.
-            batches = []
-            for indices in sampler:
-                batch = collate_batch([dataset[i] for i in indices])
-                for key in ("features", "flattened_ctc_targets"):
-                    batch[key] = batch[key].to(device, non_blocking=True)
-                batches.append(batch)
-            return batches, sampler
         from raabta_mvs.device_batches import DeviceBatches
         return DeviceBatches(dataset, sampler, device), sampler
     loader = torch.utils.data.DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_batch, num_workers=data["num_workers"],
