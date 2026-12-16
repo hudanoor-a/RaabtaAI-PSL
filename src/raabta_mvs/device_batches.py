@@ -15,7 +15,8 @@ import torch
 from raabta_mvs.batch_collation import collate_metadata
 from raabta_mvs.data_augmentation import build_skeleton_tree, create_augmentation_generator
 from raabta_mvs.dataset import sample_metadata
-from raabta_mvs.feature_extraction import CORE_GROUPS
+from raabta_mvs.feature_extraction import CORE_GROUPS, FINGER_BASE_AND_TIP, FINGER_CHAINS, HAND_SHAPE_GROUPS
+from raabta_mvs.landmark_schema import HAND_MIDDLE_FINGER_MCP, HAND_WRIST
 
 
 @dataclass
@@ -110,13 +111,51 @@ def draw_plan(n: int, minimum: int, settings: dict | None, rng: np.random.Genera
     return Plan(frames, (scale, cosine, sine, dx, dy), noise, keep, segments, factors - 1., applied)
 
 
+def signed_angles(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+    cross = first[..., 0] * second[..., 1] - first[..., 1] * second[..., 0]
+    return torch.atan2(cross, (first * second).sum(dim=-1)) / torch.pi
+
+
+class BatchedHandShape:
+    """Match compute_hand_shape after augmentation and before coordinate standardization."""
+
+    def __init__(self, schema, device):
+        self.joints = torch.as_tensor(np.concatenate(schema.hand_positions()), dtype=torch.long, device=device)
+        self.chains = torch.tensor(FINGER_CHAINS, device=device).flatten()
+        self.tips = torch.tensor(FINGER_BASE_AND_TIP, device=device).flatten()
+
+    def __call__(self, xy, valid):
+        # [batch, time, hand, joint, xy]. Only complete hands contribute to scale.
+        hand = xy.index_select(2, self.joints).unflatten(2, (2, 21)).double()
+        present = valid.index_select(2, self.joints).unflatten(2, (2, 21)).all(dim=-1)
+        palm = (hand[..., HAND_MIDDLE_FINGER_MCP, :] - hand[..., HAND_WRIST, :]).square().sum(-1).sqrt()
+        # NumPy averages both middle lengths for even counts. torch.median takes the lower one.
+        ordered = palm.masked_fill(~present, torch.inf).sort(dim=1).values
+        count = present.sum(dim=1, keepdim=True)
+        lower = (count - 1).clamp_min(0) // 2
+        scale = (ordered.gather(1, lower) + ordered.gather(1, count // 2)) * 0.5
+        usable = (count > 0) & (scale > 1e-6)
+        present = present & usable
+        local = (hand - hand[..., HAND_WRIST:HAND_WRIST + 1, :]) / scale.masked_fill(~usable, 1)[..., None, None]
+        local[:, :, 0, :, 0].neg_()  # mirror only the left hand
+        fingers = local.index_select(3, self.chains).unflatten(3, (len(FINGER_CHAINS), 5))
+        bones = fingers.diff(dim=4)
+        bends = signed_angles(bones[..., :-1, :], bones[..., 1:, :])
+        endpoints = local.index_select(3, self.tips)
+        directions = endpoints[..., 1::2, :] - endpoints[..., ::2, :]
+        spreads = signed_angles(directions[..., :-1, :], directions[..., 1:, :])
+        values = torch.cat((local[..., 1:, :].flatten(-2), bends.flatten(-2), spreads), dim=-1)
+        return values.masked_fill_(~present.unsqueeze(-1), 0).flatten(-2).float(), present
+
+
 class DeviceBatches:
     """Store each source frame once. Gather repeated frames with identical masks and noise."""
 
     def __init__(self, dataset, sampler, device):
-        if (dataset.schema.groups != CORE_GROUPS or dataset.schema.coordinate_dimensions != 2
+        if (dataset.schema.groups not in (CORE_GROUPS, CORE_GROUPS + HAND_SHAPE_GROUPS) or dataset.schema.coordinate_dimensions != 2
                 or dataset.schema.joint_selection != "compact_89_landmarks" or dataset.schema.center_hand_paths):
-            raise ValueError("data.device_batches requires the compact MVS-Core XY features")
+            raise ValueError("data.device_batches requires compact MVS-Core XY features with optional hand shape")
+        self.hand_shape = BatchedHandShape(dataset.schema, device) if "hand_shape" in dataset.schema.groups else None
         # Refuse new transforms until the device path and parity test cover them.
         supported = {"enabled", "horizontal_flip", "spatial_scale", "rotation", "spatial_translation",
                      "coordinate_noise", "face_modality_dropout", "short_hand_dropout", "bone_length_jitter",
@@ -186,10 +225,16 @@ class DeviceBatches:
             xy, valid, parts = self.transform(xy, valid, parts, plans, shape)
         pad = padding.to(self.device, non_blocking=True).unsqueeze(-1)
         valid = valid & ~pad
+        extra = ()
+        if self.hand_shape is not None:
+            values, present = self.hand_shape(xy, valid)
+            if self.normalize:
+                values.clamp_(-self.limit, self.limit)
+            extra = (values, present)
         if self.normalize:
             xy = ((xy - self.mean) / self.std).clamp(-self.limit, self.limit)
         xy = xy.masked_fill(~valid.unsqueeze(-1), 0.)
-        features = torch.cat((xy.flatten(2), valid, parts & ~pad), dim=-1)
+        features = torch.cat((xy.flatten(2), valid, parts & ~pad, *extra), dim=-1)
         samples = [dict(self.samples[i], quality_metadata=dict(self.samples[i]["quality_metadata"], augmentations=p.applied))
                    for i, p in zip(indices, plans)]
         return dict(features=features, input_lengths=lengths, padding_mask=padding, **collate_metadata(samples))
