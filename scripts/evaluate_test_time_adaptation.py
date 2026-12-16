@@ -150,7 +150,7 @@ def run_signer_task(task: dict) -> list[dict]:
     from raabta_mvs.evaluation import load_model_bundle
     from raabta_mvs.sentence_matching import DEFAULT_REJECTION, SentenceBank
     from raabta_mvs.annotation_loading import load_sentence_bank
-    from raabta_mvs.test_time_adaptation import AdaptationSettings, adapt_and_rescore_signer, score_clips, state_fingerprint
+    from raabta_mvs.test_time_adaptation import AdaptationSettings, adapt_and_rescore_signer, embed_clips, score_clips, state_fingerprint
     started = time.perf_counter()
     bundle = load_model_bundle(task["checkpoint"], "cpu")
     bank_entries = load_sentence_bank(task["sentence_bank"]) if task["sentence_bank"] else bundle.sentence_bank_entries
@@ -168,7 +168,9 @@ def run_signer_task(task: dict) -> list[dict]:
     preparation_seconds = round(time.perf_counter() - started, 1)
     fingerprint = state_fingerprint(bundle.model)
     base_cpu = time.process_time()
-    before = score_clips(bundle.model, clips, bank, torch.device("cpu"), task["batch_size"], length_normalization)
+    # The frozen model's scores via the cached graph-encoder output (one full forward per clip, shared by all settings).
+    embedded = embed_clips(bundle.model, clips, torch.device("cpu"), task["batch_size"])
+    before = score_clips(bundle.model, embedded, bank, torch.device("cpu"), task["batch_size"], length_normalization, from_spatial=True)
     base = {"cpu_seconds": round(time.process_time() - base_cpu, 2)}
     common = {"fold": task["fold"], "partition": task["partition"], "signer": task["signer"], "threads": task["threads"],
               "checkpoint": task["checkpoint"], "checkpoint_identity": bundle.checkpoint_identity, **counts,
@@ -177,10 +179,12 @@ def run_signer_task(task: dict) -> list[dict]:
                 after=measure(rows, before, bundle.vocabulary, bank_glosses), base_scoring=base)]
     for grid_index, values in task["settings"]:
         settings = AdaptationSettings.from_description(values)
-        # In tune mode the frozen scores are shared between settings; test mode times the whole per-signer step.
+        # In tune mode the frozen scores and graph-encoder outputs are shared between settings; test mode times the
+        # whole per-signer step from the features.
+        share = task["share_before"]
         result = adapt_and_rescore_signer(bundle.model, clips, bank, bundle.vocabulary, settings, "cpu",
-                                          before=before if task["share_before"] else None, batch_size=task["batch_size"],
-                                          length_normalization=length_normalization)
+                                          before=before if share else None, batch_size=task["batch_size"],
+                                          length_normalization=length_normalization, embedded=embedded if share else None)
         if state_fingerprint(bundle.model) != fingerprint:
             raise RuntimeError("the model was not restored after adapting to a signer")
         line = dict(common, setting=settings.name, grid_index=grid_index, settings=result["settings"],

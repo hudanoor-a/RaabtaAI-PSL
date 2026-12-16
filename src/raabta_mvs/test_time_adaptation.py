@@ -11,9 +11,14 @@ For ONE unseen signer, with that signer's clips and no labels:
      normal rejection rules would refuse (quality tier C, unreliable normalisation) are never used
   3. use the best sentence's glosses as the CTC target of those clips (a pseudo-label)
   4. fine-tune a few parameters for `steps` Adam steps on mini-batches of those clips
-       norm       every LayerNorm gain and bias (about 3 to 4 thousand numbers)
-       norm_head  the same plus the output layer (gloss classifier)
+       temporal_norm       the LayerNorm gains and biases after the graph encoder (temporal blocks, BiLSTM output)
+       temporal_norm_head  the same plus the output layer (gloss classifier)
+       norm                every LayerNorm gain and bias, graph encoder and hand-shape branch included
+       norm_head           the same plus the output layer
      Dropout stays off (eval mode): the update is deterministic for a fixed seed and only the chosen numbers move.
+     When no chosen number sits in the graph (spatial) encoder, its output is computed once per clip and the
+     update and the new scores run on the part after it (model.forward_from_spatial): same numbers, many times
+     cheaper on a CPU, because the graph encoder is most of the work.
   5. score every clip of the signer again with the adapted model
   6. restore the original weights exactly, before the next signer
 
@@ -21,10 +26,11 @@ Reference glosses are never read here. The caller measures WER afterwards. Every
 rate, parameter group) must be chosen on validation signers only, then frozen and run once on test signers.
 
 Why these parameters: the gap between signers is mostly a shift of feature statistics (body proportions, hand
-size, tempo, how much a hand is lost). LayerNorm gains and biases rescale and shift every channel at every depth,
-which is the classic way to absorb such a shift (Tent, Wang et al. 2021), with too few numbers to memorise wrong
-pseudo-labels. The output layer is the cheapest extra step (gloss biases, for example glosses this signer drops)
-but it is also where wrong pseudo-labels are learned fastest, so it is a tuned option, not the default.
+size, tempo, how much a hand is lost). LayerNorm gains and biases rescale and shift every channel, which is the
+classic way to absorb such a shift (Tent, Wang et al. 2021), with too few numbers to memorise wrong pseudo-labels.
+The output layer is the cheapest extra step (gloss biases, for example glosses this signer drops) but it is also
+where wrong pseudo-labels are learned fastest, so it is a tuned option. The graph-encoder norms sit closest to the
+signer's body and hands but need the full backward pass, so they are in the grid at fewer points.
 """
 
 from __future__ import annotations
@@ -42,7 +48,7 @@ from raabta_mvs.batch_collation import collate_batch
 from raabta_mvs.ctc_decoding import count_required_ctc_frames, greedy_decode
 from raabta_mvs.training import compute_ctc_loss
 
-PARAMETER_GROUPS = ("norm", "norm_head")
+PARAMETER_GROUPS = ("temporal_norm", "temporal_norm_head", "norm", "norm_head")
 
 
 @dataclass(frozen=True)
@@ -50,7 +56,7 @@ class AdaptationSettings:
     minimum_margin: float = 20.0      # top-two bank margin a clip needs to become a pseudo-label
     steps: int = 30                   # Adam updates per signer
     learning_rate: float = 1e-3
-    parameters: str = "norm"          # norm | norm_head
+    parameters: str = "temporal_norm"   # one of PARAMETER_GROUPS
     batch_size: int = 16
     gradient_clip_norm: float = 1.0
     seed: int = 0
@@ -74,12 +80,15 @@ class AdaptationSettings:
 
 
 def build_default_grid() -> list[AdaptationSettings]:
-    """The validation grid, mildest first (ties in the choice go to the earlier, milder setting)."""
+    """The validation grid, mildest first (ties in the choice go to the earlier, milder setting). The cheap groups
+    (graph encoder frozen) get the full grid; the full-depth groups get the middle point only (CPU cost)."""
     grid = []
-    for parameters in PARAMETER_GROUPS:
+    for parameters in ("temporal_norm", "temporal_norm_head"):
         for steps, learning_rate in ((20, 1e-3), (60, 1e-3), (60, 3e-3)):
             for margin in (40.0, 20.0, 10.0):
                 grid.append(AdaptationSettings(minimum_margin=margin, steps=steps, learning_rate=learning_rate, parameters=parameters))
+    for parameters in ("norm", "norm_head"):
+        grid.append(AdaptationSettings(minimum_margin=20.0, steps=30, learning_rate=1e-3, parameters=parameters))
     return grid
 
 
@@ -96,14 +105,38 @@ def select_adaptation_parameters(model: nn.Module, group: str) -> list[tuple[str
     if group not in PARAMETER_GROUPS:
         raise ValueError(f"unknown parameter group {group!r}; known: {PARAMETER_GROUPS}")
     chosen = {}
+    spatial = {id(module) for module in model.encoder.spatial_encoder.modules()}
     for module_name, module in model.named_modules():
-        if isinstance(module, nn.LayerNorm):
+        if isinstance(module, nn.LayerNorm) and (group in ("norm", "norm_head") or id(module) not in spatial):
             for name, parameter in module.named_parameters(recurse=False):
                 chosen[f"{module_name}.{name}"] = parameter
-    if group == "norm_head":
+    if group.endswith("_head"):
         for name, parameter in model.classifier.named_parameters():
             chosen[f"classifier.{name}"] = parameter
     return sorted(chosen.items())
+
+
+def touches_spatial_encoder(model: nn.Module, group: str) -> bool:
+    spatial = {id(parameter) for parameter in model.encoder.spatial_encoder.parameters()}
+    return any(id(parameter) in spatial for _, parameter in select_adaptation_parameters(model, group))
+
+
+def embed_clips(model: nn.Module, clips: list[SignerClip], device: torch.device, batch_size: int = 16) -> list[SignerClip]:
+    """The same clips with the graph encoder's output [T, C] in place of the features (frozen part, computed once)."""
+    model.eval()
+    embedded = [SignerClip(clip.clip_id, None, clip.usable_for_pseudo_label) for clip in clips]
+    with torch.no_grad():
+        for indices in length_batches(clips, batch_size):
+            batch = make_batch(clips, indices)
+            encoded = model.encode_spatial(batch["features"].to(device), batch["input_lengths"]).float().cpu().numpy()
+            for position, index in enumerate(indices):
+                embedded[index].features = encoded[position, :clips[index].features.shape[0]].copy()
+    return embedded
+
+
+def run_model(model: nn.Module, batch: dict, device: torch.device, from_spatial: bool):
+    forward = model.forward_from_spatial if from_spatial else model
+    return forward(batch["features"].to(device), batch["input_lengths"])
 
 
 def length_batches(clips: list[SignerClip], batch_size: int) -> list[list[int]]:
@@ -120,15 +153,15 @@ def make_batch(clips: list[SignerClip], indices: list[int], targets: list[list[i
 
 
 def score_clips(model: nn.Module, clips: list[SignerClip], bank, device: torch.device, batch_size: int = 16,
-                length_normalization: str = "none") -> list[dict]:
-    """Per clip: greedy gloss ids, the best bank sentence and its glosses, the top-two margin. Batched, no gradients."""
+                length_normalization: str = "none", from_spatial: bool = False) -> list[dict]:
+    """Per clip: greedy gloss ids, the best bank sentence and its glosses, the top-two margin. Batched, no gradients.
+    from_spatial: the clips hold embed_clips output, not features."""
     model.eval()
     results: list[dict] = [{"failed_input": True, "greedy_token_ids": [], "best_sentence_id": None, "best_gloss_sequence": None,
                             "margin": None, "output_length": 0} for _ in clips]
     with torch.no_grad():
         for indices in length_batches(clips, batch_size):
-            batch = make_batch(clips, indices)
-            log_probabilities, output_lengths = model(batch["features"].to(device), batch["input_lengths"])
+            log_probabilities, output_lengths = run_model(model, make_batch(clips, indices), device, from_spatial)
             log_probabilities, output_lengths = log_probabilities.float().cpu(), output_lengths.cpu()
             greedy = greedy_decode(log_probabilities, output_lengths)
             rankings = bank.score_batch(log_probabilities, output_lengths.tolist(), length_normalization)
@@ -161,7 +194,7 @@ def choose_pseudo_labels(clips: list[SignerClip], scored: list[dict], vocabulary
 
 
 def adapt_model(model: nn.Module, clips: list[SignerClip], pseudo_labels: list[tuple[int, list[int]]], settings: AdaptationSettings,
-                device: torch.device) -> dict:
+                device: torch.device, from_spatial: bool = False) -> dict:
     """In-place update of the chosen parameters only. The caller restores the weights (adapt_and_rescore_signer)."""
     named = select_adaptation_parameters(model, settings.parameters)
     if not pseudo_labels or settings.steps == 0:
@@ -184,7 +217,7 @@ def adapt_model(model: nn.Module, clips: list[SignerClip], pseudo_labels: list[t
                 picked = [pseudo_labels[int(position)] for position in order[cursor:cursor + settings.batch_size]]
                 cursor += settings.batch_size
                 batch = make_batch(clips, [index for index, _ in picked], [target for _, target in picked])
-                log_probabilities, output_lengths = model(batch["features"].to(device), batch["input_lengths"])
+                log_probabilities, output_lengths = run_model(model, batch, device, from_spatial)
                 loss, valid, _ = compute_ctc_loss(log_probabilities, output_lengths, batch)
                 if loss is None or not torch.isfinite(loss):
                     continue
@@ -201,20 +234,26 @@ def adapt_model(model: nn.Module, clips: list[SignerClip], pseudo_labels: list[t
 
 def adapt_and_rescore_signer(model: nn.Module, clips: list[SignerClip], bank, vocabulary, settings: AdaptationSettings,
                              device: torch.device | str = "cpu", before: list[dict] | None = None, batch_size: int = 16,
-                             length_normalization: str = "none") -> dict:
-    """The whole per-signer step. `before` (the frozen model's scores of these clips) may be passed in to share it
-    between settings. The model's weights are restored exactly before returning, also after an error."""
+                             length_normalization: str = "none", embedded: list[SignerClip] | None = None) -> dict:
+    """The whole per-signer step. `before` (the frozen model's scores of these clips) and `embedded` (embed_clips of
+    these clips) may be passed in to share them between settings. The model's weights are restored exactly before
+    returning, also after an error."""
     device = torch.device(device)
     original = {key: value.detach().clone() for key, value in model.state_dict().items()}
     wall_started, cpu_started = time.perf_counter(), time.process_time()
+    from_spatial = not touches_spatial_encoder(model, settings.parameters)
     try:
+        if from_spatial and embedded is None:
+            embedded = embed_clips(model, clips, device, batch_size)
+        working = embedded if from_spatial else clips
         if before is None:
-            before = score_clips(model, clips, bank, device, batch_size, length_normalization)
+            before = score_clips(model, working, bank, device, batch_size, length_normalization, from_spatial)
         pseudo_labels = choose_pseudo_labels(clips, before, vocabulary, settings.minimum_margin)
         adapt_started = time.process_time()
-        adaptation = adapt_model(model, clips, pseudo_labels, settings, device)
+        adaptation = adapt_model(model, working, pseudo_labels, settings, device, from_spatial)
         adaptation["cpu_seconds"] = round(time.process_time() - adapt_started, 2)
-        after = score_clips(model, clips, bank, device, batch_size, length_normalization) if adaptation["updates"] else before
+        adaptation["graph_encoder_frozen_and_cached"] = from_spatial
+        after = score_clips(model, working, bank, device, batch_size, length_normalization, from_spatial) if adaptation["updates"] else before
     finally:
         model.load_state_dict(original)
         model.eval()

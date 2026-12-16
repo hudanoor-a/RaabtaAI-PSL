@@ -149,15 +149,28 @@ class RaabtaMVSEncoder(nn.Module):
         return lengths
 
     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        lengths, host_lengths, return_host_lengths = self.place_lengths(lengths, features.device)
+        padding_mask = build_padding_mask(lengths, features.size(1))
+        encoded = self.spatial_encoder(features.masked_fill(padding_mask[:, :, None], 0.0), padding_mask)
+        return self.run_temporal(encoded, lengths, host_lengths, return_host_lengths)
+
+    def forward_from_spatial(self, encoded: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """The part after the spatial encoder, on its output [B, T, C] with padded steps zero (for example cached
+        per-clip outputs, test_time_adaptation.py). Same result as forward for the same spatial output."""
+        return self.run_temporal(encoded, *self.place_lengths(lengths, encoded.device))
+
+    def place_lengths(self, lengths: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, torch.Tensor | None, bool]:
         # Packing and CTC both need lengths on the host. Keep the original
         # lengths there when the loader supplies them, even for CUDA features.
         host_lengths = None
         return_host_lengths = lengths.device.type == "cpu"
-        if return_host_lengths and features.device.type != "cpu":
+        if return_host_lengths and device.type != "cpu":
             host_lengths = self.compute_output_lengths(lengths)
-            lengths = lengths.to(features.device, non_blocking=True)
-        padding_mask = build_padding_mask(lengths, features.size(1))
-        encoded = self.spatial_encoder(features.masked_fill(padding_mask[:, :, None], 0.0), padding_mask)
+            lengths = lengths.to(device, non_blocking=True)
+        return lengths, host_lengths, return_host_lengths
+
+    def run_temporal(self, encoded: torch.Tensor, lengths: torch.Tensor, host_lengths: torch.Tensor | None,
+                     return_host_lengths: bool) -> tuple[torch.Tensor, torch.Tensor]:
         for block in self.temporal_blocks:
             encoded, lengths = block(encoded, lengths)
         if host_lengths is None:
@@ -185,7 +198,18 @@ class RaabtaMVS(nn.Module):
 
     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """(log_probabilities [T', B, C] float32, output_lengths [B])."""
-        encoded, output_lengths = self.encoder(features, lengths)
+        return self.classify(*self.encoder(features, lengths))
+
+    def encode_spatial(self, features: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+        """The spatial encoder's output [B, T, C] (padded steps zero): the input of forward_from_spatial."""
+        padding_mask = build_padding_mask(lengths.to(features.device), features.size(1))
+        return self.encoder.spatial_encoder(features.masked_fill(padding_mask[:, :, None], 0.0), padding_mask)
+
+    def forward_from_spatial(self, encoded: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """forward, starting from encode_spatial's output."""
+        return self.classify(*self.encoder.forward_from_spatial(encoded, lengths))
+
+    def classify(self, encoded: torch.Tensor, output_lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         logits = self.classifier(self.classifier_dropout(encoded))
         return torch.log_softmax(logits.float(), dim=-1).transpose(0, 1), output_lengths
 
