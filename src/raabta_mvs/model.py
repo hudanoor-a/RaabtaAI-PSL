@@ -40,7 +40,15 @@ DEFAULT_MODEL_CONFIGURATION = {
     "lstm_bidirectional": True,
     "lstm_dropout": 0.25,
     "classifier_dropout": 0.20,
+    # v3 switches (graph encoders only; see graph_encoder.py). Defaults reproduce the v2 model exactly.
+    "graph_readout": "mean",            # mean | part_concat | part_attention
+    "part_token_dimension": 64,
+    "part_dropout": 0.0,                # whole-clip drop of the left hand, right hand or face token (training only)
+    "hand_shape_branch": False,         # needs a *_hand_shape feature preset
+    "hand_shape_dimension": 128,
+    "hand_shape_dropout": 0.1,
 }
+V3_GRAPH_KEYS = {"graph_readout": "mean", "part_dropout": 0.0, "hand_shape_branch": False}
 
 
 def build_padding_mask(lengths: torch.Tensor, maximum_length: int) -> torch.Tensor:
@@ -115,6 +123,10 @@ class RaabtaMVSEncoder(nn.Module):
         builder = SPATIAL_ENCODER_BUILDERS.get(configuration["spatial_encoder"])
         if builder is None:
             raise ValueError(f"unknown spatial_encoder {configuration['spatial_encoder']!r}; known: {sorted(SPATIAL_ENCODER_BUILDERS)}")
+        if configuration["spatial_encoder"] == "linear_projection":
+            changed = sorted(key for key, default in V3_GRAPH_KEYS.items() if configuration.get(key, default) != default)
+            if changed:
+                raise ValueError(f"model {changed} need a graph spatial_encoder (ctr_gcn or ctr_gcn_stja)")
         self.spatial_encoder = builder(configuration, input_dimension, feature_schema_description)
         kernels, strides = configuration["temporal_kernel_sizes"], configuration["temporal_strides"]
         if len(kernels) != len(strides):

@@ -1,7 +1,90 @@
-"""Spatial graph encoder for the provisional compact 89-joint MVS layout."""
+"""Spatial graph encoder for the provisional compact 89-joint MVS layout.
+
+Readout (model.graph_readout) turns the per-joint features of a frame into one frame vector:
+  mean            one mean over all valid joints (the original; a lost arm shifts every part's weight)
+  part_concat     a masked mean per part (body, left hand, right hand, face) over that part's visible joints, one
+                  linear layer per part (part_token_dimension), then the 4 tokens and their 4 presence flags are
+                  concatenated and projected to projection_dimension
+  part_attention  the same part tokens plus a part embedding; one learned query attends over the present tokens
+                  (4 heads); the result and the presence flags are projected to projection_dimension
+model.part_dropout (part readouts only, training only): each of left hand, right hand and face is dropped for the whole
+clip with this probability (token and presence flag set to zero; the hand-shape branch drops the same hand). The
+body token is never dropped.
+model.hand_shape_branch: a small encoder shared by both hands over the hand_shape feature group (wrist-relative, palm
+scaled, left hand mirrored, finger angles; feature presets *_hand_shape). Its two hand vectors and two presence
+flags are projected to projection_dimension and ADDED to the graph readout. A missing hand gives a zero vector.
+"""
+
+import math
 
 import torch
 from torch import nn
+
+GRAPH_READOUTS = ("mean", "part_concat", "part_attention")
+PART_COUNT = 4   # body, left hand, right hand, face (landmark_schema.PART_NAMES order)
+
+
+class PartTokenReadout(nn.Module):
+    """Validity-masked mean per part, one linear token per part, then concatenation or attention over parts."""
+
+    def __init__(self, part_of_joint, input_channels: int, token_dimension: int, output_dimension: int, mode: str, heads: int = 4):
+        super().__init__()
+        if mode not in ("part_concat", "part_attention"):
+            raise ValueError(f"unknown part readout {mode!r}")
+        if mode == "part_attention" and token_dimension % heads:
+            raise ValueError("model.part_token_dimension must be divisible by 4 for part_attention")
+        membership = nn.functional.one_hot(torch.as_tensor(part_of_joint, dtype=torch.long), PART_COUNT).float()
+        self.register_buffer("membership", membership, persistent=False)
+        self.mode, self.heads = mode, heads
+        self.part_projections = nn.ModuleList(nn.Linear(input_channels, token_dimension) for _ in range(PART_COUNT))
+        if mode == "part_concat":
+            self.output = nn.Linear(PART_COUNT * token_dimension + PART_COUNT, output_dimension)
+        else:
+            self.part_embedding = nn.Parameter(torch.randn(PART_COUNT, token_dimension) * 0.02)
+            self.query = nn.Parameter(torch.randn(heads, token_dimension // heads) * 0.02)
+            self.key = nn.Linear(token_dimension, token_dimension)
+            self.value = nn.Linear(token_dimension, token_dimension)
+            self.output = nn.Linear(token_dimension + PART_COUNT, output_dimension)
+
+    def forward(self, joints: torch.Tensor, valid: torch.Tensor, keep_parts: torch.Tensor | None = None) -> torch.Tensor:
+        """joints [B, T, J, C] (zero at invalid joints), valid [B, T, J], keep_parts [B, 4] or None -> [B, T, output]."""
+        membership = self.membership.to(joints.dtype)
+        sums = torch.einsum("btjc,jp->btpc", joints, membership)
+        counts = valid.to(joints.dtype) @ membership
+        present = counts > 0
+        if keep_parts is not None:
+            present = present & keep_parts[:, None, :]
+        means = sums / counts.clamp_min(1).unsqueeze(-1)
+        tokens = torch.stack([projection(means[:, :, part]) for part, projection in enumerate(self.part_projections)], dim=2)
+        flags = present.to(tokens.dtype)
+        if self.mode == "part_concat":
+            tokens = tokens.masked_fill(~present.unsqueeze(-1), 0)
+            return self.output(torch.cat([tokens.flatten(-2), flags], dim=-1))
+        tokens = tokens + self.part_embedding.to(tokens.dtype)
+        keys = self.key(tokens).unflatten(-1, (self.heads, -1))
+        values = self.value(tokens).unflatten(-1, (self.heads, -1))
+        scores = (keys * self.query.to(keys.dtype)).sum(-1) / math.sqrt(keys.size(-1))          # [B, T, 4, heads]
+        # absent parts get no weight; a frame with no part present pools to zero
+        weights = scores.float().masked_fill(~present.unsqueeze(-1), -1e4).softmax(dim=2) * present.unsqueeze(-1)
+        pooled = (weights.to(values.dtype).unsqueeze(-1) * values).sum(dim=2).flatten(-2)
+        return self.output(torch.cat([pooled, flags], dim=-1))
+
+
+class HandShapeBranch(nn.Module):
+    """One encoder shared by both hands (the left hand arrives mirrored), fused by a linear layer."""
+
+    def __init__(self, width: int, hidden: int, output_dimension: int, dropout: float):
+        super().__init__()
+        self.width = width
+        self.encoder = nn.Sequential(nn.Linear(width, hidden), nn.LayerNorm(hidden), nn.GELU(), nn.Dropout(dropout),
+                                     nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.GELU())
+        self.fusion = nn.Linear(2 * hidden + 2, output_dimension)
+
+    def forward(self, shape: torch.Tensor, present: torch.Tensor) -> torch.Tensor:
+        """shape [B, T, 2 * width], present [B, T, 2] bool -> [B, T, output]."""
+        shape = shape.unflatten(-1, (2, self.width)).masked_fill(~present.unsqueeze(-1), 0)
+        encoded = self.encoder(shape).masked_fill(~present.unsqueeze(-1), 0)
+        return self.fusion(torch.cat([encoded.flatten(-2), present.to(encoded.dtype)], dim=-1))
 
 
 class ChannelRefinementBlock(nn.Module):
@@ -103,6 +186,27 @@ class CTRGCNSpatialEncoder(nn.Module):
             # Match initialization of the shared layers in the seeded baseline.
             with torch.random.fork_rng(devices=[]):
                 self.attention = SpatioTemporalJointAttention(channels[-1])
+        readout = configuration.get("graph_readout", "mean")
+        if readout not in GRAPH_READOUTS:
+            raise ValueError(f"model.graph_readout must be one of {GRAPH_READOUTS}, not {readout!r}")
+        self.part_dropout = float(configuration.get("part_dropout", 0.0))
+        if self.part_dropout and readout == "mean":
+            raise ValueError("model.part_dropout needs a part readout (graph_readout part_concat or part_attention)")
+        self.readout, self.hand_shape = None, None
+        if configuration.get("hand_shape_branch") and ("hand_shape" not in ranges or "hand_shape_validity" not in ranges):
+            raise ValueError("model.hand_shape_branch needs a feature schema with hand_shape groups (e.g. mvs_core_hand_shape)")
+        # New layers draw from a forked generator, so the shared layers keep the seeded baseline's initial weights.
+        with torch.random.fork_rng(devices=[]):
+            if readout != "mean":
+                self.readout = PartTokenReadout(selection.part_of_joint, channels[-1], configuration["part_token_dimension"],
+                                                self.output_dimension, readout)
+                self.projection = None
+            if configuration.get("hand_shape_branch"):
+                self.hand_shape_columns = slice(*ranges["hand_shape"])
+                self.hand_shape_validity = slice(*ranges["hand_shape_validity"])
+                width = (self.hand_shape_columns.stop - self.hand_shape_columns.start) // 2
+                self.hand_shape = HandShapeBranch(width, configuration["hand_shape_dimension"], self.output_dimension,
+                                                  configuration["hand_shape_dropout"])
 
     def forward(self, features: torch.Tensor, padding_mask: torch.Tensor) -> torch.Tensor:
         valid = (features[..., self.validity] > 0.5) & ~padding_mask.unsqueeze(-1)
@@ -115,5 +219,17 @@ class CTRGCNSpatialEncoder(nn.Module):
             joints = block(joints, valid, self.adjacency, degree, count)
         if self.attention is not None:
             joints = self.attention(joints, valid, count)
-        pooled = joints.sum(dim=-2) / count
-        return self.projection(pooled).masked_fill(~valid.any(dim=-1, keepdim=True), 0)
+        keep_parts = None
+        if self.training and self.part_dropout > 0:
+            keep_parts = torch.rand(features.size(0), PART_COUNT, device=features.device) >= self.part_dropout
+            keep_parts[:, 0] = True   # the body token is never dropped
+        if self.readout is None:
+            encoded = self.projection(joints.sum(dim=-2) / count)
+        else:
+            encoded = self.readout(joints, valid, keep_parts)
+        if self.hand_shape is not None:
+            present = (features[..., self.hand_shape_validity] > 0.5) & ~padding_mask.unsqueeze(-1)
+            if keep_parts is not None:
+                present = present & keep_parts[:, None, 1:3]
+            encoded = encoded + self.hand_shape(features[..., self.hand_shape_columns], present)
+        return encoded.masked_fill(~valid.any(dim=-1, keepdim=True), 0)
