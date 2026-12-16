@@ -7,7 +7,9 @@ Protocols:
   signer_independent        disjoint train / validation / test signers (default 7 / 2 / 3 for 12 signers; group
                             sizes adapt to the actual signer count). Primary protocol.
   grouped_cross_validation  F folds; each signer is a test signer exactly once; validation signers are taken from
-                            the remaining signers; the rest train.
+                            the remaining signers; the rest train. With `explicit_folds` the signer groups are given
+                            (for example configs/psl_three_fold_signers.json): every signer must then be held out
+                            (validation or test) in exactly one fold.
   unseen_sentence           sentence templates (all repetitions and variants) held out: train/validation sentences
                             vs test sentences, signers shared. The closed-set bank must NOT contain test sentences.
   unseen_signer_and_sentence  test = held-out signers x held-out sentences; training excludes both.
@@ -91,6 +93,29 @@ def build_cross_validation_folds(entries: list[dict], seed: int, fold_count: int
     return folds
 
 
+def check_explicit_folds(folds: list[dict], signers: list) -> list[str]:
+    """Problems with hand-made folds: each fold must split ALL signers into nonempty, disjoint train, validation and
+    test groups, and across folds every signer must be held out (validation or test) exactly once."""
+    problems, held_out = [], []
+    for index, fold in enumerate(folds):
+        groups = {name: sorted(fold.get(name) or []) for name in PARTITIONS}
+        if any(not values for values in groups.values()):
+            problems.append(f"fold {index}: train, validation and test must all be nonempty")
+        for first, second in (("train", "validation"), ("train", "test"), ("validation", "test")):
+            shared = set(groups[first]) & set(groups[second])
+            if shared:
+                problems.append(f"fold {index}: signers {sorted(shared)} in both {first} and {second}")
+        if set().union(*map(set, groups.values())) != set(signers):
+            problems.append(f"fold {index}: signers {sorted(set(signers) - set().union(*map(set, groups.values())))} missing, "
+                            f"unknown {sorted(set().union(*map(set, groups.values())) - set(signers))}")
+        held_out.extend(groups["validation"] + groups["test"])
+    counts = {signer: held_out.count(signer) for signer in signers}
+    wrong = {signer: count for signer, count in counts.items() if count != 1}
+    if wrong:
+        problems.append(f"every signer must be held out exactly once across folds; held-out counts {wrong}")
+    return problems
+
+
 def assign_clips(entries: list[dict], partition_signers: dict, held_out_sentences: set | None = None, protocol: str = "signer_independent") -> dict:
     clips = {partition: [] for partition in PARTITIONS}
     for entry in entries:
@@ -125,7 +150,8 @@ def describe_unseen_sentence_glosses(entries: list[dict], clips: dict) -> dict:
 
 def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str, seed: int, fold_count: int = 4,
                           validation_signers: int | None = None, test_signers: int | None = None,
-                          held_out_sentence_fraction: float = 0.2, *, signer_partitions: dict | None = None) -> dict:
+                          held_out_sentence_fraction: float = 0.2, *, signer_partitions: dict | None = None,
+                          explicit_folds: list[dict] | None = None) -> dict:
     """Entries = dataset manifest entries of ONE dataset (every intended clip, failed ones included)."""
     entries = [entry for entry in entries if entry["dataset_name"] == dataset_name]
     if not entries:
@@ -137,6 +163,13 @@ def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str,
                 or set().union(*signer_partitions.values()) != {entry["signer_id"] for entry in entries}):
             raise SplitError("Explicit signer partitions must assign every signer to a nonempty train, validation or test split.")
         partitions = [{name: sorted(signers) for name, signers in signer_partitions.items()} | {"fold_index": 0}]
+    elif explicit_folds is not None:
+        if protocol != "grouped_cross_validation":
+            raise SplitError("explicit folds need protocol grouped_cross_validation.")
+        problems = check_explicit_folds(explicit_folds, sorted({entry["signer_id"] for entry in entries}))
+        if problems:
+            raise SplitError("explicit folds rejected: " + "; ".join(problems))
+        partitions = [{name: sorted(fold[name]) for name in PARTITIONS} | {"fold_index": index} for index, fold in enumerate(explicit_folds)]
     elif protocol == "grouped_cross_validation":
         partitions = build_cross_validation_folds(entries, seed, fold_count, validation_signers or 2)
     elif protocol == "unseen_sentence":
@@ -165,6 +198,12 @@ def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str,
                 "folds": folds, "manifest_clip_inventory_hash": compute_json_hash(sorted(e["clip_id"] for e in entries))}
     manifest["split_hash"] = compute_split_hash(manifest)
     return manifest
+
+
+def create_split_from_fold_file(entries: list[dict], dataset_name: str, fold_file: str | Path) -> dict:
+    """Split manifest from a fold design file ({"seed": int, "folds": [{"train", "validation", "test"}, ...]})."""
+    design = json.loads(Path(fold_file).read_text(encoding="utf-8"))
+    return create_split_manifest(entries, dataset_name, "grouped_cross_validation", int(design["seed"]), explicit_folds=design["folds"])
 
 
 def compute_split_hash(manifest: dict) -> str:

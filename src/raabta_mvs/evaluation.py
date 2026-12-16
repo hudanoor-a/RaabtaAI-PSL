@@ -8,6 +8,10 @@ the length policy is a failed input (empty gloss hypothesis, no sentence), so it
 accuracy. Rejection thresholds are calibrated on the VALIDATION partition only (`--calibrate-rejection`) and applied
 unchanged to test. Test is meant to be evaluated once, after model and settings are final.
 
+With `label_exclusion_list_path` (configs/psl_label_exclusions.csv) every clip is still evaluated and counted in the
+main numbers; metrics.json also gets `verified_only`: the same WERs (greedy, beam, per signer) without the clips on the
+list. Validation and test go through this same function with the same arguments.
+
 Outputs (<experiment>/evaluation/<partition>/): metrics.json, predictions.jsonl, per_signer_metrics.csv,
 per_sentence_metrics.csv, confusion_matrix.csv, robustness.csv, plots/, and rejection_calibration.json (validation).
 """
@@ -31,6 +35,7 @@ from raabta_mvs.dataset import PreparedSequenceStore
 from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
 from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, extract_features
+from raabta_mvs.label_exclusions import load_label_exclusions
 from raabta_mvs.metrics import (
     bootstrap_signer_word_error_rate,
     build_confusion_matrix,
@@ -109,7 +114,9 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                        output_folder: str | Path, sentence_bank_path: str | Path | None = None, rejection_settings: dict | None = None,
                        device: str = "cpu", use_beam_search: bool = True, beam_width: int = 10, token_pruning_top_k: int = 20,
                        calibrate_rejection: bool = False, latency_warmup_runs: int = 3, cache_folder: str | None = None,
-                       pose_path_remapping: dict | None = None) -> dict:
+                       pose_path_remapping: dict | None = None, label_exclusion_list_path: str | Path | None = None,
+                       maximum_clips: int | None = None) -> dict:
+    """`maximum_clips` (pipeline smoke checks only) evaluates the first clips of the partition."""
     from raabta_mvs.annotation_loading import load_sentence_bank
     bundle = load_model_bundle(checkpoint_path, device)
     metadata = bundle.metadata
@@ -120,7 +127,8 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
         LOGGER.warning("split manifest differs from the one the checkpoint was trained with (%s vs %s)", split["split_hash"], metadata["split_manifest_hash"])
     fold = select_fold(split, metadata["fold_index"])
     by_id = {entry["clip_id"]: entry for entry in entries}
-    intended = [by_id[clip] for clip in fold["clips"][partition]]
+    intended = [by_id[clip] for clip in fold["clips"][partition]][:maximum_clips]
+    exclusions = load_label_exclusions(label_exclusion_list_path)
     bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
     bank = SentenceBank(bank_entries, bundle.vocabulary) if bank_entries else None
     rejection = dict(bundle.rejection, **(rejection_settings or {}))
@@ -139,7 +147,8 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                "face_covered": entry.get("face_covered"), "face_coverage": quality.get("face_coverage"),
                "left_hand_coverage": quality.get("left_hand_coverage"), "right_hand_coverage": quality.get("right_hand_coverage"),
                "hand_slot_coverage": quality.get("hand_slot_coverage"), "recovered_hand_slot_fraction": quality.get("recovered_hand_slot_fraction"),
-               "duration_seconds": quality.get("duration_seconds"), "frame_count": entry.get("frame_count")}
+               "duration_seconds": quality.get("duration_seconds"), "frame_count": entry.get("frame_count"),
+               "label_exclusion_reasons": exclusions.reasons(entry) if exclusions is not None else []}
         if sequence is None:
             row.update(status="failed_input", failure_reason=f"{information.get('status')}: {information.get('reason')}", predicted_glosses=[],
                        beam_glosses=[], predicted_sentence_id=None, predicted_urdu_text="", ranked_sentence_ids=[])
@@ -184,6 +193,7 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                                                                            [r["predicted_glosses"] for r in in_vocabulary]),
         "out_of_vocabulary": measure_out_of_vocabulary(bundle.vocabulary, [r["reference_glosses"] for r in annotated]),
         "signer_bootstrap_wer_interval": bootstrap_signer_word_error_rate(annotated),
+        "verified_only": describe_verified_only(annotated, exclusions, use_beam_search),
         "rejection_settings": rejection, "rejection_thresholds_calibrated": bool(rejection.get("thresholds_calibrated")),
     }
     sentence_rows = [r for r in annotated if r["is_known_sentence"]]
@@ -218,6 +228,22 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
         metrics["rejection_calibration"] = report
     write_evaluation_outputs(output_folder, rows, annotated, metrics)
     return metrics
+
+
+def describe_verified_only(annotated: list[dict], exclusions, use_beam_search: bool) -> dict | None:
+    """The same WERs without the clips on the label exclusion list (a second number; the full-partition WER stays main)."""
+    if exclusions is None:
+        return None
+    kept = [row for row in annotated if not row["label_exclusion_reasons"]]
+    removed = [row for row in annotated if row["label_exclusion_reasons"]]
+    references = [r["reference_glosses"] for r in kept]
+    return {"exclusion_list": exclusions.describe(), "clips": len(kept), "removed_clips": len(removed),
+            "removed_by_signer": {str(signer): sum(r["signer_id"] == signer for r in removed) for signer in sorted({r["signer_id"] for r in removed})},
+            "failed_inputs": sum(r["status"] == "failed_input" for r in kept),
+            "recognition_greedy": compute_corpus_word_error_rate(references, [r["predicted_glosses"] for r in kept]),
+            "recognition_beam_search": (compute_corpus_word_error_rate(references, [r["beam_glosses"] or [] for r in kept]) if use_beam_search else None),
+            "per_signer_greedy": {signer: values["word_error_rate"] for signer, values in compute_grouped_word_error_rate(kept, "signer_id").items()},
+            "removed_clips_greedy": compute_corpus_word_error_rate([r["reference_glosses"] for r in removed], [r["predicted_glosses"] for r in removed])}
 
 
 def compute_robustness(rows: list[dict]) -> dict:

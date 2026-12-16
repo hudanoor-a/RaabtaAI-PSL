@@ -8,6 +8,8 @@ Examples:
       --output splits/psl_signer_independent.json
   python scripts/create_dataset_splits.py --manifest psl_improved.jsonl --dataset-name psl --protocol grouped_cross_validation \\
       --folds 4 --output splits/psl_4fold.json
+  python scripts/create_dataset_splits.py --manifest psl_previous.jsonl --dataset-name psl \
+      --fold-file configs/psl_three_fold_signers.json --output splits/psl_three_fold.json
 """
 
 import argparse
@@ -17,7 +19,7 @@ import sys
 from script_setup import configure_logging
 
 from raabta_mvs.dataset_manifest import load_manifest
-from raabta_mvs.dataset_splitting import create_split_manifest, write_split_manifest
+from raabta_mvs.dataset_splitting import create_split_from_fold_file, create_split_manifest, write_split_manifest
 
 
 def main(arguments=None) -> int:
@@ -32,10 +34,14 @@ def main(arguments=None) -> int:
     parser.add_argument("--validation-signers", type=int)
     parser.add_argument("--test-signers", type=int)
     parser.add_argument("--held-out-sentence-fraction", type=float, default=0.2)
+    parser.add_argument("--fold-file", help="hand-made signer folds (JSON); overrides --protocol, --folds and --seed")
     parser.add_argument("--output", required=True)
     parsed = parser.parse_args(arguments)
-    manifest = create_split_manifest(load_manifest(parsed.manifest), parsed.dataset_name, parsed.protocol, parsed.seed, parsed.folds,
-                                     parsed.validation_signers, parsed.test_signers, parsed.held_out_sentence_fraction)
+    if parsed.fold_file:
+        manifest = create_split_from_fold_file(load_manifest(parsed.manifest), parsed.dataset_name, parsed.fold_file)
+    else:
+        manifest = create_split_manifest(load_manifest(parsed.manifest), parsed.dataset_name, parsed.protocol, parsed.seed, parsed.folds,
+                                         parsed.validation_signers, parsed.test_signers, parsed.held_out_sentence_fraction)
     write_split_manifest(manifest, parsed.output)
     print(json.dumps({"split_hash": manifest["split_hash"], "folds": [{"fold_index": fold["fold_index"], "signers": fold["signers"],
                                                                        "clip_counts": fold["clip_counts"]} for fold in manifest["folds"]]}, indent=1))
