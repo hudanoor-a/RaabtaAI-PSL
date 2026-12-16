@@ -1,0 +1,140 @@
+# RaabtaAI-PSL v3 (all v3 switches on except hand centring, see the ablation a4)
+# Built from configs/mvs_training_folds.yaml (v2: mean per-signer WER 15.1% over 3 folds). Differences from v2:
+#   training.maximum_epochs 80 -> 150, early_stopping_patience 20 -> 30 (all v3 and ablation configs)
+#   model.graph_readout part_concat + part_dropout 0.1 (4 part tokens instead of one 89-joint mean)
+#   data.feature_schema mvs_core_hand_shape + model.hand_shape_branch (wrist-relative, palm-scaled hands)
+#   augmentation.arm_position_shift (p 0.5) + augmentation.low_framing (p 0.25)
+#   training.weight_averaging exponential_moving_average (decay 0.999)
+#   training.scheduler cosine_with_warmup (5 warm-up epochs)
+# Do not run on a GPU before the review (Fable 5.2 and GPT Astra). Ablation rows a0-a6 change ONE thing each against a0.
+experiment:
+  name: PSL_STJA_FOLD
+  training_mode: psl_scratch
+  seed: 20261125
+  deterministic: false               # speed: cudnn.benchmark on (runs may differ slightly)
+  output_root: /kaggle/working/raabta_mvs
+
+data:
+  dataset_name: psl
+  manifest_path: null            # PLACEHOLDER: scripts/build_dataset_manifest.py output (.jsonl)
+  split_manifest_path: null      # PLACEHOLDER: scripts/create_dataset_splits.py output (.json); same file for every PSL experiment
+  fold_index: 0
+  sentence_bank_path: null       # verified sentence bank (.jsonl, scripts/validate_annotations.py); null = derived from the manifest
+  feature_schema: mvs_core_hand_shape   # v3: + wrist-relative hand shape (391); mvs_core (271) | mvs_enhanced (664) | r1 r3 r5 r6_xyz r7_no_face r8_no_recovery
+  allowed_training_quality_tiers: [A, B]   # Tier-A-only ablation: [A]
+  allow_mixed_extraction_versions: false
+  exclude_unreliable_normalization: true
+  pose_path_remapping: {}       # e.g. {/kaggle/input/old-slug: /kaggle/input/datasets/owner/old-slug} if mounts moved
+  batch_size: 16
+  validation_batch_size: 16
+  num_workers: 4
+  pin_memory: true
+  length_bucketing: true
+  bucket_size_multiplier: 50
+  cache_folder: /kaggle/working/raabta_mvs/cache
+  maximum_invalid_alignment_fraction: 0.02
+  training_wer_subset_size: 0          # speed: no training-WER pass
+  preload_prepared_sequences: true    # speed switch: keep every prepared clip in RAM (about 1.5 GB)
+  persistent_workers: true            # speed switch: reuse loader workers across epochs (augmentation stays per epoch)
+  prefetch_factor: 2                  # batches queued per worker
+  label_exclusion_list_path: configs/psl_label_exclusions.csv   # relative paths resolve from the repository root
+
+preprocessing:
+  joint_selection: compact_89_landmarks
+  coordinate_dimensions: 2
+  minimum_body_joint_visibility: 0.5
+  use_recovered_hands: true
+  normalization: {origin: shoulder_midpoint, scale: median_valid_shoulder_width, minimum_shoulder_visibility: 0.5,
+                  minimum_valid_shoulder_frames: 5, epsilon: 0.000001, maximum_origin_fill_gap_in_frames: 15}
+  interpolation: {enabled: false, maximum_gap_in_frames: 2, maximum_gap_in_seconds: 0.10, maximum_hand_endpoint_distance_in_shoulder_widths: 1.0}
+  temporal: {target_frames_per_second: 20, unknown_frame_rate_policy: preserve_frame_indices, resampling_method: nearest,
+             use_container_frame_rate_when_timestamps_missing: true}
+  sequence_length: {minimum_sequence_frames: 8, maximum_sequence_frames: 600, above_maximum_policy: reject}
+  # Hard-signer fix: signers 8 and 9 (7) start and end with hands down for about 20% (9%) of each clip; others under 6%.
+  rest_trimming: {enabled: true, margin_frames: 4, raised_level_in_shoulder_widths: 0.75, maximum_trimmed_fraction: 0.5}
+
+standardization: {enabled: true, minimum_standard_deviation: 0.0001, clipping_standard_deviations: 5.0}
+
+augmentation:
+  enabled: true
+  spatial_scale: {probability: 0.5, minimum: 0.90, maximum: 1.10}
+  spatial_translation: {probability: 0.3, maximum_in_shoulder_widths: 0.03}
+  rotation: {probability: 0.3, maximum_degrees: 5}
+  coordinate_noise: {probability: 0.3, standard_deviation_in_shoulder_widths: 0.005}
+  temporal_speed: {probability: 0.5, minimum: 0.6, maximum: 1.6, distribution: log_uniform, maximum_output_frames: 600}
+  face_modality_dropout: {probability: 0.15}
+  short_hand_dropout: {probability: 0.10, maximum_gap_in_frames: 2}
+  horizontal_flip: {enabled: false}
+  bone_length_jitter: {probability: 0.5, part_scale_maximum: 0.12, per_bone_standard_deviation: 0.03}
+  # Hard-signer fix: signers 7, 8, 9 show the left hand in only 15-24% of frames and WER rises as it goes missing.
+  hand_segment_dropout: {probability: 0.5, maximum_segments: 3, maximum_segment_fraction: 0.8, whole_clip_probability: 0.3, left_hand_share: 0.75}
+  # v3: signer 1 holds the hands about 0.15 shoulder widths higher; signers 7, 8, 9 are framed low and lose the left arm.
+  arm_position_shift: {probability: 0.5, vertical_maximum: 0.2, horizontal_maximum: 0.1, scale_minimum: 0.85, scale_maximum: 1.15}
+  low_framing: {probability: 0.25, arm_drop_share: 0.5, left_share: 0.75, whole_clip_probability: 0.3, maximum_segments: 3,
+                maximum_segment_fraction: 0.8, bottom_edge_minimum: 0.8, bottom_edge_maximum: 1.8}   # edge: estimate, not measured
+
+model:
+  spatial_encoder: ctr_gcn_stja          # PSL default; ctr_gcn reproduces the graph baseline
+  projection_dimension: 256
+  projection_dropout: 0.20
+  temporal_channels: 256
+  temporal_kernel_sizes: [5, 5]
+  temporal_strides: [1, 2]             # [1, 1] if short clips fail the CTC feasibility check
+  temporal_dropout: 0.15
+  lstm_hidden_dimension: 128
+  lstm_num_layers: 2
+  lstm_bidirectional: true
+  lstm_dropout: 0.25
+  classifier_dropout: 0.20
+  hand_shape_branch: true              # v3: shared encoder for both hands (left mirrored)
+  hand_shape_dimension: 128
+  hand_shape_dropout: 0.1
+  graph_readout: part_concat           # v3: body, face, left and right hand pooled separately
+  part_token_dimension: 64
+  part_dropout: 0.1                    # v3: drop a whole hand or face token for a clip
+
+ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
+
+training:
+  maximum_epochs: 150                  # v2 best epochs were 78-80 of 80: still improving
+  compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
+  sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  optimizer: adamw
+  adam_betas: [0.9, 0.999]
+  adam_epsilon: 0.00000001
+  gradient_clip_norm: 1.0
+  gradient_accumulation_steps: 1       # memory-constrained: batch_size 8 + accumulation 2
+  mixed_precision: auto                # native bf16 on compute capability 8+, else fp16 with GradScaler (T4), fp32 on CPU
+  scheduler: cosine_with_warmup        # v3: linear warm-up, then cosine decay to minimum_learning_rate at maximum_epochs
+  warmup_epochs: 5
+  scheduler_factor: 0.5
+  scheduler_patience: 4
+  minimum_learning_rate: 0.000001
+  early_stopping_patience: 30
+  early_stopping_minimum_delta: 0.001
+  monitor: validation_wer
+  device: auto
+  session_deadline_minutes: 630        # Kaggle: stop training early enough to evaluate best.pt on validation and test
+  sealed_test_monitoring: true
+  validation_every_n_epochs: 1         # speed switch: validate every N epochs and at the last one
+  sealed_test_every_n_epochs: 5        # sealed test every 5 epochs and at every new best.pt (keeps it under about 10% of epoch time)
+  maximum_nonfinite_batch_fraction: 0.05
+  weight_averaging: exponential_moving_average   # v3: validation, test and best.pt use the averaged weights
+  weight_averaging_decay: 0.999
+
+decoding:
+  beam_search: {enabled: true, beam_width: 10, token_pruning_top_k: 20}
+  test_time_speeds: [1.0]               # tried [0.75, 1, 1.33] and 0.5-2.0 on validation: no gain (scripts/compare_test_time_speeds.py)
+  test_time_combination: average
+
+rejection:
+  reject_quality_tiers: [C]
+  reject_unreliable_normalization: true
+  minimum_best_log_probability_per_output_frame: null   # calibrated on validation (evaluate_mvs.py --calibrate-rejection)
+  minimum_top_two_score_margin: null
+  maximum_normalized_greedy_edit_distance: null
+  length_normalization: none
+
+checkpointing: {save_best: true, save_last: true, save_every_n_epochs: 5, keep_periodic_checkpoints: 2}
