@@ -60,6 +60,9 @@ def summarise_partition(metrics: dict, folder: Path) -> dict:
         "end_to_end_sentence_accuracy": sentence.get("end_to_end_sentence_accuracy"),
         "top_3_sentence_accuracy": sentence.get("top_3_sentence_accuracy"),
         "signer_bootstrap_wer_interval": metrics.get("signer_bootstrap_wer_interval"),
+        "bank_matcher": {key: (metrics.get("bank_matcher") or {}).get(key) for key in (
+            "bank_sentence_wer", "bank_plus_matcher_wer", "bank_sentence_wer_mean_over_signers", "bank_plus_matcher_wer_mean_over_signers",
+            "answers_model_rule", "answers_with_matcher", "settings")} if metrics.get("bank_matcher") else None,
     }
 
 
@@ -116,10 +119,58 @@ def write_fold_plot(summary: dict, path: Path) -> None:
     plt.close(figure)
 
 
+def prepare_bank_matcher_templates(checkpoint: Path, manifest_path: str, split_manifest_path: str, label_exclusion_list_path: str | None,
+                                   pose_path_remapping: dict | None, settings: dict) -> Path:
+    """Hand-shape templates from the fold's TRAINING clips (label exclusion list applied), saved next to the checkpoint."""
+    from raabta_mvs.bank_matcher import TEMPLATE_FILE_NAME, build_templates_from_entries
+    from raabta_mvs.checkpointing import load_checkpoint
+    from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
+    from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
+    from raabta_mvs.label_exclusions import load_label_exclusions
+    metadata = load_checkpoint(checkpoint, "cpu")["metadata"]
+    entries = remap_pose_paths([e for e in load_manifest(manifest_path) if e["dataset_name"] == metadata["vocabulary"]["dataset_name"]],
+                               pose_path_remapping)
+    fold = select_fold(load_split_manifest(split_manifest_path, entries), metadata["fold_index"])
+    exclusions = load_label_exclusions(label_exclusion_list_path)
+    by_id = {entry["clip_id"]: entry for entry in entries}
+    training = [by_id[clip] for clip in fold["clips"]["train"] if exclusions is None or not exclusions.is_excluded(by_id[clip], training=True)]
+    templates = build_templates_from_entries(training, {key: value for key, value in settings.items() if key != "enabled"},
+                                             {"fold": metadata["fold_index"], "training_signers": fold["signers"]["train"],
+                                              "split_hash": fold.get("split_hash")},
+                                             metadata["preprocessing_configuration"]["minimum_body_joint_visibility"])
+    LOGGER.info("bank matcher: %d templates from %d training clips", len(templates.sentence_ids), len(training))
+    return templates.save(Path(checkpoint).parent / TEMPLATE_FILE_NAME)
+
+
+def tune_bank_matcher_on_validation(templates_path: Path, validation_folder: Path, rejection: dict, checkpoint: Path) -> dict:
+    """Tune the fusion and the matcher rejection on the VALIDATION rows (the model keeps its calibrated rule), save them
+    into the template file, and return the validation summary with the tuned settings."""
+    from raabta_mvs.bank_matcher import HandShapeTemplates, summarise_rows, tune_on_validation_rows
+    from raabta_mvs.checkpointing import load_checkpoint
+    rows = [row for row in read_jsonl(validation_folder / "predictions.jsonl") if row.get("annotated") and row.get("is_known_sentence", True)]
+    low_frame, low_margin = rejection.get("minimum_best_log_probability_per_output_frame"), rejection.get("minimum_top_two_score_margin")
+    for row in rows:   # validation rows were scored before calibration: apply the calibrated model rule to them
+        block, signals = row.get("bank_matcher"), row.get("signals") or {}
+        if block:
+            per_frame, margin = signals.get("best_candidate_log_probability_per_output_frame"), signals.get("top_two_score_margin")
+            block["model_accepted"] = bool(block["model_accepted"] and per_frame is not None
+                                           and (low_frame is None or per_frame >= low_frame)
+                                           and (low_margin is None or (math.inf if margin is None else margin) >= low_margin))
+    bank = {}
+    for entry in load_checkpoint(checkpoint, "cpu")["metadata"].get("sentence_bank") or []:
+        bank.setdefault(str(entry["sentence_id"]), list(entry["gloss_sequence"]))
+    templates = tune_on_validation_rows(rows, HandShapeTemplates.load(templates_path), bank)
+    templates.save(templates_path)
+    summary = summarise_rows(rows, templates.settings, bank)
+    (validation_folder / "bank_matcher_tuning.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    return summary
+
+
 def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manifest_path: str, sentence_bank_path: str | None,
                   label_exclusion_list_path: str | None, device: str = "cpu", cache_folder: str | None = None,
                   pose_path_remapping: dict | None = None, maximum_clips: int | None = None, training_summary: dict | None = None,
-                  test_time_speeds: list[float] | None = None, test_time_combination: str = "average") -> dict:
+                  test_time_speeds: list[float] | None = None, test_time_combination: str = "average",
+                  bank_matcher: dict | None = None) -> dict:
     experiment_folder = Path(experiment_folder)
     best = experiment_folder / "checkpoints" / "best.pt"
     if not best.is_file():
@@ -128,8 +179,15 @@ def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manif
     common = dict(sentence_bank_path=sentence_bank_path, device=device, cache_folder=cache_folder, pose_path_remapping=pose_path_remapping,
                   label_exclusion_list_path=label_exclusion_list_path, maximum_clips=maximum_clips, use_beam_search=True,
                   test_time_speeds=test_time_speeds, test_time_combination=test_time_combination)
+    templates_path = None
+    if (bank_matcher or {}).get("enabled"):
+        templates_path = prepare_bank_matcher_templates(best, manifest_path, split_manifest_path, label_exclusion_list_path,
+                                                        pose_path_remapping, bank_matcher)
+        common["bank_matcher_templates_path"] = templates_path
     validation = evaluate_partition(best, manifest_path, split_manifest_path, "validation", output, calibrate_rejection=True, **common)
     rejection = load_rejection_settings(output / "validation" / "rejection_calibration.json")
+    if templates_path is not None:
+        validation["bank_matcher"] = tune_bank_matcher_on_validation(templates_path, output / "validation", rejection, best)
     test = evaluate_partition(best, manifest_path, split_manifest_path, "test", output, rejection_settings=rejection, **common)
     split = json.loads(Path(split_manifest_path).read_text(encoding="utf-8"))
     fold = next(f for f in split["folds"] if f["fold_index"] == validation["fold_index"])

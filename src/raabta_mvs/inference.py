@@ -23,6 +23,7 @@ from pathlib import Path
 
 import torch
 
+from raabta_mvs.bank_matcher import HARD_REJECTION_REASONS, HandShapeTemplates, describe_clip, find_templates_next_to
 from raabta_mvs.evaluation import ModelBundle, load_model_bundle, run_model_on_sequence
 from raabta_mvs.pose_extraction_comparison import assign_quality_tier, measure_clip_metrics
 from raabta_mvs.pose_loading import PoseClip, PoseDataError, read_pose_file
@@ -39,7 +40,30 @@ def rejected_result(reason: str, warnings: list[str] | None = None) -> dict:
             "quality_warnings": warnings or [], "user_message_urdu": URDU_REJECTION_MESSAGE, "possible_matches": []}
 
 
-def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank, rejection: dict) -> dict:
+def apply_bank_matcher(result: dict, clip: PoseClip, templates: HandShapeTemplates, sentence_bank: SentenceBank) -> dict:
+    """Replace the answer with the fused bank-plus-hand-shape choice (bank_matcher.py) and its accept rule. Only clips the
+    model is unsure about (margin below the tuned limit) can change; the rest keep the model's answer and decision."""
+    if result.get("best_candidate_sentence_id") is None or result.get("rejection_reason") in HARD_REJECTION_REASONS:
+        return result   # hard rules always win
+    block = describe_clip(templates, clip.landmarks, result["ranked_sentence_ids"], result["signals"].get("top_two_score_margin"),
+                          result["status"] == "accepted")
+    choice = block["choice"]
+    result["bank_matcher"] = {key: block[key] for key in ("has_hand_signature", "choice", "accepted", "rejection_reason")}
+    if choice["decided_by"] != "matcher":
+        return result
+    result["model_answer"] = {"status": result["status"], "sentence_id": result["sentence_id"], "rejection_reason": result["rejection_reason"]}
+    if block["accepted"]:
+        result.update(status="accepted", sentence_id=choice["sentence_id"], urdu_text=sentence_bank.urdu_by_sentence[choice["sentence_id"]],
+                      rejection_reason=None, possible_matches=[], decided_by="bank_matcher")
+        result.pop("user_message_urdu", None)
+    else:
+        result.update(status="rejected", sentence_id=None, urdu_text=None, rejection_reason=block["rejection_reason"],
+                      user_message_urdu=URDU_REJECTION_MESSAGE, decided_by="bank_matcher")
+    return result
+
+
+def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank, rejection: dict,
+                    templates: HandShapeTemplates | None = None) -> dict:
     started = time.perf_counter()
     metrics = measure_clip_metrics(clip)
     tier = assign_quality_tier(metrics)
@@ -55,6 +79,8 @@ def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: Sentence
     warnings = list(sequence.notes) + [f"quality tier {tier['tier']}: {reason}" for reason in tier["reasons"]]
     matching_started = time.perf_counter()
     result = match_sentence(sentence_bank, log_probabilities, output_length, rejection, tier["tier"], warnings, sequence.normalization_reliable)
+    if templates is not None and templates.settings.get("enabled"):
+        result = apply_bank_matcher(result, clip, templates, sentence_bank)
     result.update(quality_tier=tier["tier"], time_base=time_base,
                   timing_in_seconds={"model_seconds": round(model_seconds, 5), "sentence_matching_seconds": round(time.perf_counter() - matching_started, 5),
                                      "pose_to_result_seconds": round(time.perf_counter() - started, 5)},
@@ -87,8 +113,10 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
                   pose_python: str | None = None, extraction_configuration: str | Path | None = None,
                   hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None,
-                  *, video_as_flat_pose: bool = False) -> dict:
-    """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections."""
+                  *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto") -> dict:
+    """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
+    bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
+    and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off."""
     from raabta_mvs.annotation_loading import load_sentence_bank
     from raabta_mvs.sentence_matching import load_rejection_settings
     if (pose_file is None) == (video is None):
@@ -100,6 +128,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     bank = SentenceBank(bank_entries, bundle.vocabulary)
     rejection = dict(bundle.rejection, **load_rejection_settings(rejection_calibration_file)) if rejection_calibration_file \
         else dict(bundle.rejection, thresholds_calibrated=False)
+    templates_path = find_templates_next_to(Path(checkpoint)) if bank_matcher_templates == "auto" else bank_matcher_templates
+    templates = HandShapeTemplates.load(templates_path) if templates_path else None
     timing = {}
     try:
         if video is not None:
@@ -111,7 +141,7 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
             timing["extraction_seconds"] = round(time.perf_counter() - started, 3)
         clip = read_pose_file(pose_file, minimum_body_joint_visibility=bundle.preprocessing["minimum_body_joint_visibility"],
                               use_sidecars=not (video is not None and video_as_flat_pose))
-        result = infer_pose_clip(clip, bundle, bank, rejection)
+        result = infer_pose_clip(clip, bundle, bank, rejection, templates)
     except (PoseDataError, OSError, ValueError) as error:
         result = rejected_result("invalid_input", [f"{type(error).__name__}: {error}"])
     result.setdefault("timing_in_seconds", {}).update(timing)
