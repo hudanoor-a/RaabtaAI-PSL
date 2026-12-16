@@ -166,8 +166,8 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
                        str(tmp_path / "bank.jsonl"), str(tmp_path / "exclusions.csv"), str(tmp_path / "runs"), str(tmp_path / "published"), [
         "data.batch_size=4", "data.validation_batch_size=4", "data.num_workers=0", "training.maximum_epochs=3", "training.device=cpu",
         "training.validation_every_n_epochs=2", "training.sealed_test_every_n_epochs=1", "training.session_deadline_minutes=null",
-        "model.spatial_encoder=linear_projection", "model.projection_dimension=16", "model.temporal_channels=16", "model.lstm_hidden_dimension=8"],
-        device="cpu")
+        "model.spatial_encoder=linear_projection", "model.projection_dimension=16", "model.temporal_channels=16", "model.lstm_hidden_dimension=8",
+        "decoding.bank_matcher.enabled=true"], device="cpu")
     experiment = tmp_path / "runs" / "PSL_STJA_FOLD0"
     summary = json.loads((experiment / "dataset_summary.json").read_text(encoding="utf-8"))
     assert summary["label_exclusions"]["training_clips_excluded"] == expected_excluded > 0
@@ -186,6 +186,11 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
     assert fold["test"]["verified_clips"] < fold["test"]["clips"] and fold["validation"]["verified_clips"] == fold["validation"]["clips"]
     assert fold["validation"]["wer_beam"] is not None and fold["test"]["wer_beam"] is not None
     assert fold["selection_bias"]["sealed_test_wer_at_best_epoch"] is not None
+    # bank matcher: templates from the fold's training clips next to best.pt, tuned on validation, test scored with them
+    from raabta_mvs.bank_matcher import HandShapeTemplates
+    templates = HandShapeTemplates.load(experiment / "checkpoints" / "bank_matcher_templates.npz")
+    assert set(templates.signer_ids) <= set(signers["train"]) and templates.settings["enabled"]
+    assert fold["test"]["bank_matcher"]["bank_plus_matcher_wer"] is not None and (experiment / "evaluation" / "validation" / "bank_matcher_tuning.json").is_file()
     from compare_test_time_speeds import compare
     report = compare(experiment / "checkpoints" / "best.pt", str(tmp_path / "manifest.jsonl"), str(tmp_path / "split.json"), "validation",
                      None, {}, "cpu", limit=3)

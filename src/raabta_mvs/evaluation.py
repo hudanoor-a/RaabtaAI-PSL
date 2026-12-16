@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from raabta_mvs.bank_matcher import HARD_REJECTION_REASONS, HandShapeTemplates, describe_clip, summarise_rows
 from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint
 from raabta_mvs.ctc_decoding import greedy_decode, prefix_beam_search
 from raabta_mvs.dataset import PreparedSequenceStore
@@ -45,6 +46,7 @@ from raabta_mvs.metrics import (
     compute_urdu_text_metrics,
 )
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
+from raabta_mvs.pose_loading import PoseClipRecord, read_pose_clip
 from raabta_mvs.run_provenance import collect_run_provenance
 from raabta_mvs.sentence_matching import SentenceBank, calibrate_rejection_thresholds, match_sentence, save_rejection_calibration
 from raabta_mvs.vocabulary import GlossVocabulary, measure_out_of_vocabulary
@@ -161,7 +163,8 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                        calibrate_rejection: bool = False, latency_warmup_runs: int = 3, cache_folder: str | None = None,
                        pose_path_remapping: dict | None = None, label_exclusion_list_path: str | Path | None = None,
                        maximum_clips: int | None = None, test_time_speeds: list[float] | None = None,
-                       test_time_combination: str = "average") -> dict:
+                       test_time_combination: str = "average", bank_matcher_templates_path: str | Path | None = None,
+                       bank_matcher_settings: dict | None = None) -> dict:
     """`maximum_clips` (pipeline smoke checks only) evaluates the first clips of the partition. `test_time_speeds`
     (for example [0.75, 1.0, 1.33]) runs every clip at those speeds and combines the outputs (combine_speed_outputs)."""
     speeds = [float(speed) for speed in (test_time_speeds or [1.0])]
@@ -179,6 +182,11 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
     exclusions = load_label_exclusions(label_exclusion_list_path)
     bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
     bank = SentenceBank(bank_entries, bundle.vocabulary) if bank_entries else None
+    # Optional bank matcher (bank_matcher.py): hand-shape templates of the fold's training signers, fused with the bank
+    # ranking. An extra score next to the model's own; the model's predictions and WER are unchanged.
+    templates = HandShapeTemplates.load(bank_matcher_templates_path) if bank_matcher_templates_path and bank is not None else None
+    if templates is not None and bank_matcher_settings:
+        templates.settings = dict(templates.settings, **bank_matcher_settings)
     rejection = dict(bundle.rejection, **(rejection_settings or {}))
     store = PreparedSequenceStore(bundle.preprocessing, cache_folder, bundle.schema.use_recovered_hands)
     output_folder = Path(output_folder) / partition
@@ -216,6 +224,10 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
             result = match_sentence(bank, log_probabilities, output_length, rejection, entry.get("quality_tier"), sequence.notes,
                                     sequence.normalization_reliable)
             matching_seconds.append(time.perf_counter() - matching_started)
+            if templates is not None:
+                raw = read_pose_clip(PoseClipRecord.from_dictionary(entry), bundle.preprocessing["minimum_body_joint_visibility"]).landmarks
+                row["bank_matcher"] = describe_clip(templates, raw, result["ranked_sentence_ids"], result["signals"].get("top_two_score_margin"),
+                                                    result["status"] == "accepted", result["rejection_reason"] in HARD_REJECTION_REASONS)
             row.update(status=result["status"], predicted_sentence_id=result["sentence_id"], predicted_urdu_text=result["urdu_text"] or "",
                        ranked_sentence_ids=result["ranked_sentence_ids"], rejection_reason=result["rejection_reason"], signals=result["signals"],
                        best_candidate_sentence_id=result["best_candidate_sentence_id"])
@@ -258,6 +270,12 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
             writer.writerow(["reference \\ predicted"] + columns)
             writer.writerows(matrix)
     metrics["robustness"] = compute_robustness(annotated)
+    if templates is not None:
+        bank_glosses = {}
+        for entry in bank_entries:
+            bank_glosses.setdefault(str(entry["sentence_id"]), list(entry["gloss_sequence"]))
+        metrics["bank_matcher"] = dict(summarise_rows([r for r in annotated if r["is_known_sentence"]], templates.settings, bank_glosses),
+                                       templates=str(bank_matcher_templates_path), template_provenance=templates.provenance)
     metrics["computation"] = {
         "trainable_parameters": count_trainable_parameters(bundle.model), "device": str(bundle.device),
         "model_latency_seconds_median": round(float(np.median(model_seconds)), 5) if model_seconds else None,
