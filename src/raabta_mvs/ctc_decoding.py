@@ -110,6 +110,26 @@ def compute_ctc_log_likelihoods(log_probabilities: torch.Tensor, output_length: 
     return scores
 
 
+def compute_ctc_log_likelihoods_for_batch(log_probabilities: torch.Tensor, output_lengths, targets: list[list[int]]) -> list[list[float]]:
+    """compute_ctc_log_likelihoods for EVERY sequence of a batch in one CPU CTC call (same values, far fewer calls).
+    log_probabilities [T, B, C]; returns one score list per sequence, in the order of `targets`."""
+    lengths = [int(length) for length in (output_lengths.tolist() if torch.is_tensor(output_lengths) else output_lengths)]
+    scores = [[-math.inf] * len(targets) for _ in lengths]
+    pairs = [(sequence, index) for sequence, length in enumerate(lengths) for index, target in enumerate(targets)
+             if target and is_alignment_feasible(length, target)]
+    if not pairs:
+        return scores
+    log_probabilities = log_probabilities.detach().float().cpu()
+    expanded = log_probabilities[:max(lengths[sequence] for sequence, _ in pairs), [sequence for sequence, _ in pairs]]
+    flat = torch.tensor([token for _, index in pairs for token in targets[index]], dtype=torch.long)
+    target_lengths = torch.tensor([len(targets[index]) for _, index in pairs], dtype=torch.long)
+    input_lengths = torch.tensor([lengths[sequence] for sequence, _ in pairs], dtype=torch.long)
+    losses = functional.ctc_loss(expanded, flat, input_lengths, target_lengths, blank=BLANK_INDEX, reduction="none", zero_infinity=False)
+    for (sequence, index), loss in zip(pairs, losses.tolist()):
+        scores[sequence][index] = -loss if math.isfinite(loss) else -math.inf
+    return scores
+
+
 def compute_ctc_log_likelihood_reference(log_probabilities: np.ndarray, target: list[int]) -> float:
     """Plain forward algorithm in log space (tests only)."""
     extended = [BLANK_INDEX]
