@@ -136,16 +136,22 @@ def build_scheduler(optimizer, phase: TrainingPhase, training: dict):
 def compute_ctc_loss(log_probabilities: torch.Tensor, output_lengths: torch.Tensor, batch: dict) -> tuple[torch.Tensor | None, int, int]:
     """(mean loss over VALID samples or None, valid count, invalid-alignment count). PyTorch 'mean' semantics:
     each sample's loss divided by its target length, then averaged."""
-    target_lengths = batch["target_lengths"].to(log_probabilities.device)
-    feasible = torch.tensor([length >= count_required_ctc_frames(target) and len(target) > 0
-                             for length, target in zip(output_lengths.tolist(), batch["target_sequences"])], device=log_probabilities.device)
-    invalid = int((~feasible).sum())
-    if not feasible.any():
+    device = log_probabilities.device
+    output_lengths = output_lengths.cpu()
+    target_lengths = batch["target_lengths"].cpu()
+    valid_indices = [i for i, (length, target) in enumerate(zip(output_lengths.tolist(), batch["target_sequences"]))
+                     if target and length >= count_required_ctc_frames(target)]
+    valid = len(valid_indices)
+    invalid = len(output_lengths) - valid
+    if not valid:
         return None, 0, invalid
-    losses = functional.ctc_loss(log_probabilities.float(), batch["flattened_ctc_targets"].to(log_probabilities.device),
-                                 output_lengths, target_lengths, blank=BLANK_INDEX, reduction="none", zero_infinity=True)
-    per_sample = losses / target_lengths.clamp(min=1).float()
-    return per_sample[feasible].mean(), int(feasible.sum()), invalid
+    targets = batch["flattened_ctc_targets"].to(device, non_blocking=True)
+    losses = functional.ctc_loss(log_probabilities.float(), targets, output_lengths, target_lengths,
+                                 blank=BLANK_INDEX, reduction="none", zero_infinity=True)
+    per_sample = losses / target_lengths.to(device, non_blocking=True).clamp(min=1).float()
+    if invalid:
+        per_sample = per_sample.index_select(0, torch.tensor(valid_indices, device=device))
+    return per_sample.mean(), valid, invalid
 
 
 def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype) -> dict:
@@ -155,20 +161,23 @@ def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, d
     references, hypotheses, sentence_hits, sentence_total = [], [], 0, 0
     with torch.no_grad():
         for batch in loader:
-            features, lengths = batch["features"].to(device), batch["input_lengths"].to(device)
+            features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"]
             with torch.autocast(device_type=device.type, dtype=autocast_dtype, enabled=autocast_dtype is not None):
                 log_probabilities, output_lengths = model(features, lengths)
             loss, valid, bad = compute_ctc_loss(log_probabilities, output_lengths, batch)
             invalid += bad
-            if loss is not None and torch.isfinite(loss):
-                total_loss += float(loss) * valid
+            value = float(loss) if loss is not None else math.nan
+            if math.isfinite(value):
+                total_loss += value * valid
                 counted += valid
             decoded = greedy_decode(log_probabilities, output_lengths)
+            if sentence_bank is not None:
+                scores = log_probabilities.cpu()
             for index, tokens in enumerate(decoded):
                 references.append(list(batch["reference_gloss_sequences"][index]))
                 hypotheses.append(vocabulary.decode(tokens))
                 if sentence_bank is not None:
-                    ranked = sentence_bank.score(log_probabilities[:, index].cpu(), int(output_lengths[index]))
+                    ranked = sentence_bank.score(scores[:, index], int(output_lengths[index]))
                     sentence_hits += bool(ranked and math.isfinite(ranked[0]["log_probability"])
                                           and ranked[0]["sentence_id"] == str(batch["sentence_ids"][index]))
                     sentence_total += 1
@@ -191,17 +200,18 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
     for batch_index, batch in enumerate(context.train_loader):
         group_start = (batch_index // accumulation) * accumulation
         group_size = min(accumulation, batches - group_start)
-        features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"].to(device)
+        features, lengths = batch["features"].to(device, non_blocking=True), batch["input_lengths"]
         with torch.autocast(device_type=device.type, dtype=autocast_dtype, enabled=autocast_dtype is not None):
             log_probabilities, output_lengths = model(features, lengths)
         loss, valid, bad = compute_ctc_loss(log_probabilities, output_lengths, batch)
         invalid += bad
-        if loss is not None and not torch.isfinite(loss):
+        value = float(loss.detach()) if loss is not None else math.nan
+        if loss is not None and not math.isfinite(value):
             nonfinite += 1
             loss = None
         if loss is not None:
             scaler.scale(loss / group_size).backward()
-            total_loss += float(loss.detach()) * valid
+            total_loss += value * valid
             counted += valid
         if batch_index - group_start + 1 == group_size:
             parameters = [p for p in model.parameters() if p.requires_grad and p.grad is not None]

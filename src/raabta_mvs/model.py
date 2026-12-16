@@ -137,15 +137,25 @@ class RaabtaMVSEncoder(nn.Module):
         return lengths
 
     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        # Packing and CTC both need lengths on the host. Keep the original
+        # lengths there when the loader supplies them, even for CUDA features.
+        host_lengths = None
+        return_host_lengths = lengths.device.type == "cpu"
+        if return_host_lengths and features.device.type != "cpu":
+            host_lengths = self.compute_output_lengths(lengths)
+            lengths = lengths.to(features.device, non_blocking=True)
         padding_mask = build_padding_mask(lengths, features.size(1))
         encoded = self.spatial_encoder(features.masked_fill(padding_mask[:, :, None], 0.0), padding_mask)
         for block in self.temporal_blocks:
             encoded, lengths = block(encoded, lengths)
-        packed = pack_padded_sequence(encoded, lengths.detach().cpu().clamp(min=1), batch_first=True, enforce_sorted=False)
+        if host_lengths is None:
+            host_lengths = lengths.detach().cpu()
+        packed = pack_padded_sequence(encoded, host_lengths.clamp(min=1), batch_first=True, enforce_sorted=False)
         recurrent, _ = self.recurrent_encoder(packed)
         recurrent, _ = pad_packed_sequence(recurrent, batch_first=True, total_length=encoded.size(1))
         output = self.output_dropout(self.output_normalization(recurrent))
-        return output.masked_fill(build_padding_mask(lengths, output.size(1))[:, :, None], 0.0), lengths
+        output = output.masked_fill(build_padding_mask(lengths, output.size(1))[:, :, None], 0.0)
+        return output, host_lengths if return_host_lengths else lengths
 
 
 class RaabtaMVS(nn.Module):
