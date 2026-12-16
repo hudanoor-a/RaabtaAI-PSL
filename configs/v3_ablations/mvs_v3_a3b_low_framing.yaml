@@ -1,8 +1,8 @@
-# RaabtaAI-PSL v3 ablation a3_position_framing
+# RaabtaAI-PSL v3 ablation a3b_low_framing
 # Built from configs/mvs_training_folds.yaml (v2: mean per-signer WER 15.1% over 3 folds). Differences from v2:
 #   training.maximum_epochs 80 -> 150, early_stopping_patience 20 -> 30 (all v3 and ablation configs)
-#   augmentation.arm_position_shift (p 0.5) + augmentation.low_framing (p 0.25)
-# Do not run on a GPU before the review (Fable 5.2 and GPT Astra). Ablation rows a0-a6 change ONE thing each against a0.
+#   augmentation.low_framing (p 0.25): one whole arm removed, or everything below a random bottom edge
+# Do not run on a GPU before the review. Each ablation row changes ONE thing: against a0, except a1b (against a1).
 experiment:
   name: PSL_STJA_FOLD
   training_mode: psl_scratch
@@ -25,6 +25,7 @@ data:
   validation_batch_size: 16
   num_workers: 4
   pin_memory: true
+  device_batches: false          # pack prepared MVS-Core XY clips on the device and cache evaluation batches
   length_bucketing: true
   bucket_size_multiplier: 50
   cache_folder: /kaggle/working/raabta_mvs/cache
@@ -64,8 +65,7 @@ augmentation:
   bone_length_jitter: {probability: 0.5, part_scale_maximum: 0.12, per_bone_standard_deviation: 0.03}
   # Hard-signer fix: signers 7, 8, 9 show the left hand in only 15-24% of frames and WER rises as it goes missing.
   hand_segment_dropout: {probability: 0.5, maximum_segments: 3, maximum_segment_fraction: 0.8, whole_clip_probability: 0.3, left_hand_share: 0.75}
-  # v3: signer 1 holds the hands about 0.15 shoulder widths higher; signers 7, 8, 9 are framed low and lose the left arm.
-  arm_position_shift: {probability: 0.5, vertical_maximum: 0.2, horizontal_maximum: 0.1, scale_minimum: 0.85, scale_maximum: 1.15}
+  # v3: signers 7, 8, 9 are framed low and the tracker loses the whole left arm.
   low_framing: {probability: 0.25, arm_drop_share: 0.5, left_share: 0.75, whole_clip_probability: 0.3, maximum_segments: 3,
                 maximum_segment_fraction: 0.8, bottom_edge_minimum: 0.8, bottom_edge_maximum: 1.8}   # edge: estimate, not measured
 
@@ -87,7 +87,10 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 150                  # v2 best epochs were 78-80 of 80: still improving
+  cudnn_benchmark: true              # false skips kernel searches for varying lengths
+  fused_adamw: false                 # combine AdamW operations on CUDA
   compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
+  compile_eager_random: false         # use ordinary PyTorch dropout draws with the compiled encoder
   sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
   learning_rate: 0.0003
   weight_decay: 0.0001

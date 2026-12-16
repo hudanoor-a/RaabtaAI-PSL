@@ -3,7 +3,9 @@
 Pipeline position: training.run_training builds it when training.weight_averaging is exponential_moving_average.
 train_one_epoch updates it after every optimizer step. Validation, the sealed test and best.pt / periodic
 checkpoints use the averaged weights (`averaged_weights` swaps them in and back); last.pt keeps the raw weights so a
-resume continues training exactly, and the average itself is saved next to it (last_weight_average.pt).
+resume continues training exactly, and holds the average itself in the same file (weight_average_state_dict). A resume
+refuses a best or periodic file, a last.pt without the average, and an average whose update count differs from the
+optimizer step count (training.restore_weight_average).
 Evaluation and inference need no change: best.pt simply holds the averaged weights.
 
 decay: the weight of the old average per step. With about 320 steps per epoch, 0.999 averages roughly the last
@@ -13,7 +15,6 @@ decay: the weight of the old average per step. With about 320 steps per epoch, 0
 from __future__ import annotations
 
 import contextlib
-from pathlib import Path
 
 import torch
 
@@ -43,11 +44,6 @@ class ExponentialMovingAverage:
         self.decay, self.updates = float(state["decay"]), int(state["updates"])
         for name, value in state["shadow"].items():
             self.shadow[name].copy_(value)
-
-    def save(self, path: Path) -> None:
-        temporary = Path(path).with_name(f".{Path(path).name}.writing")
-        torch.save(self.state_dict(), temporary)
-        temporary.replace(path)
 
 
 def build_weight_average(model: torch.nn.Module, training: dict) -> ExponentialMovingAverage | None:

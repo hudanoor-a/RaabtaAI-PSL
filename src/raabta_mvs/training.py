@@ -346,8 +346,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
         context.model.encoder.spatial_encoder.compile(dynamic=True, options=options)
     checkpoints = context.output_folder / "checkpoints"
     average = context.weight_average = build_weight_average(context.model, training)
-    if average is not None and resume is not None and (checkpoints / "last_weight_average.pt").exists():
-        average.load_state_dict(torch.load(checkpoints / "last_weight_average.pt", map_location="cpu", weights_only=True))
+    if average is not None and resume is not None:
+        restore_weight_average(average, resume)
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
         metadata = resume["metadata"]
@@ -374,6 +374,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
         LOGGER.info("phase %s: epochs %d..%d", phase.name, phase_epoch + 1, phase.maximum_epochs)
         while phase_epoch < phase.maximum_epochs:
             epoch_started = time.time()
+            # the rates this epoch trains with (the scheduler steps after the epoch)
+            rates_used = {group.get("name", str(i)): group["lr"] for i, group in enumerate(optimizer.param_groups)}
             if context.session_deadline_at is not None and epoch_started >= context.session_deadline_at:
                 if global_step == 0:
                     raise RuntimeError("The session deadline expired before the first epoch. Increase the session budget.")
@@ -423,8 +425,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                    "validation_wer_verified": validation.get("verified_word_error_rate"),
                    "validation_verified_clips": validation.get("verified_clips"),
                    "validation_wer_by_signer": json.dumps(validation["word_error_rate_by_signer"]) if validate_now else None,
-                   "learning_rate": max(group["lr"] for group in optimizer.param_groups),
-                   "learning_rates": json.dumps({group.get("name", str(i)): group["lr"] for i, group in enumerate(optimizer.param_groups)}),
+                   "learning_rate": max(rates_used.values()),
+                   "learning_rates": json.dumps(rates_used),
                    "epoch_duration_seconds": round(time.time() - epoch_started, 2),
                    "peak_gpu_memory": int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None,
                    "best_checkpoint_updated": better}
@@ -448,9 +450,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 with averaged_weights(context.model, average):
                     save_checkpoint(checkpoints / "best.pt", context.model, dict(metadata, checkpoint_kind="best", **weights), **arguments)
             if configuration["checkpointing"]["save_last"]:
-                save_checkpoint(checkpoints / "last.pt", context.model, dict(metadata, checkpoint_kind="last", model_weights="raw"), **arguments)
-                if average is not None:
-                    average.save(checkpoints / "last_weight_average.pt")
+                save_checkpoint(checkpoints / "last.pt", context.model, dict(metadata, checkpoint_kind="last", model_weights="raw"), **arguments,
+                                weight_average_state=average.state_dict() if average is not None else None)
             every = configuration["checkpointing"]["save_every_n_epochs"]
             if every and epoch % every == 0:
                 with averaged_weights(context.model, average):
@@ -483,6 +484,22 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                "best_checkpoint": str(checkpoints / "best.pt"), "last_checkpoint": str(checkpoints / "last.pt")}
     write_training_plots(context.output_folder)
     return summary
+
+
+def restore_weight_average(average, resume: dict) -> None:
+    """Resume the average only from the raw last.pt of the same run: same file, same optimizer step count."""
+    kind = resume["metadata"].get("checkpoint_kind")
+    state = resume.get("weight_average_state_dict")
+    if kind != "last" or resume["metadata"].get("model_weights") != "raw":
+        raise RuntimeError(f"resume with weight averaging needs last.pt (raw weights); this is a {kind!r} checkpoint "
+                           "holding averaged weights. Use it for scoring only, or start fresh.")
+    if state is None:
+        raise RuntimeError("last.pt has no weight average (it was trained without training.weight_averaging). "
+                           "Resume with weight_averaging none, or start fresh.")
+    if int(state["updates"]) != int(resume["global_step"]):
+        raise RuntimeError(f"the saved weight average has {state['updates']} updates but last.pt is at optimizer step "
+                           f"{resume['global_step']}: they come from different runs. Start fresh.")
+    average.load_state_dict(state)
 
 
 def write_sealed_test_epoch(context: TrainingContext, epoch: int, autocast_dtype, validation_wer: float, bank) -> None:

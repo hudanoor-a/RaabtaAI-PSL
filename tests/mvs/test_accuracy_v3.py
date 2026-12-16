@@ -256,6 +256,21 @@ def test_new_augmentations_off_by_default_keep_older_random_streams():
     assert first[1] == second[1] and np.array_equal(first[0].positions, second[0].positions)
 
 
+def test_new_augmentations_switched_on_leave_every_older_transform_unchanged():
+    sequence = make_sequence(frames=60)
+    v2 = dict(DEFAULT_AUGMENTATION, temporal_speed={"probability": 0.5, "minimum": 0.6, "maximum": 1.6, "distribution": "log_uniform"},
+              hand_segment_dropout=dict(DEFAULT_AUGMENTATION["hand_segment_dropout"], probability=0.5))
+    v3 = dict(v2, arm_position_shift=dict(DEFAULT_AUGMENTATION["arm_position_shift"], probability=1.0),
+              low_framing=dict(DEFAULT_AUGMENTATION["low_framing"], probability=1.0))
+    new = {"arm_position_shift", "low_framing_arm", "low_framing_edge"}
+    for clip in range(40):
+        old, old_applied = augment_sequence(sequence, v2, create_augmentation_generator(1, 0, clip), PARTS, 1, SELECTION.bone_edges)
+        both, both_applied = augment_sequence(sequence, v3, create_augmentation_generator(1, 0, clip), PARTS, 1, SELECTION.bone_edges)
+        assert [name for name in both_applied if name not in new] == old_applied and both.frame_count == old.frame_count
+        torso = [0, 11, 12, 23, 24]
+        assert np.array_equal(both.positions[:, torso][both.joint_mask[:, torso]], old.positions[:, torso][both.joint_mask[:, torso]])
+
+
 # ---- 5. weight averaging and cosine schedule --------------------------------------------------------------------
 
 def test_exponential_moving_average_tracks_swaps_in_and_restores():
@@ -278,32 +293,34 @@ def test_exponential_moving_average_tracks_swaps_in_and_restores():
     assert copy.updates == 1 and copy.decay == 0.5 and torch.equal(copy.shadow["weight"], average.shadow["weight"])
 
 
-def test_cosine_with_warmup_rises_then_decays_to_the_minimum():
-    factors = [compute_cosine_with_warmup_factor(epoch, 10, 2, 0.01) for epoch in range(12)]
-    assert factors[0] == 0.5 and factors[1] == 1.0 and factors[2] == 1.0
-    assert all(a > b for a, b in zip(factors[2:10], factors[3:10])) and math.isclose(factors[10], 0.01) and math.isclose(factors[11], 0.01)
+def test_cosine_with_warmup_peaks_at_the_last_warmup_epoch_and_ends_at_the_minimum():
+    factors = [compute_cosine_with_warmup_factor(epoch, 30, 5, 0.01) for epoch in range(30)]
+    assert factors[:5] == [0.2, 0.4, 0.6, 0.8, 1.0]                      # epochs 1-5 warm up; epoch 5 runs at the full rate
+    assert factors[5] < 1.0 and all(a > b for a, b in zip(factors[4:], factors[5:]))
+    assert math.isclose(factors[29], 0.01)                               # epoch 30 (the last) runs at the minimum
+    assert math.isclose(compute_cosine_with_warmup_factor(0, 10, 0, 0.0), 1.0) and math.isclose(compute_cosine_with_warmup_factor(9, 10, 0, 0.0), 0.0)
     parameter = torch.nn.Parameter(torch.zeros(1))
     optimizer = torch.optim.AdamW([parameter], lr=0.1)
     scheduler = build_cosine_with_warmup_scheduler(optimizer, 10, 2, 0.001)
-    seen = []
+    used = []
     for _ in range(10):
-        seen.append(optimizer.param_groups[0]["lr"])
+        used.append(optimizer.param_groups[0]["lr"])
         optimizer.step()
         step_scheduler(scheduler, None)                     # epoch schedules step every epoch, validated or not
-    assert math.isclose(seen[0], 0.05) and math.isclose(seen[1], 0.1) and math.isclose(optimizer.param_groups[0]["lr"], 0.001)
+    assert math.isclose(used[0], 0.05) and math.isclose(used[1], 0.1) and used[2] < 0.1 and math.isclose(used[9], 0.001)
     plateau = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=0)
     step_scheduler(plateau, None)
     assert plateau.last_epoch == 0
 
 
-def test_run_training_evaluates_and_saves_the_averaged_weights(tmp_path):
+def train_tiny(folder, epochs, phase_epochs, extra=(), resume=None):
+    """run_training on 3 synthetic batches of 2 clips (CPU, seconds)."""
     from raabta_mvs.checkpointing import load_checkpoint
     from raabta_mvs.training import TrainingContext, TrainingPhase, run_training
     from raabta_mvs.vocabulary import GlossVocabulary
 
     configuration = load_training_configuration(None, ["training.weight_averaging=exponential_moving_average", "training.weight_averaging_decay=0.9",
-                                                       "training.scheduler=cosine_with_warmup", "training.warmup_epochs=1",
-                                                       "training.maximum_epochs=3", "checkpointing.save_every_n_epochs=0"])
+                                                       f"training.maximum_epochs={epochs}", "checkpointing.save_every_n_epochs=0", *extra])
     vocabulary = GlossVocabulary("psl", ("a", "b", "c"))
     generator = torch.Generator().manual_seed(0)
 
@@ -322,22 +339,56 @@ def test_run_training_evaluates_and_saves_the_averaged_weights(tmp_path):
     torch.manual_seed(0)
     model = RaabtaMVS(6, vocabulary.size_including_blank, {"projection_dimension": 8, "temporal_channels": 8, "lstm_hidden_dimension": 4,
                                                              "temporal_strides": [1, 1]})
-    context = TrainingContext(model, batches, Epochs(), Epochs(), batches[:2], None, vocabulary, None, configuration, tmp_path,
+    checkpoint = load_checkpoint(resume) if resume else None
+    if checkpoint is not None:
+        model.load_state_dict(checkpoint["model_state_dict"])
+    context = TrainingContext(model, batches, Epochs(), Epochs(), batches[:2], None, vocabulary, None, configuration, Path(folder),
                               torch.device("cpu"), {})
-    phase = TrainingPhase("train", 3, 0.01, 0.01, 0.0, 1.0, 4, None)
-    summary = run_training(context, [phase])
+    summary = run_training(context, [TrainingPhase("train", phase_epochs, 0.01, 0.01, 0.0, 1.0, 4, None)], checkpoint)
+    return context, summary
+
+
+def test_run_training_evaluates_and_saves_the_averaged_weights(tmp_path):
+    from raabta_mvs.checkpointing import load_checkpoint
+    context, summary = train_tiny(tmp_path, 3, 3, ["training.scheduler=cosine_with_warmup", "training.warmup_epochs=1"])
     assert summary["epochs_run"] == 3 and context.weight_average.updates == 9
-    rates = [row["learning_rate"] for row in context.history]
-    assert math.isclose(rates[0], 0.01) and rates[1] < rates[0] and rates[2] < rates[1]
+    rates = [row["learning_rate"] for row in context.history]           # the rate each epoch trained with
+    assert math.isclose(rates[0], 0.01) and rates[1] < rates[0] and math.isclose(rates[2], 1e-6)
     last = load_checkpoint(tmp_path / "checkpoints" / "last.pt")
-    for name, value in model.state_dict().items():             # the raw weights are back in the model and in last.pt
+    for name, value in context.model.state_dict().items():             # the raw weights are back in the model and in last.pt
         torch.testing.assert_close(last["model_state_dict"][name], value)
-    assert last["metadata"]["model_weights"] == "raw" and (tmp_path / "checkpoints" / "last_weight_average.pt").is_file()
+    assert last["metadata"]["model_weights"] == "raw" and last["weight_average_state_dict"]["updates"] == 9 == last["global_step"]
+    for name, value in context.weight_average.shadow.items():
+        torch.testing.assert_close(last["weight_average_state_dict"]["shadow"][name], value)
     best = load_checkpoint(tmp_path / "checkpoints" / "best.pt")
     assert best["metadata"]["model_weights"] == "exponential_moving_average"
     if best["epoch"] == 3:
         for name, value in context.weight_average.shadow.items():
             torch.testing.assert_close(best["model_state_dict"][name], value)
+
+
+def test_a_resume_restores_the_average_from_last_pt_and_refuses_anything_else(tmp_path):
+    import shutil
+    from raabta_mvs.checkpointing import load_checkpoint
+    from raabta_mvs.training import restore_weight_average
+    whole, _ = train_tiny(tmp_path / "whole", 3, 3)
+    train_tiny(tmp_path / "split", 2, 2)
+    shutil.copy(tmp_path / "split" / "checkpoints" / "best.pt", tmp_path / "best_of_split.pt")
+    resumed, _ = train_tiny(tmp_path / "split", 3, 3, resume=tmp_path / "split" / "checkpoints" / "last.pt")
+    assert resumed.weight_average.updates == whole.weight_average.updates == 9
+    for name, value in whole.weight_average.shadow.items():              # same average as one uninterrupted run
+        torch.testing.assert_close(resumed.weight_average.shadow[name], value)
+    for name, value in whole.model.state_dict().items():
+        torch.testing.assert_close(resumed.model.state_dict()[name], value)
+    average = ExponentialMovingAverage(resumed.model, 0.9)
+    with pytest.raises(RuntimeError, match="scoring only"):
+        restore_weight_average(average, load_checkpoint(tmp_path / "best_of_split.pt"))
+    last = load_checkpoint(tmp_path / "split" / "checkpoints" / "last.pt")
+    with pytest.raises(RuntimeError, match="different runs"):
+        restore_weight_average(average, dict(last, global_step=last["global_step"] + 3))
+    last.pop("weight_average_state_dict")
+    with pytest.raises(RuntimeError, match="has no weight average"):
+        restore_weight_average(average, last)
 
 
 # ---- 6. configs -------------------------------------------------------------------------------------------------
@@ -352,15 +403,17 @@ def flatten(values, prefix=""):
     return flat
 
 
-ABLATIONS = {
-    "a1_part_tokens": {"model.graph_readout", "model.part_dropout"},
-    "a2_hand_shape": {"data.feature_schema", "model.hand_shape_branch"},
-    "a3_position_framing": {f"augmentation.{name}.probability" for name in ("arm_position_shift", "low_framing")}
-                           | {"augmentation.low_framing.left_share", "augmentation.low_framing.whole_clip_probability",
-                              "augmentation.low_framing.maximum_segments"},
-    "a4_hand_centering": {"data.feature_schema"},
-    "a5_weight_average": {"training.weight_averaging"},
-    "a6_cosine_schedule": {"training.scheduler", "training.warmup_epochs"},
+ABLATIONS = {   # row: (parent row, settings that differ from the parent)
+    "a1_part_tokens": ("a0_baseline", {"model.graph_readout"}),
+    "a1b_part_dropout": ("a1_part_tokens", {"model.part_dropout"}),
+    "a2_hand_shape": ("a0_baseline", {"data.feature_schema", "model.hand_shape_branch"}),
+    "a3_position_shift": ("a0_baseline", {"augmentation.arm_position_shift.probability"}),
+    # one transform; its own inactive parameters are also set (left share, whole-clip chance, segments)
+    "a3b_low_framing": ("a0_baseline", {"augmentation.low_framing.probability", "augmentation.low_framing.left_share",
+                                        "augmentation.low_framing.whole_clip_probability", "augmentation.low_framing.maximum_segments"}),
+    "a4_hand_centering": ("a0_baseline", {"data.feature_schema"}),
+    "a5_weight_average": ("a0_baseline", {"training.weight_averaging"}),
+    "a6_cosine_schedule": ("a0_baseline", {"training.scheduler", "training.warmup_epochs"}),
 }
 
 
@@ -369,13 +422,24 @@ def test_v3_and_ablation_configs_load_and_each_ablation_changes_one_thing():
     baseline = flatten(load_training_configuration(REPOSITORY / "configs" / "v3_ablations" / "mvs_v3_a0_baseline.yaml"))
     assert {key for key in v2 if v2[key] != baseline[key]} == {"training.maximum_epochs", "training.early_stopping_patience"}
     assert baseline["training.maximum_epochs"] == 150
-    for name, expected in ABLATIONS.items():
-        row = flatten(load_training_configuration(REPOSITORY / "configs" / "v3_ablations" / f"mvs_v3_{name}.yaml"))
-        assert {key for key in baseline if baseline[key] != row[key]} == expected, name
+    rows = {name: flatten(load_training_configuration(REPOSITORY / "configs" / "v3_ablations" / f"mvs_v3_{name}.yaml"))
+            for name in ["a0_baseline", *ABLATIONS]}
+    assert sorted(path.stem for path in (REPOSITORY / "configs" / "v3_ablations").glob("*.yaml")) == sorted(f"mvs_v3_{name}" for name in rows)
+    for name, (parent, expected) in ABLATIONS.items():
+        assert {key for key in rows[parent] if rows[parent][key] != rows[name][key]} == expected, name
     v3 = flatten(load_training_configuration(REPOSITORY / "configs" / "mvs_training_folds_v3.yaml"))
     changed = {key for key in baseline if baseline[key] != v3[key]}
-    assert changed == set().union(*(ABLATIONS[name] for name in ABLATIONS if name != "a4_hand_centering"))
+    assert changed == set().union(*(ABLATIONS[name][1] for name in ABLATIONS if name != "a4_hand_centering"))
     assert v3["data.feature_schema"] == "mvs_core_hand_shape" and v3["model.graph_readout"] == "part_concat"
     schema = build_feature_schema(v3["data.feature_schema"]).describe()
     model_configuration = {key.split(".", 1)[1]: value for key, value in v3.items() if key.startswith("model.")}
     RaabtaMVS(schema["dimension"], 10, model_configuration, schema)      # the v3 model builds from its config
+
+
+def test_device_batches_refuse_v3_feature_schemas():
+    import types
+    from raabta_mvs.device_batches import DeviceBatches
+    for preset in ("mvs_core_centered", "mvs_core_hand_shape", "mvs_core_hand_shape_centered"):
+        stand_in = types.SimpleNamespace(schema=build_feature_schema(preset), augmentation=None)
+        with pytest.raises(ValueError, match="device_batches requires"):
+            DeviceBatches(stand_in, None, torch.device("cpu"))

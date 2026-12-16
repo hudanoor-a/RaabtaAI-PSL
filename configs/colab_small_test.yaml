@@ -18,11 +18,11 @@ scoring_reserve_minutes: 3
 fixed_overrides:
   training.maximum_epochs: 30
   training.scheduler: cosine_with_warmup
-  training.warmup_epochs: 2
+  training.warmup_epochs: 5
   training.weight_averaging: exponential_moving_average
   training.weight_averaging_decay: 0.999
   training.early_stopping_patience: 1000    # no early stop: every run is a complete 30-epoch training
-  training.validation_every_n_epochs: 10    # curve points at 10, 20, 30 (EMA weights); the last one is always run
+  training.validation_every_n_epochs: 30    # one validation pass, at epoch 30 (EMA weights); no best-epoch pick
   training.sealed_test_monitoring: false
   training.sentence_accuracy_every_n_epochs: 0
   training.session_deadline_minutes: null
@@ -31,31 +31,18 @@ fixed_overrides:
   data.preload_prepared_sequences: true
   data.persistent_workers: true
 
-# Recipes. `config` is the full training config, `overrides` change it (key: value, value as YAML).
+# Recipes, in the order of .helm-research/review-v3-astra.md section 5 (2 seeds each, both mini sets; report signers 1
+# and 8 separately; decide on the EMA weights of the last epoch). `config` is a full training config, `overrides` change
+# it (key: value, value as YAML). Each ablation row changes one thing against a0 (a1b against a1).
 variants:
-  s1_baseline:
-    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
-    overrides: {}
-  s2_parts_hands:
-    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
-    overrides:
-      data.feature_schema: mvs_core_hand_shape
-      model.graph_readout: part_concat
-      model.part_dropout: 0.1
-      model.hand_shape_branch: true
-  s3_parts_hands_framing:
-    config: configs/v3_ablations/mvs_v3_a0_baseline.yaml
-    overrides:
-      data.feature_schema: mvs_core_hand_shape
-      model.graph_readout: part_concat
-      model.part_dropout: 0.1
-      model.hand_shape_branch: true
-      augmentation.arm_position_shift: {probability: 0.5, vertical_maximum: 0.2, horizontal_maximum: 0.1, scale_minimum: 0.85, scale_maximum: 1.15}
-      augmentation.low_framing: {probability: 0.25, arm_drop_share: 0.5, left_share: 0.75, whole_clip_probability: 0.3, maximum_segments: 3,
-                                 maximum_segment_fraction: 0.8, bottom_edge_minimum: 0.8, bottom_edge_maximum: 1.8}
-  framing_only:
-    config: configs/v3_ablations/mvs_v3_a3_position_framing.yaml
-    overrides: {}
-  v3_all:
-    config: configs/mvs_training_folds_v3.yaml
-    overrides: {}
+  a0_baseline: {config: configs/v3_ablations/mvs_v3_a0_baseline.yaml, overrides: {}}
+  a2_hand_shape: {config: configs/v3_ablations/mvs_v3_a2_hand_shape.yaml, overrides: {}}
+  a1_part_tokens: {config: configs/v3_ablations/mvs_v3_a1_part_tokens.yaml, overrides: {}}
+  a1b_part_dropout: {config: configs/v3_ablations/mvs_v3_a1b_part_dropout.yaml, overrides: {}}
+  a1_a2_parts_and_hand_shape:       # review step 4: both, part dropout still zero
+    config: configs/v3_ablations/mvs_v3_a2_hand_shape.yaml
+    overrides: {model.graph_readout: part_concat}
+  a4_hand_centering: {config: configs/v3_ablations/mvs_v3_a4_hand_centering.yaml, overrides: {}}
+  a3_position_shift: {config: configs/v3_ablations/mvs_v3_a3_position_shift.yaml, overrides: {}}
+  a3b_low_framing: {config: configs/v3_ablations/mvs_v3_a3b_low_framing.yaml, overrides: {}}
+  v3_all: {config: configs/mvs_training_folds_v3.yaml, overrides: {}}

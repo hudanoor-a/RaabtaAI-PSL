@@ -315,17 +315,6 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
             part_mask[start:start + length, 1 + slot] = False
             hand_source[start:start + length, slot] = 0
         applied.append("hand_segment_dropout")
-    arms = settings.get("arm_position_shift") or {}
-    if arms.get("probability", 0) > 0 and generator.random() < arms["probability"]:
-        shift = np.array([generator.uniform(-1, 1) * arms["horizontal_maximum"], generator.uniform(-1, 1) * arms["vertical_maximum"]])
-        scales = tuple(float(generator.uniform(arms["scale_minimum"], arms["scale_maximum"])) for _ in range(2))
-        positions = shift_arm_positions(positions, joint_mask, part_of_joint, shift, scales)
-        applied.append("arm_position_shift")
-    framing = settings.get("low_framing") or {}
-    if framing.get("probability", 0) > 0 and generator.random() < framing["probability"]:
-        variant = apply_low_framing(positions, joint_mask, part_mask, hand_source, part_of_joint, framing, generator)
-        if variant:
-            applied.append(variant)
     positions[~joint_mask] = 0.0
     indices = np.arange(sequence.frame_count)
     speed = settings["temporal_speed"]
@@ -342,9 +331,24 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
         if new_length >= max(minimum_frames, 1):
             indices = np.clip(np.round(np.linspace(0, sequence.frame_count - 1, new_length)).astype(int), 0, sequence.frame_count - 1)
             applied.append("temporal_speed")
+    positions, joint_mask, part_mask, hand_source = positions[indices], joint_mask[indices], part_mask[indices], hand_source[indices]
+    # The v3 transforms draw their random numbers after every older transform, so turning them on never changes which
+    # older transforms run on a clip or with which values (a0 and a3 rows see the same speed changes and dropouts).
+    arms = settings.get("arm_position_shift") or {}
+    if arms.get("probability", 0) > 0 and generator.random() < arms["probability"]:
+        shift = np.array([generator.uniform(-1, 1) * arms["horizontal_maximum"], generator.uniform(-1, 1) * arms["vertical_maximum"]])
+        scales = tuple(float(generator.uniform(arms["scale_minimum"], arms["scale_maximum"])) for _ in range(2))
+        positions = shift_arm_positions(positions, joint_mask, part_of_joint, shift, scales)
+        applied.append("arm_position_shift")
+    framing = settings.get("low_framing") or {}
+    if framing.get("probability", 0) > 0 and generator.random() < framing["probability"]:
+        variant = apply_low_framing(positions, joint_mask, part_mask, hand_source, part_of_joint, framing, generator)
+        if variant:
+            applied.append(variant)
+    positions[~joint_mask] = 0.0
     times = sequence.frame_times_in_seconds
-    augmented = NormalizedSequence(positions[indices].astype(np.float32), joint_mask[indices], sequence.observed_joint_mask[indices],
-                                   part_mask[indices], hand_source[indices], None if times is None or "temporal_speed" in applied else times[indices],
+    augmented = NormalizedSequence(positions.astype(np.float32), joint_mask, sequence.observed_joint_mask[indices],
+                                   part_mask, hand_source, None if times is None or "temporal_speed" in applied else times[indices],
                                    sequence.source_frame_indices[indices], sequence.normalization_reliable, sequence.joint_selection,
                                    list(sequence.notes))
     return augmented, applied

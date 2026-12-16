@@ -30,7 +30,9 @@ class StandInStore:
 
 def build_dataset(lengths):
     entries = [{"clip_id": str(i), "signer_id": 1, "sentence_id": "1", "prepared_frames": n} for i, n in enumerate(lengths)]
-    always = {key: (dict(value, probability=1.0) if isinstance(value, dict) and "probability" in value else value)
+    # every transform the device path covers; the v3 arm shift and low framing are refused there and stay off
+    always = {key: (dict(value, probability=1.0) if isinstance(value, dict) and "probability" in value
+                    and key not in ("arm_position_shift", "low_framing") else value)
               for key, value in DEFAULT_AUGMENTATION.items()}
     return MVSDataset(entries, StandInStore(lengths), build_feature_schema("mvs_core"), None, None, always, seed=7)
 
