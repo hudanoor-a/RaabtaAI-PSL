@@ -80,7 +80,7 @@ training:
   adam_epsilon: 0.00000001
   gradient_clip_norm: 1.0
   gradient_accumulation_steps: 1       # memory-constrained: batch_size 8 + accumulation 2
-  mixed_precision: auto                # bf16 where supported, else fp16 with gradient scaling, fp32 on CPU
+  mixed_precision: auto                # native bf16 where available, else fp16 with gradient scaling, fp32 on CPU
   scheduler: reduce_on_plateau
   scheduler_factor: 0.5
   scheduler_patience: 4

@@ -18,7 +18,7 @@ more than 2 % infeasible stops the run with remedies (`model.temporal_strides=[1
 
 batch 16, AdamW lr 3e-4, weight decay 1e-4, betas (0.9, 0.999), eps 1e-8, gradient clip 1.0, ReduceLROnPlateau on
 validation WER (factor 0.5, patience 4, min lr 1e-6), early stopping patience 12 (min delta 0.001), 80 epochs max,
-mixed precision auto (BF16 if supported, else FP16 + scaler, FP32 on CPU), seed 20261125, deterministic algorithms
+mixed precision auto (BF16 on CUDA capability 8.0 or later, else FP16 + scaler, FP32 on CPU), seed 20261125, deterministic algorithms
 (CUDA CTC has no deterministic kernel: warned). Checkpoint choice: lowest validation WER, ties by validation CTC loss.
 
 ## Training modes and order
