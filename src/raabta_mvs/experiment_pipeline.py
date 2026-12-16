@@ -104,7 +104,8 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
         partitions = {name: values[:int(data["clip_limit_per_partition"])] for name, values in partitions.items()}
     schema = build_feature_schema(data["feature_schema"])
     store = PreparedSequenceStore(dict(configuration["preprocessing"], joint_selection=schema.joint_selection,
-                                       coordinate_dimensions=schema.coordinate_dimensions), data["cache_folder"], schema.use_recovered_hands)
+                                       coordinate_dimensions=schema.coordinate_dimensions), data["cache_folder"], schema.use_recovered_hands,
+                                  preload_cache=data["preload_cache"])
     reasons: dict = {name: Counter() for name in partitions}
     ready: dict = {name: [] for name in partitions}
     time_bases = Counter()
@@ -169,9 +170,14 @@ def check_ctc_feasibility(entries: list[dict], vocabulary: GlossVocabulary, mini
 
 def build_data_loader(dataset: MVSDataset, batch_size: int, shuffle: bool, configuration: dict, device: torch.device):
     data = configuration["data"]
+    persistent = data["num_workers"] > 0 and data["persistent_workers"]
+    # Keep worker startup draws separate from model dropout on resume.
+    generator = torch.Generator().manual_seed(configuration["experiment"]["seed"]) if persistent else None
     sampler = LengthBucketBatchSampler(dataset.lengths(), batch_size, shuffle, configuration["experiment"]["seed"],
-                                       data["bucket_size_multiplier"], data["length_bucketing"])
+                                       data["bucket_size_multiplier"], data["length_bucketing"], include_epoch=persistent)
     loader = torch.utils.data.DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_batch, num_workers=data["num_workers"],
+                                         generator=generator, persistent_workers=persistent,
+                                         prefetch_factor=data["prefetch_factor"] if data["num_workers"] else None,
                                          pin_memory=bool(data["pin_memory"] and device.type == "cuda"))
     return loader, sampler
 
