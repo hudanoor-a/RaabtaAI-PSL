@@ -23,6 +23,20 @@ Optional transforms (off unless configured, so older configurations give the sam
                                   segments of one hand, each up to maximum_segment_fraction of the clip; with
                                   whole_clip_probability one hand is removed for the whole clip. Optional left_hand_share:
                                   chance that the dropped hand is the left one (default: even odds).
+  arm_position_shift              where the signer holds the hands (signer 1 holds them about 0.15 shoulder widths
+                                  higher): one random vertical and horizontal shift for both arms (shoulder widths) and
+                                  one scale of each arm about its own shoulder. Elbows move half the shift. The hand and
+                                  the body hand points follow the wrist rigidly, so finger shape is unchanged.
+  low_framing                     the camera faults of signers 7, 8, 9 (framed low; the tracker loses the whole left
+                                  arm). With arm_drop_share: one whole arm (elbow, wrist, body hand points and the hand)
+                                  is removed, for the whole clip (whole_clip_probability) or for 1 to maximum_segments
+                                  stretches of up to maximum_segment_fraction of the clip; left_share = chance it is
+                                  the left arm. Otherwise: a random bottom edge bottom_edge_minimum..maximum shoulder
+                                  widths below the shoulder line; every body point below it is removed, and a hand is
+                                  removed in each frame where its wrist is below it. The default edge range (0.8 to 1.8)
+                                  is an ESTIMATE: shoulder width is 0.40 of the frame width and signers 7, 8, 9 have the
+                                  shoulders at 56-66% of the frame height, which puts the frame bottom about 1.4 to 2
+                                  shoulder widths below the shoulders if the video is portrait (not measured).
 """
 
 from __future__ import annotations
@@ -44,8 +58,14 @@ DEFAULT_AUGMENTATION = {
     "bone_length_jitter": {"probability": 0.0, "part_scale_maximum": 0.12, "per_bone_standard_deviation": 0.03},
     "hand_segment_dropout": {"probability": 0.0, "maximum_segments": 2, "maximum_segment_fraction": 0.4, "whole_clip_probability": 0.1,
                              "left_hand_share": None},
+    "arm_position_shift": {"probability": 0.0, "vertical_maximum": 0.2, "horizontal_maximum": 0.1, "scale_minimum": 0.85,
+                           "scale_maximum": 1.15},
+    "low_framing": {"probability": 0.0, "arm_drop_share": 0.5, "left_share": 0.5, "whole_clip_probability": 0.5, "maximum_segments": 2,
+                    "maximum_segment_fraction": 0.8, "bottom_edge_minimum": 0.8, "bottom_edge_maximum": 1.8},
 }
 BODY_LEFT_SHOULDER, BODY_RIGHT_SHOULDER, BODY_LEFT_WRIST, BODY_RIGHT_WRIST, BODY_NOSE = 11, 12, 15, 16, 0
+# Per side (left, right): shoulder, elbow, wrist, and the body hand points (pinky, index, thumb) as pose landmarks.
+ARM_LANDMARKS = ((11, 13, 15, (17, 19, 21)), (12, 14, 16, (18, 20, 22)))
 TORSO_BODY_LANDMARKS = {11, 12, 23, 24}
 
 
@@ -141,6 +161,90 @@ def jitter_bone_lengths(positions: np.ndarray, joint_mask: np.ndarray, tree, fac
     return result
 
 
+def arm_joint_positions(part_of_joint: np.ndarray, side: int) -> dict | None:
+    """Joint positions of one arm in a compact schema (body = pose landmarks 0..26 in order), or None without a body."""
+    body = np.flatnonzero(part_of_joint == 0)
+    shoulder, elbow, wrist, points = ARM_LANDMARKS[side]
+    if len(body) <= max(points):
+        return None
+    return {"shoulder": int(body[shoulder]), "elbow": int(body[elbow]), "wrist": int(body[wrist]),
+            "points": [int(body[point]) for point in points], "hand": np.flatnonzero(part_of_joint == 1 + side)}
+
+
+def shift_arm_positions(positions: np.ndarray, joint_mask: np.ndarray, part_of_joint: np.ndarray, shift: np.ndarray,
+                        scales: tuple[float, float]) -> np.ndarray:
+    """Move both arms: wrist' = shoulder + scale * (wrist - shoulder) + shift, elbow the same with half the shift; the body
+    hand points and the hand follow the wrist displacement (rigid, so the hand shape is kept). Missing joints stay put."""
+    result = positions.copy()
+    for side in (0, 1):
+        arm = arm_joint_positions(part_of_joint, side)
+        if arm is None:
+            continue
+        shoulder = positions[:, arm["shoulder"], :2]
+        shoulder_ok = joint_mask[:, arm["shoulder"]]
+        # without a shoulder in a frame, scale about the clip-mean shoulder (or the body origin)
+        anchor = np.where(shoulder_ok[:, None], shoulder, shoulder[shoulder_ok].mean(axis=0) if shoulder_ok.any() else 0.0)
+        def move(joint: int, share: float) -> np.ndarray:
+            return anchor + scales[side] * (positions[:, joint, :2] - anchor) + share * shift
+
+        for joint, share in ((arm["elbow"], 0.5), (arm["wrist"], 1.0)):
+            result[:, joint, :2] = np.where(joint_mask[:, joint, None], move(joint, share), positions[:, joint, :2])
+        # displacement of the wrist: the body wrist, else the hand's own wrist, else the plain shift
+        displacement = np.broadcast_to(shift, positions[:, 0, :2].shape)
+        if arm["hand"].size:
+            hand_wrist = int(arm["hand"][0])
+            displacement = np.where(joint_mask[:, hand_wrist, None], move(hand_wrist, 1.0) - positions[:, hand_wrist, :2], displacement)
+        displacement = np.where(joint_mask[:, arm["wrist"], None], result[:, arm["wrist"], :2] - positions[:, arm["wrist"], :2], displacement)
+        for joint in list(arm["points"]) + [int(j) for j in arm["hand"]]:
+            result[:, joint, :2] = np.where(joint_mask[:, joint, None], positions[:, joint, :2] + displacement, positions[:, joint, :2])
+    return result
+
+
+def draw_spans(generator: np.random.Generator, frames: int, whole_clip_probability: float, maximum_segments: int,
+               maximum_segment_fraction: float) -> list[tuple[int, int]]:
+    """(start, length) stretches: the whole clip, or 1..maximum_segments stretches of up to the given fraction."""
+    if generator.random() < whole_clip_probability:
+        return [(0, frames)]
+    longest = max(1, int(maximum_segment_fraction * frames))
+    spans = []
+    for _ in range(int(generator.integers(1, maximum_segments + 1))):
+        length = int(generator.integers(1, longest + 1))
+        spans.append((int(generator.integers(0, max(1, frames - length + 1))), length))
+    return spans
+
+
+def apply_low_framing(positions: np.ndarray, joint_mask: np.ndarray, part_mask: np.ndarray, hand_source: np.ndarray,
+                      part_of_joint: np.ndarray, settings: dict, generator: np.random.Generator) -> str | None:
+    """In place on the masks. Returns the applied variant (low_framing_arm or low_framing_edge) or None."""
+    frames = joint_mask.shape[0]
+    if generator.random() < settings["arm_drop_share"]:
+        side = 0 if generator.random() < settings["left_share"] else 1
+        arm = arm_joint_positions(part_of_joint, side)
+        if arm is None:
+            return None
+        joints = [arm["elbow"], arm["wrist"], *arm["points"], *[int(j) for j in arm["hand"]]]
+        for start, length in draw_spans(generator, frames, settings["whole_clip_probability"], settings["maximum_segments"],
+                                        settings["maximum_segment_fraction"]):
+            joint_mask[start:start + length][:, joints] = False
+            part_mask[start:start + length, 1 + side] = False
+            hand_source[start:start + length, side] = 0
+        return "low_framing_arm"
+    edge = generator.uniform(settings["bottom_edge_minimum"], settings["bottom_edge_maximum"])   # y grows downwards
+    body = part_of_joint == 0
+    below = joint_mask & (positions[:, :, 1] > edge)
+    joint_mask[below & body[None, :]] = False
+    for side in (0, 1):
+        hand = part_of_joint == 1 + side
+        if not hand.any():
+            continue
+        lost = below[:, int(np.flatnonzero(hand)[0])]   # the hand tracker loses a hand whose wrist leaves the frame
+        joint_mask[np.ix_(lost, hand)] = False
+        part_mask[lost, 1 + side] = False
+        hand_source[lost, side] = 0
+    part_mask[:, 0] &= joint_mask[:, body].any(axis=1)
+    return "low_framing_edge"
+
+
 def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np.random.Generator, part_of_joint: np.ndarray,
                      minimum_frames: int, bone_edges=None) -> tuple[NormalizedSequence, list[str]]:
     """A NEW augmented sequence (the input is not modified) and the list of applied transforms.
@@ -211,6 +315,17 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
             part_mask[start:start + length, 1 + slot] = False
             hand_source[start:start + length, slot] = 0
         applied.append("hand_segment_dropout")
+    arms = settings.get("arm_position_shift") or {}
+    if arms.get("probability", 0) > 0 and generator.random() < arms["probability"]:
+        shift = np.array([generator.uniform(-1, 1) * arms["horizontal_maximum"], generator.uniform(-1, 1) * arms["vertical_maximum"]])
+        scales = tuple(float(generator.uniform(arms["scale_minimum"], arms["scale_maximum"])) for _ in range(2))
+        positions = shift_arm_positions(positions, joint_mask, part_of_joint, shift, scales)
+        applied.append("arm_position_shift")
+    framing = settings.get("low_framing") or {}
+    if framing.get("probability", 0) > 0 and generator.random() < framing["probability"]:
+        variant = apply_low_framing(positions, joint_mask, part_mask, hand_source, part_of_joint, framing, generator)
+        if variant:
+            applied.append(variant)
     positions[~joint_mask] = 0.0
     indices = np.arange(sequence.frame_count)
     speed = settings["temporal_speed"]
