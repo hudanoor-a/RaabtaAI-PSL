@@ -99,10 +99,16 @@ def test_packed_augmentation_matches_numpy(device, preset):
 
     lengths = [2, 8, 20, 45, 60, 72, 79]
     dataset = build_dataset(lengths, preset)
-    for seq in dataset.store.sequences.values():
+    left, right = dataset.schema.hand_positions()
+    for number, seq in enumerate(dataset.store.sequences.values()):
         seq.joint_mask[::2, 15] = False
         seq.joint_mask[::3, 27:48] = False
         seq.part_mask[::3, 1] = False
+        seq.joint_mask[::5, right[number % 21]] = False        # one missing finger joint hides that frame's right-hand shape
+        if number == 3:
+            seq.joint_mask[:, left[7]] = False                  # a hand never complete: no shape for the whole clip
+        if number == 4:
+            seq.positions[:, right, :] = seq.positions[:, right[:1], :]   # palm length 0: no shape for the whole clip
     fold = load_training_configuration("configs/mvs_training_folds.yaml")
     dataset.standardizer = fit_standardizer(dataset.entries, dataset.store, dataset.schema, fold["standardization"])
     sampler = LengthBucketBatchSampler(lengths, 3, True, seed=3)
