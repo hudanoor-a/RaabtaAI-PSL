@@ -35,7 +35,8 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
     "model": copy.deepcopy(DEFAULT_MODEL_CONFIGURATION),
     "ctc": {"blank_index": 0, "reduction": "mean", "zero_infinity": True},
-    "training": {"sentence_accuracy_every_n_epochs": 1, "maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
+    "training": {"compile_spatial_encoder": False, "sentence_accuracy_every_n_epochs": 1,
+                 "maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
                  "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
                  "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
                  "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
@@ -92,6 +93,8 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append("data.prefetch_factor must be a positive integer")
     if type(data["training_wer_subset_size"]) is not int or data["training_wer_subset_size"] < 0:
         problems.append("data.training_wer_subset_size must be a non-negative integer")
+    if type(training["compile_spatial_encoder"]) is not bool:
+        problems.append("training.compile_spatial_encoder must be a boolean")
     interval = training["sentence_accuracy_every_n_epochs"]
     if type(interval) is not int or interval < 0:
         problems.append("training.sentence_accuracy_every_n_epochs must be a non-negative integer")

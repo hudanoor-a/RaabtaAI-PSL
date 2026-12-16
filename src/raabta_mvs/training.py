@@ -260,6 +260,10 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
     """Train through the phases; returns the run summary (status, best epoch and WER, checkpoint paths)."""
     configuration, training, device = context.configuration, context.configuration["training"], context.device
     autocast_dtype, use_scaler = select_mixed_precision(training["mixed_precision"], device)
+    if training["compile_spatial_encoder"]:
+        # Compile only the spatial operations with variable frame counts.
+        # Module.compile keeps state dict keys unchanged for checkpoint reuse.
+        context.model.encoder.spatial_encoder.compile(dynamic=True)
     checkpoints = context.output_folder / "checkpoints"
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
