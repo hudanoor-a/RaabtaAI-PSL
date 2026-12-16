@@ -37,7 +37,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
     "model": copy.deepcopy(DEFAULT_MODEL_CONFIGURATION),
     "ctc": {"blank_index": 0, "reduction": "mean", "zero_infinity": True},
-    "training": {"cudnn_benchmark": True, "fused_adamw": False, "compile_spatial_encoder": False,
+    "training": {"cudnn_benchmark": True, "fused_adamw": False, "compile_spatial_encoder": False, "skip_graph_padding": False,
                  "compile_eager_random": False, "sentence_accuracy_every_n_epochs": 1,
                  "maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
                  "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
@@ -102,7 +102,7 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append("data.prefetch_factor must be a positive integer")
     if type(data["training_wer_subset_size"]) is not int or data["training_wer_subset_size"] < 0:
         problems.append("data.training_wer_subset_size must be a non-negative integer")
-    for name in ("compile_spatial_encoder", "compile_eager_random", "fused_adamw", "cudnn_benchmark"):
+    for name in ("skip_graph_padding", "compile_spatial_encoder", "compile_eager_random", "fused_adamw", "cudnn_benchmark"):
         if type(training[name]) is not bool:
             problems.append(f"training.{name} must be a boolean")
     if training["compile_eager_random"] and not training["compile_spatial_encoder"]:

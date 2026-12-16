@@ -14,7 +14,7 @@ import sys
 
 from script_setup import configure_logging
 
-from raabta_mvs.inference import run_inference
+from raabta_mvs.inference import prepare_inference
 
 
 def launch_demo(checkpoint: str, rejection_calibration_file: str | None = None, pose_python: str | None = None,
@@ -25,10 +25,17 @@ def launch_demo(checkpoint: str, rejection_calibration_file: str | None = None, 
     except ImportError as error:
         raise RuntimeError("The demo needs gradio (pip install gradio); scripts/run_inference.py works without it.") from error
 
+    import torch
+
+    predict = prepare_inference(checkpoint, rejection_calibration_file=rejection_calibration_file)
+    if predict is None:
+        raise ValueError("The demo needs a checkpoint with a sentence bank.")
+
+    @torch.inference_mode()
     def translate(video, pose_file, speak):
-        result = run_inference(checkpoint, pose_file.name if pose_file else None, None if pose_file else video, None, rejection_calibration_file,
-                               "cpu", bool(speak), speech_provider if speak else "none", pose_python=pose_python,
-                               hand_recovery_calibration_file=hand_recovery_calibration_file, video_as_flat_pose=video_as_flat_pose)
+        result = predict(pose_file.name if pose_file else None, None if pose_file else video,
+                         generate_speech=bool(speak), speech_provider=speech_provider if speak else "none", pose_python=pose_python,
+                         hand_recovery_calibration_file=hand_recovery_calibration_file, video_as_flat_pose=video_as_flat_pose)
         text = result.get("urdu_text") or result.get("user_message_urdu") or result.get("error", "")
         audio = (result.get("speech") or {}).get("audio_file")
         return (" ".join(result.get("predicted_glosses") or []), f"<div dir='rtl' style='font-size:28px'>{text}</div>",

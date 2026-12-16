@@ -108,6 +108,25 @@ def extract_video_with_existing_pipeline(video: Path, work_folder: Path, pose_py
     return pose_files[0]
 
 
+def prepare_inference(checkpoint: str | Path, sentence_bank_path: str | Path | None = None,
+                      rejection_calibration_file: str | Path | None = None, device: str = "cpu",
+                      bank_matcher_templates: str | Path | None = "auto"):
+    """Load one fixed set of model files. Return a callable for repeated clips."""
+    from functools import partial
+    from raabta_mvs.annotation_loading import load_sentence_bank
+    from raabta_mvs.sentence_matching import load_rejection_settings
+    bundle = load_model_bundle(checkpoint, device)
+    bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
+    if not bank_entries:
+        return None
+    bank = SentenceBank(bank_entries, bundle.vocabulary)
+    rejection = dict(bundle.rejection, **load_rejection_settings(rejection_calibration_file)) if rejection_calibration_file \
+        else dict(bundle.rejection, thresholds_calibrated=False)
+    templates_path = find_templates_next_to(Path(checkpoint)) if bank_matcher_templates == "auto" else bank_matcher_templates
+    templates = HandShapeTemplates.load(templates_path) if templates_path else None
+    return partial(_predict, bundle, bank, rejection, templates)
+
+
 def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, video: str | Path | None = None,
                   sentence_bank_path: str | Path | None = None, rejection_calibration_file: str | Path | None = None, device: str = "cpu",
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
@@ -117,19 +136,20 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
     bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
     and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off."""
-    from raabta_mvs.annotation_loading import load_sentence_bank
-    from raabta_mvs.sentence_matching import load_rejection_settings
     if (pose_file is None) == (video is None):
         return {"status": "error", "error": "give exactly one of --pose-file or --video"}
-    bundle = load_model_bundle(checkpoint, device)
-    bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
-    if not bank_entries:
+    predict = prepare_inference(checkpoint, sentence_bank_path, rejection_calibration_file, device, bank_matcher_templates)
+    if predict is None:
         return {"status": "error", "error": "no sentence bank (the checkpoint has none; pass --sentence-bank)"}
-    bank = SentenceBank(bank_entries, bundle.vocabulary)
-    rejection = dict(bundle.rejection, **load_rejection_settings(rejection_calibration_file)) if rejection_calibration_file \
-        else dict(bundle.rejection, thresholds_calibrated=False)
-    templates_path = find_templates_next_to(Path(checkpoint)) if bank_matcher_templates == "auto" else bank_matcher_templates
-    templates = HandShapeTemplates.load(templates_path) if templates_path else None
+    return predict(pose_file, video, generate_speech, speech_provider, speech_command_template, pose_python,
+                   extraction_configuration, hand_recovery_calibration_file, output_folder, video_as_flat_pose=video_as_flat_pose)
+
+
+def _predict(bundle, bank, rejection, templates, pose_file=None, video=None, generate_speech=False, speech_provider="none",
+             speech_command_template=None, pose_python=None, extraction_configuration=None, hand_recovery_calibration_file=None,
+             output_folder=None, *, video_as_flat_pose=False):
+    if (pose_file is None) == (video is None):
+        return {"status": "error", "error": "give exactly one of --pose-file or --video"}
     timing = {}
     try:
         if video is not None:
