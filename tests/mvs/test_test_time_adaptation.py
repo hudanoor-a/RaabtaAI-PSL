@@ -142,7 +142,7 @@ def test_weights_are_restored_exactly_after_each_signer_and_after_an_error(monke
                                                                                    parameters=group, batch_size=4))
         assert states_equal(model.state_dict(), original)
     result = adapt_and_rescore_signer(model, clips, BANK, VOCABULARY, settings)
-    assert result["adaptation"]["updates"] == 4 and result["pseudo_labels"]
+    assert result["adaptation"]["updates"] == 2 * 4 and result["pseudo_labels"]   # two cross-fitting rounds
     assert states_equal(model.state_dict(), original) and not model.training
 
     import raabta_mvs.test_time_adaptation as module
@@ -162,9 +162,11 @@ def test_adaptation_is_deterministic_and_fits_its_pseudo_labels():
     settings = AdaptationSettings(minimum_margin=-math.inf, steps=40, learning_rate=3e-2, parameters="norm_head", batch_size=8)
     first = adapt_and_rescore_signer(make_model(), clips, BANK, VOCABULARY, settings)
     second = adapt_and_rescore_signer(make_model(), clips, BANK, VOCABULARY, settings)
-    assert first["adaptation"]["losses"] == second["adaptation"]["losses"]
+    assert first["adaptation"]["parts"] == second["adaptation"]["parts"]
     assert [r["greedy_token_ids"] for r in first["after"]] == [r["greedy_token_ids"] for r in second["after"]]
-    losses = first["adaptation"]["losses"]
+    model = make_model()
+    labels = choose_pseudo_labels(clips, score_clips(model, clips, BANK, torch.device("cpu")), VOCABULARY, -math.inf)
+    losses = adapt_model(model, clips, labels, settings, torch.device("cpu"))["losses"]
     assert np.mean(losses[-5:]) < np.mean(losses[:5])
 
 
