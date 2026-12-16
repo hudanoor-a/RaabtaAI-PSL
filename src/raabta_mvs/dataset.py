@@ -14,7 +14,7 @@ started by fork share that memory. About 1.5 GB for the 8,333 PSL clips.
 
 MVSDataset yields standardised single-stream feature arrays plus CTC targets and evaluation metadata. Training
 samples are augmented with a generator seeded by (seed, epoch, index); evaluation samples never are. An index may
-also be an (epoch, index) pair (batch_collation.EpochTaggedBatchSampler): the epoch then travels with the request,
+also be an (epoch, index) pair (LengthBucketBatchSampler include_epoch): the epoch then travels with the request,
 which keeps augmentation correct in persistent DataLoader workers (their dataset copy never sees set_epoch).
 """
 
@@ -130,7 +130,9 @@ class MVSDataset:
     def lengths(self) -> list[int]:
         return [int(entry["prepared_frames"]) for entry in self.entries]
 
-    def __getitem__(self, index) -> dict:
+    def __getitem__(self, index: int | tuple[int, int]) -> dict:
+        # Persistent workers keep their own dataset copy, which never sees set_epoch. The sampler then sends the
+        # current epoch with each index (include_epoch) so the per-clip augmentation seed stays right.
         epoch, index = (int(index[0]), int(index[1])) if isinstance(index, tuple) else (self.epoch, index)
         entry = self.entries[index]
         sequence, information = self.store.prepare(entry)

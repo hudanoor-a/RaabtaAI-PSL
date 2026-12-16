@@ -161,3 +161,14 @@ def test_synthetic_overfit_learns_the_sequences():
     with torch.no_grad():
         decoded = greedy_decode(*model(batch["features"], batch["input_lengths"]))
     assert float(loss.detach()) < 0.2 * first and decoded == targets and math.isfinite(float(loss.detach()))
+
+
+def test_auto_uses_native_cuda_precision_even_when_bf16_emulation_is_available(monkeypatch):
+    from raabta_mvs.training import select_mixed_precision
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: [(7, 5), (8, 0)][device.index])
+    assert select_mixed_precision("auto", torch.device("cuda:0")) == (torch.float16, True)
+    assert select_mixed_precision("auto", torch.device("cuda:1")) == (torch.bfloat16, False)
+    assert select_mixed_precision("bf16", torch.device("cuda:0")) == (torch.bfloat16, False)
+    assert select_mixed_precision("auto", torch.device("cpu")) == (None, False)

@@ -35,7 +35,7 @@ import numpy as np
 import torch
 
 from raabta_mvs.annotation_loading import load_sentence_bank
-from raabta_mvs.batch_collation import EpochTaggedBatchSampler, LengthBucketBatchSampler, collate_batch
+from raabta_mvs.batch_collation import LengthBucketBatchSampler, collate_batch
 from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint, transfer_encoder_weights
 from raabta_mvs.configuration import save_configuration
 from raabta_mvs.ctc_decoding import count_required_ctc_frames
@@ -237,16 +237,18 @@ def check_ctc_feasibility(entries: list[dict], vocabulary: GlossVocabulary, mini
 
 
 def build_data_loader(dataset: MVSDataset, batch_size: int, shuffle: bool, configuration: dict, device: torch.device):
-    """(loader, sampler). Training loaders (shuffle) pass the epoch with every index (EpochTaggedBatchSampler), so
-    data.persistent_workers cannot freeze the augmentation at the epoch the workers started in."""
+    """(loader, sampler). With data.persistent_workers the sampler passes the epoch with every index (include_epoch),
+    so persistent workers cannot freeze the augmentation at the epoch they started in."""
     data = configuration["data"]
+    persistent = data["num_workers"] > 0 and data["persistent_workers"]
+    # Keep worker startup draws separate from model dropout on resume.
+    generator = torch.Generator().manual_seed(configuration["experiment"]["seed"]) if persistent else None
     sampler = LengthBucketBatchSampler(dataset.lengths(), batch_size, shuffle, configuration["experiment"]["seed"],
-                                       data["bucket_size_multiplier"], data["length_bucketing"])
-    workers = data["num_workers"]
-    options = {"persistent_workers": bool(data.get("persistent_workers")), "prefetch_factor": data.get("prefetch_factor")} if workers > 0 else {}
-    loader = torch.utils.data.DataLoader(dataset, batch_sampler=EpochTaggedBatchSampler(sampler) if shuffle else sampler,
-                                         collate_fn=collate_batch, num_workers=workers,
-                                         pin_memory=bool(data["pin_memory"] and device.type == "cuda"), **options)
+                                       data["bucket_size_multiplier"], data["length_bucketing"], include_epoch=persistent)
+    loader = torch.utils.data.DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_batch, num_workers=data["num_workers"],
+                                         generator=generator, persistent_workers=persistent,
+                                         prefetch_factor=data["prefetch_factor"] if data["num_workers"] else None,
+                                         pin_memory=bool(data["pin_memory"] and device.type == "cuda"))
     return loader, sampler
 
 

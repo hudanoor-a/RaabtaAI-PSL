@@ -18,7 +18,7 @@ more than 2 % infeasible stops the run with remedies (`model.temporal_strides=[1
 
 batch 16, AdamW lr 3e-4, weight decay 1e-4, betas (0.9, 0.999), eps 1e-8, gradient clip 1.0, ReduceLROnPlateau on
 validation WER (factor 0.5, patience 4, min lr 1e-6), early stopping patience 12 (min delta 0.001), 80 epochs max,
-mixed precision auto (BF16 if supported, else FP16 + scaler, FP32 on CPU), seed 20261125, deterministic algorithms
+mixed precision auto (BF16 on CUDA capability 8.0 or later, else FP16 + scaler, FP32 on CPU), seed 20261125, deterministic algorithms
 (CUDA CTC has no deterministic kernel: warned). Checkpoint choice: lowest validation WER, ties by validation CTC loss.
 
 ## Training modes and order
@@ -53,3 +53,23 @@ atomically. `--resume-checkpoint` (exact continuation), `--initialize-from` (all
 `--override data.allowed_training_quality_tiers=[A]`. Small tuning plan, one factor at a time on validation WER:
 lr {1e-4, 3e-4, 1e-3}, projection {128, 256}, LSTM hidden {64, 128, 256}, dropout {0.15, 0.25, 0.35},
 `model.temporal_strides` {[1,1], [1,2]}, `preprocessing.temporal.target_frames_per_second` {15, 20, 30}. Never tune on test.
+
+## Timing the graph model on a T4
+
+Keep the split, seed, batch size, learning rate and validation WER fixed. Use a fresh experiment name.
+Check the resolved precision in the run summary. Auto uses FP16 and gradient scaling on the T4.
+Use `training.mixed_precision=bf16` to reproduce the precision of an older BF16 run on a runtime that allows emulation.
+A precision change can alter the training path. Check skipped steps, nonfinite losses and validation WER.
+
+Try these overrides separately before combining them.
+
+- Set `data.preload_prepared_sequences=true` to keep prepared sequences from the initial scan in RAM. Allow about 1.2 GB for PSL arrays.
+  Worker processes can copy these arrays on systems that use spawn. Start with `data.num_workers=0` there.
+- Set `data.persistent_workers=true` to reuse workers. Set `data.prefetch_factor=2` to queue two batches per worker.
+  Each active loader has its own workers. Worker reuse changes how the random seed for dropout advances.
+- Set `data.training_wer_subset_size=0` to skip the extra training pass.
+  Set `training.sentence_accuracy_every_n_epochs=5` to score sentences every fifth epoch, or 0 to skip that metric.
+  Validation loss and greedy WER still use every validation clip each epoch.
+- Set `training.compile_spatial_encoder=true` to try PyTorch compilation on the graph alone.
+  Time the first epoch separately. Include compiler startup in the total run time.
+  Leave it off if the environment lacks compiler support or if changing clip lengths causes frequent recompilation.

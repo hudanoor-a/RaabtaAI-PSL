@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from raabta_mvs.batch_collation import EpochTaggedBatchSampler, LengthBucketBatchSampler, collate_batch
+from raabta_mvs.batch_collation import LengthBucketBatchSampler, collate_batch
 from raabta_mvs.configuration import TrainingConfigurationError, load_training_configuration
 from raabta_mvs.ctc_decoding import compute_ctc_log_likelihoods, compute_ctc_log_likelihoods_for_batch
 from raabta_mvs.data_augmentation import DEFAULT_AUGMENTATION
@@ -49,7 +49,7 @@ def test_persistent_workers_augment_with_the_current_epoch():
     expected = [epoch_features(reference, sampler, dataset, epoch) for epoch in (0, 1)]
     assert any(not torch.equal(expected[0][key], expected[1][key]) for key in expected[0] if key in expected[1]) or expected[0].keys() != expected[1].keys()
 
-    tagged = EpochTaggedBatchSampler(LengthBucketBatchSampler(lengths, 2, True, seed=3))
+    tagged = LengthBucketBatchSampler(lengths, 2, True, seed=3, include_epoch=True)
     persistent = torch.utils.data.DataLoader(build_dataset(lengths), batch_sampler=tagged, collate_fn=collate_batch, num_workers=1,
                                              persistent_workers=True, prefetch_factor=2)
     for epoch in (0, 1):
@@ -62,7 +62,8 @@ def test_persistent_workers_augment_with_the_current_epoch():
 def test_tagged_sampler_keeps_the_batches_of_the_wrapped_sampler():
     lengths = list(range(10, 60, 3))
     inner = LengthBucketBatchSampler(lengths, 4, True, seed=5, bucket_size_multiplier=2)
-    tagged = EpochTaggedBatchSampler(inner)
+    tagged = LengthBucketBatchSampler(lengths, 4, True, seed=5, bucket_size_multiplier=2, include_epoch=True)
+    inner.set_epoch(4)
     tagged.set_epoch(4)
     batches = list(tagged)
     assert len(tagged) == len(inner) and [[i for _, i in batch] for batch in batches] == inner.build_batches()
