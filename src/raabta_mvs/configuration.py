@@ -28,7 +28,8 @@ DEFAULT_TRAINING_CONFIGURATION = {
              "feature_schema": "mvs_core", "allowed_training_quality_tiers": ["A", "B"], "allow_mixed_extraction_versions": False,
              "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
              "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
-             "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None},
+             "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None,
+             "persistent_workers": False, "prefetch_factor": None, "preload_prepared_sequences": False},
     "preprocessing": copy.deepcopy(DEFAULT_PREPROCESSING),
     "standardization": {"enabled": True, "minimum_standard_deviation": 0.0001, "clipping_standard_deviations": 5.0},
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
@@ -84,6 +85,11 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append(f"data.{name} must be a positive integer")
     if not isinstance(data["num_workers"], int) or data["num_workers"] < 0:
         problems.append("data.num_workers must be >= 0")
+    if data["prefetch_factor"] is not None and (not isinstance(data["prefetch_factor"], int) or data["prefetch_factor"] < 1):
+        problems.append("data.prefetch_factor must be null or a positive integer")
+    for name in ("persistent_workers", "preload_prepared_sequences"):
+        if not isinstance(data[name], bool):
+            problems.append(f"data.{name} must be true or false")
     if not set(data["allowed_training_quality_tiers"]) <= {"A", "B", "C"} or not data["allowed_training_quality_tiers"]:
         problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
     if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:

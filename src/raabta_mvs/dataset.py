@@ -8,9 +8,14 @@ policy). Raw pose arrays are memory-mapped and never all held in RAM. The result
 the preprocessing configuration hash and PREPROCESSING_VERSION, so an incompatible cache entry is never reused.
 Standardisation and augmentation are applied on the fly AFTER the cache, so the normalisation statistics and the
 split are not part of the cache key (they never change cached content).
+With keep_in_memory (data.preload_prepared_sequences) every prepared sequence also stays in RAM after its first
+preparation (experiment_pipeline prepares all clips up front), so epochs read no files; DataLoader workers
+started by fork share that memory. About 1.5 GB for the 8,333 PSL clips.
 
 MVSDataset yields standardised single-stream feature arrays plus CTC targets and evaluation metadata. Training
-samples are augmented with a generator seeded by (seed, epoch, index); evaluation samples never are.
+samples are augmented with a generator seeded by (seed, epoch, index); evaluation samples never are. An index may
+also be an (epoch, index) pair (batch_collation.EpochTaggedBatchSampler): the epoch then travels with the request,
+which keeps augmentation correct in persistent DataLoader workers (their dataset copy never sees set_epoch).
 """
 
 from __future__ import annotations
@@ -35,7 +40,8 @@ PREPROCESSING_VERSION = "mvs_preprocessing_v1"
 
 
 class PreparedSequenceStore:
-    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True):
+    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True,
+                 keep_in_memory: bool = False):
         configuration = merge_preprocessing_configuration(preprocessing_configuration)
         configuration["use_recovered_hands"] = bool(configuration["use_recovered_hands"] and use_recovered_hands)
         self.configuration = configuration
@@ -45,6 +51,8 @@ class PreparedSequenceStore:
             self.cache_folder.mkdir(parents=True, exist_ok=True)
             (self.cache_folder / "preprocessing_configuration.json").write_text(json.dumps(configuration, indent=1), encoding="utf-8")
         self.information: dict = {}
+        self.keep_in_memory = bool(keep_in_memory)
+        self.memory: dict = {}
 
     def cache_key(self, entry: dict) -> str:
         path = Path(entry["landmark_path"])
@@ -58,6 +66,15 @@ class PreparedSequenceStore:
         """(sequence or None, information {status, reason, time_base, frames, notes})."""
         if entry.get("status") != "available" or not entry.get("landmark_path"):
             return None, {"status": "unavailable", "reason": entry.get("failure_reason") or entry.get("status")}
+        memory_key = (entry["dataset_name"], entry["clip_id"], entry["landmark_path"])
+        if memory_key in self.memory:
+            return self.memory[memory_key]
+        result = self.prepare_from_disk(entry)
+        if self.keep_in_memory:
+            self.memory[memory_key] = result
+        return result
+
+    def prepare_from_disk(self, entry: dict) -> tuple[NormalizedSequence | None, dict]:
         cache_file = self.cache_folder / f"{entry['dataset_name']}_{entry['clip_id']}_{self.cache_key(entry)}.npz" if self.cache_folder else None
         if cache_file is not None and cache_file.exists():
             with np.load(cache_file) as stored:
@@ -113,7 +130,8 @@ class MVSDataset:
     def lengths(self) -> list[int]:
         return [int(entry["prepared_frames"]) for entry in self.entries]
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index) -> dict:
+        epoch, index = (int(index[0]), int(index[1])) if isinstance(index, tuple) else (self.epoch, index)
         entry = self.entries[index]
         sequence, information = self.store.prepare(entry)
         if sequence is None:
@@ -122,7 +140,7 @@ class MVSDataset:
             and all(self.vocabulary.contains(g) for g in entry["gloss_sequence"]) else []
         applied = []
         if self.augmentation:
-            generator = create_augmentation_generator(self.seed, self.epoch, index)
+            generator = create_augmentation_generator(self.seed, epoch, index)
             minimum = self.minimum_input_frames(targets) if self.minimum_input_frames and targets else 1
             sequence, applied = augment_sequence(sequence, self.augmentation, generator, self.part_of_joint, minimum)
         features, valid = extract_features(sequence, self.schema)
