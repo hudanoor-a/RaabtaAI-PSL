@@ -6,7 +6,8 @@ Feature arrays are zero-padded to the longest clip of the batch; `padding_mask` 
 separately. CTC targets are concatenated WITHOUT padding (the blank index is never used as padding).
 Length bucketing: an epoch-seeded shuffle, then chunks of batch_size x bucket_size_multiplier clips sorted by
 length and cut into batches, then the batch order shuffled. It groups by LENGTH only, never by signer, and the
-same (seed, epoch) always gives the same batches.
+same (seed, epoch) always gives the same batches. EpochTaggedBatchSampler wraps it and yields (epoch, index) pairs,
+so a persistent DataLoader worker (whose dataset copy never sees set_epoch) still augments with the right epoch.
 """
 
 from __future__ import annotations
@@ -67,3 +68,20 @@ class LengthBucketBatchSampler:
 
     def __len__(self) -> int:
         return (len(self.lengths) + self.batch_size - 1) // self.batch_size
+
+
+class EpochTaggedBatchSampler:
+    """Same batches as the wrapped sampler, each index paired with the sampler's current epoch: [(epoch, index), ...]."""
+
+    def __init__(self, sampler: LengthBucketBatchSampler):
+        self.sampler = sampler
+
+    def set_epoch(self, epoch: int) -> None:
+        self.sampler.set_epoch(epoch)
+
+    def __iter__(self):
+        epoch = self.sampler.epoch
+        return iter([[(epoch, index) for index in batch] for batch in self.sampler.build_batches()])
+
+    def __len__(self) -> int:
+        return len(self.sampler)
