@@ -31,6 +31,7 @@ data:
   validation_batch_size: 16
   num_workers: 4
   pin_memory: true
+  device_batches: false          # pack prepared MVS-Core XY clips on the device and cache evaluation batches
   length_bucketing: true
   bucket_size_multiplier: 50
   cache_folder: /kaggle/working/raabta_mvs/cache
@@ -89,6 +90,8 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 80
+  cudnn_benchmark: true              # false skips kernel searches for varying lengths
+  fused_adamw: false                 # combine AdamW operations on CUDA
   compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
   sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
   learning_rate: 0.0003

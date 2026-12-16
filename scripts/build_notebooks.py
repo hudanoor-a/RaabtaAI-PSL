@@ -910,6 +910,11 @@ BATCH_SIZE = 16
 NUM_WORKERS = {workers}                          # data.num_workers per fold process (the session has 4 CPU cores)
 DETERMINISTIC = None                     # experiment.deterministic
 PRELOAD_IN_RAM = None                    # data.preload_prepared_sequences
+DEVICE_BATCHES = None                    # pack MVS-Core clips on the GPU and augment each batch there
+CUDNN_BENCHMARK = None                   # False skips the cuDNN search for each new shape
+FUSED_ADAMW = None                       # training.fused_adamw
+VALIDATION_BATCH_SIZE = None             # data.validation_batch_size
+COMPILE_SPATIAL_ENCODER = None           # training.compile_spatial_encoder
 VALIDATION_EVERY_N_EPOCHS = None         # training.validation_every_n_epochs
 REUSE_PREPARED_CACHE = True              # link the prep output's cache when its preprocessing hash matches
 SMOKE_TEST = {smoke_test}
@@ -959,6 +964,9 @@ for fold_index in FOLDS:
 
 overrides = [f"experiment.seed={SEED}", f"data.batch_size={BATCH_SIZE}", f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}"]
 for key, value in (("data.num_workers", NUM_WORKERS), ("experiment.deterministic", DETERMINISTIC),
+                   ("data.device_batches", DEVICE_BATCHES),
+                   ("training.fused_adamw", FUSED_ADAMW), ("data.validation_batch_size", VALIDATION_BATCH_SIZE),
+                   ("training.compile_spatial_encoder", COMPILE_SPATIAL_ENCODER), ("training.cudnn_benchmark", CUDNN_BENCHMARK),
                    ("data.preload_prepared_sequences", PRELOAD_IN_RAM), ("training.validation_every_n_epochs", VALIDATION_EVERY_N_EPOCHS)):
     if value is not None:
         overrides.append(f"{key}={json.dumps(value)}")
