@@ -147,7 +147,8 @@ def build_optimizer(model: torch.nn.Module, phase: TrainingPhase, training: dict
     if phase.encoder_learning_rate is not None:
         groups.append({"params": encoder_parameters, "lr": phase.encoder_learning_rate, "name": "encoder"})
     groups.append({"params": list(model.classifier.parameters()), "lr": phase.classifier_learning_rate, "name": "classifier"})
-    return torch.optim.AdamW(groups, betas=tuple(training["adam_betas"]), eps=training["adam_epsilon"], weight_decay=phase.weight_decay)
+    return torch.optim.AdamW(groups, betas=tuple(training["adam_betas"]), eps=training["adam_epsilon"], weight_decay=phase.weight_decay,
+                             fused=True if training.get("fused_adamw") else None)
 
 
 def build_scheduler(optimizer, phase: TrainingPhase, training: dict):

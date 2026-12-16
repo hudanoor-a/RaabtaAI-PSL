@@ -25,9 +25,12 @@ def collate_batch(samples: list[dict]) -> dict:
     for index, sample in enumerate(samples):
         features[index, :sample["features"].shape[0]] = torch.from_numpy(np.ascontiguousarray(sample["features"]))
     padding_mask = torch.arange(features.size(1))[None, :] >= lengths[:, None]
+    return {"features": features, "input_lengths": lengths, "padding_mask": padding_mask, **collate_metadata(samples)}
+
+
+def collate_metadata(samples: list[dict]) -> dict:
     targets = [token for sample in samples for token in sample["targets"]]
-    return {"features": features, "input_lengths": lengths, "padding_mask": padding_mask,
-            "flattened_ctc_targets": torch.tensor(targets, dtype=torch.long),
+    return {"flattened_ctc_targets": torch.tensor(targets, dtype=torch.long),
             "target_lengths": torch.tensor([len(sample["targets"]) for sample in samples], dtype=torch.long),
             "target_sequences": [sample["targets"] for sample in samples],
             "clip_ids": [sample["clip_id"] for sample in samples], "signer_ids": [sample["signer_id"] for sample in samples],

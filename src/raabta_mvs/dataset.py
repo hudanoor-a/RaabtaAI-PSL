@@ -134,16 +134,20 @@ class MVSDataset:
     def lengths(self) -> list[int]:
         return [int(entry["prepared_frames"]) for entry in self.entries]
 
-    def __getitem__(self, index: int | tuple[int, int]) -> dict:
-        # Persistent workers keep their own dataset copy, which never sees set_epoch. The sampler then sends the
-        # current epoch with each index (include_epoch) so the per-clip augmentation seed stays right.
-        epoch, index = (int(index[0]), int(index[1])) if isinstance(index, tuple) else (self.epoch, index)
+    def prepared_sample(self, index: int):
         entry = self.entries[index]
         sequence, information = self.store.prepare(entry)
         if sequence is None:
             raise PoseDataError(f"{entry['clip_id']} is not ready: {information}")
         targets = self.vocabulary.encode(entry["gloss_sequence"]) if self.vocabulary is not None and entry.get("gloss_sequence") \
             and all(self.vocabulary.contains(g) for g in entry["gloss_sequence"]) else []
+        return entry, sequence, targets
+
+    def __getitem__(self, index: int | tuple[int, int]) -> dict:
+        # Persistent workers keep their own dataset copy, which never sees set_epoch. The sampler then sends the
+        # current epoch with each index (include_epoch) so the per-clip augmentation seed stays right.
+        epoch, index = (int(index[0]), int(index[1])) if isinstance(index, tuple) else (self.epoch, index)
+        entry, sequence, targets = self.prepared_sample(index)
         applied = []
         if self.augmentation:
             generator = create_augmentation_generator(self.seed, epoch, index)
@@ -153,11 +157,15 @@ class MVSDataset:
         features, valid = extract_features(sequence, self.schema)
         if self.standardizer is not None:
             features = self.standardizer.apply(features, valid)
-        return {"features": features, "targets": targets, "clip_id": entry["clip_id"], "signer_id": entry["signer_id"],
-                "sentence_id": entry["sentence_id"], "reference_gloss_sequence": entry.get("gloss_sequence") or [],
-                "reference_urdu_text": entry.get("urdu_text"), "quality_metadata": {"quality_tier": entry.get("quality_tier"),
-                                                                                    "normalization_reliable": sequence.normalization_reliable,
-                                                                                    "augmentations": applied}}
+        return {"features": features, **sample_metadata(entry, sequence, targets, applied)}
+
+
+def sample_metadata(entry, sequence, targets, applied):
+    return {"targets": targets, "clip_id": entry["clip_id"], "signer_id": entry["signer_id"],
+            "sentence_id": entry["sentence_id"], "reference_gloss_sequence": entry.get("gloss_sequence") or [],
+            "reference_urdu_text": entry.get("urdu_text"),
+            "quality_metadata": {"quality_tier": entry.get("quality_tier"),
+                                 "normalization_reliable": sequence.normalization_reliable, "augmentations": applied}}
 
 
 def fit_standardizer(entries: list[dict], store: PreparedSequenceStore, schema: FeatureSchema, settings: dict) -> FeatureStandardizer:
