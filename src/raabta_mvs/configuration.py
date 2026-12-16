@@ -27,6 +27,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "data": {"dataset_name": "psl", "manifest_path": None, "split_manifest_path": None, "fold_index": 0, "sentence_bank_path": None,
              "feature_schema": "mvs_core", "allowed_training_quality_tiers": ["A", "B"], "allow_mixed_extraction_versions": False,
              "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
+             "preload_cache": False, "persistent_workers": False, "prefetch_factor": 2,
              "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
              "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None},
     "preprocessing": copy.deepcopy(DEFAULT_PREPROCESSING),
@@ -34,7 +35,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
     "model": copy.deepcopy(DEFAULT_MODEL_CONFIGURATION),
     "ctc": {"blank_index": 0, "reduction": "mean", "zero_infinity": True},
-    "training": {"maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
+    "training": {"sentence_accuracy_every_n_epochs": 1, "maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
                  "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
                  "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
                  "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
@@ -84,6 +85,16 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append(f"data.{name} must be a positive integer")
     if not isinstance(data["num_workers"], int) or data["num_workers"] < 0:
         problems.append("data.num_workers must be >= 0")
+    for name in ("preload_cache", "persistent_workers"):
+        if type(data[name]) is not bool:
+            problems.append(f"data.{name} must be a boolean")
+    if type(data["prefetch_factor"]) is not int or data["prefetch_factor"] < 1:
+        problems.append("data.prefetch_factor must be a positive integer")
+    if type(data["training_wer_subset_size"]) is not int or data["training_wer_subset_size"] < 0:
+        problems.append("data.training_wer_subset_size must be a non-negative integer")
+    interval = training["sentence_accuracy_every_n_epochs"]
+    if type(interval) is not int or interval < 0:
+        problems.append("training.sentence_accuracy_every_n_epochs must be a non-negative integer")
     if not set(data["allowed_training_quality_tiers"]) <= {"A", "B", "C"} or not data["allowed_training_quality_tiers"]:
         problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
     if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:

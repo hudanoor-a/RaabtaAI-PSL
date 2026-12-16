@@ -179,3 +179,32 @@ def test_unseen_sentence_protocol_holds_sentences_out_of_training(synthetic_root
     held = set(fold["held_out_sentences"])
     assert held and all(by_id[c]["sentence_id"] in held for c in fold["clips"]["test"])
     assert not any(by_id[c]["sentence_id"] in held for c in fold["clips"]["train"] + fold["clips"]["validation"])
+
+
+def test_preload_and_persistent_workers_keep_epoch_augmentation(synthetic_roots):
+    torch = pytest.importorskip("torch")
+    from raabta_mvs.configuration import load_training_configuration
+    from raabta_mvs.dataset import MVSDataset, PreparedSequenceStore
+    from raabta_mvs.experiment_pipeline import build_data_loader
+    from raabta_mvs.feature_extraction import build_feature_schema
+
+    root, _, _ = synthetic_roots
+    clips, _ = discover_pose_clips([root / "previous"], "psl", "previous")
+    config = load_training_configuration(None, ["data.persistent_workers=true", "data.num_workers=1",
+                                                 "augmentation.coordinate_noise.probability=1"])
+    store = PreparedSequenceStore(config["preprocessing"], root / "cache", preload_cache=True)
+    entry = clips[0].to_dictionary()
+    seq, _ = store.prepare(entry)
+    assert store.prepare(entry)[0] is seq
+    entry["prepared_frames"] = seq.frame_count
+    dataset = MVSDataset([entry], store, build_feature_schema("mvs_core"), None, None, config["augmentation"], 7)
+    loader, sampler = build_data_loader(dataset, 1, True, config, torch.device("cpu"))
+    outputs = []
+    for epoch in (0, 1, 0):
+        sampler.set_epoch(epoch)
+        dataset.set_epoch(epoch)
+        actual = next(iter(loader))["features"][0].numpy()
+        np.testing.assert_array_equal(actual, dataset[0]["features"])
+        outputs.append(actual)
+    assert not np.array_equal(outputs[0], outputs[1])
+    np.testing.assert_array_equal(outputs[0], outputs[2])

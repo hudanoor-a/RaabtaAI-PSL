@@ -301,7 +301,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 training_result, global_step = train_one_epoch(context, optimizer, scaler, autocast_dtype, phase, global_step)
             except torch.cuda.OutOfMemoryError as error:
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
-            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype)
+            interval = training["sentence_accuracy_every_n_epochs"]
+            bank = context.sentence_bank if interval and (epoch + 1) % interval == 0 else None
+            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, bank, device, autocast_dtype)
             training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
                             if context.training_wer_loader is not None else None)
             epoch += 1

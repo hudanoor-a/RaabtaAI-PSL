@@ -35,7 +35,8 @@ PREPROCESSING_VERSION = "mvs_preprocessing_v1"
 
 
 class PreparedSequenceStore:
-    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True):
+    def __init__(self, preprocessing_configuration: dict, cache_folder: str | Path | None = None, use_recovered_hands: bool = True,
+                 preload_cache: bool = False):
         configuration = merge_preprocessing_configuration(preprocessing_configuration)
         configuration["use_recovered_hands"] = bool(configuration["use_recovered_hands"] and use_recovered_hands)
         self.configuration = configuration
@@ -44,7 +45,7 @@ class PreparedSequenceStore:
         if self.cache_folder:
             self.cache_folder.mkdir(parents=True, exist_ok=True)
             (self.cache_folder / "preprocessing_configuration.json").write_text(json.dumps(configuration, indent=1), encoding="utf-8")
-        self.information: dict = {}
+        self._memory = {} if preload_cache else None
 
     def cache_key(self, entry: dict) -> str:
         path = Path(entry["landmark_path"])
@@ -58,7 +59,17 @@ class PreparedSequenceStore:
         """(sequence or None, information {status, reason, time_base, frames, notes})."""
         if entry.get("status") != "available" or not entry.get("landmark_path"):
             return None, {"status": "unavailable", "reason": entry.get("failure_reason") or entry.get("status")}
-        cache_file = self.cache_folder / f"{entry['dataset_name']}_{entry['clip_id']}_{self.cache_key(entry)}.npz" if self.cache_folder else None
+        if self.cache_folder is None and self._memory is None:
+            return self.prepare_without_cache(entry)
+        name = f"{entry['dataset_name']}_{entry['clip_id']}_{self.cache_key(entry)}.npz"
+        if self._memory is not None and name in self._memory:
+            return self._memory[name]
+        result = self._load_or_prepare(entry, self.cache_folder / name if self.cache_folder else None)
+        if self._memory is not None and result[0] is not None:
+            self._memory[name] = result
+        return result
+
+    def _load_or_prepare(self, entry: dict, cache_file: Path | None) -> tuple[NormalizedSequence | None, dict]:
         if cache_file is not None and cache_file.exists():
             with np.load(cache_file) as stored:
                 information = json.loads(str(stored["information"]))
@@ -113,7 +124,10 @@ class MVSDataset:
     def lengths(self) -> list[int]:
         return [int(entry["prepared_frames"]) for entry in self.entries]
 
-    def __getitem__(self, index: int) -> dict:
+    def __getitem__(self, index: int | tuple[int, int]) -> dict:
+        # Persistent workers retain their own dataset copy. The sampler sends
+        # the current epoch with each index to preserve per-clip random seeds.
+        epoch, index = index if isinstance(index, tuple) else (self.epoch, index)
         entry = self.entries[index]
         sequence, information = self.store.prepare(entry)
         if sequence is None:
@@ -122,7 +136,7 @@ class MVSDataset:
             and all(self.vocabulary.contains(g) for g in entry["gloss_sequence"]) else []
         applied = []
         if self.augmentation:
-            generator = create_augmentation_generator(self.seed, self.epoch, index)
+            generator = create_augmentation_generator(self.seed, epoch, index)
             minimum = self.minimum_input_frames(targets) if self.minimum_input_frames and targets else 1
             sequence, applied = augment_sequence(sequence, self.augmentation, generator, self.part_of_joint, minimum)
         features, valid = extract_features(sequence, self.schema)

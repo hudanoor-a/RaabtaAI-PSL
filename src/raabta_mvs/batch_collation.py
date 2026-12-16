@@ -38,7 +38,8 @@ def collate_batch(samples: list[dict]) -> dict:
 
 class LengthBucketBatchSampler:
     def __init__(self, lengths: list[int], batch_size: int, shuffle: bool, seed: int, bucket_size_multiplier: int = 50,
-                 use_buckets: bool = True):
+                 use_buckets: bool = True, include_epoch: bool = False):
+        self.include_epoch = include_epoch
         self.lengths, self.batch_size, self.shuffle, self.seed = list(lengths), batch_size, shuffle, seed
         self.bucket_size_multiplier, self.use_buckets = bucket_size_multiplier, use_buckets
         self.epoch = 0
@@ -63,7 +64,11 @@ class LengthBucketBatchSampler:
         return batches
 
     def __iter__(self):
-        return iter(self.build_batches())
+        batches = self.build_batches()
+        if self.include_epoch:
+            epoch = self.epoch
+            return ([(epoch, index) for index in batch] for batch in batches)
+        return iter(batches)
 
     def __len__(self) -> int:
         return (len(self.lengths) + self.batch_size - 1) // self.batch_size

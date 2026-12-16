@@ -23,6 +23,9 @@ data:
   batch_size: 16
   validation_batch_size: 16
   num_workers: 2
+  preload_cache: false             # retain prepared sequences from the readiness check in RAM
+  persistent_workers: false        # reuse workers across epochs
+  prefetch_factor: 2               # queued batches per worker
   pin_memory: true
   length_bucketing: true
   bucket_size_multiplier: 50
@@ -73,6 +76,7 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 80
+  sentence_accuracy_every_n_epochs: 1 # 0 disables sentence scoring during training. Always measure validation WER.
   learning_rate: 0.0003
   weight_decay: 0.0001
   optimizer: adamw
