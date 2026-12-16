@@ -12,7 +12,11 @@ data.allowed_training_quality_tiers, a reliable normalisation (unless disabled) 
 validation uses every annotated clip of the validation signers (all tiers); an annotated validation clip that cannot
 be prepared (unavailable, unreadable, length policy) is a failed input with an empty hypothesis, exactly as in
 evaluation.py, so the WER that selects best.pt is the same metric that is reported on test. Every exclusion is counted
-with its reason in dataset_summary.json. Before training, every training clip's CTC feasibility (output frames after
+with its reason in dataset_summary.json. data.label_exclusion_list_path (configs/psl_label_exclusions.csv) removes
+known wrong labels from TRAINING only; validation and test keep those clips and also report a "verified only" WER.
+Train, validation and test signers are checked to be disjoint on the loaded clips themselves, not only in the split.
+With training.sealed_test_monitoring the test partition is also prepared, so training.py can log a sealed per-epoch
+test WER (never used for any decision). Before training, every training clip's CTC feasibility (output frames after
 the temporal strides >= target length + repeats) is checked; above data.maximum_invalid_alignment_fraction the run
 stops with remedies instead of silently dropping data.
 """
@@ -39,6 +43,7 @@ from raabta_mvs.dataset import MVSDataset, PreparedSequenceStore, fit_standardiz
 from raabta_mvs.dataset_manifest import check_extraction_version_consistency, compute_manifest_hash, load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
 from raabta_mvs.feature_extraction import FeatureStandardizer, build_feature_schema
+from raabta_mvs.label_exclusions import load_label_exclusions
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
 from raabta_mvs.run_provenance import collect_run_provenance, compute_json_hash
 from raabta_mvs.sentence_matching import SentenceBank
@@ -85,6 +90,37 @@ class ExperimentData:
     manifest_hash: str
     summary: dict
     validation_failed_entries: list = field(default_factory=list)   # annotated validation clips that could not be prepared
+    test_entries: list = field(default_factory=list)                # only when the test partition was requested
+    test_failed_entries: list = field(default_factory=list)
+    flagged_clip_ids: set = field(default_factory=set)              # validation/test clips on the label exclusion list
+
+
+def check_disjoint_signers(partitions: dict, fold: dict) -> dict:
+    """Signers of the LOADED clips per partition; raises if any signer is in two partitions or outside its fold group."""
+    signers = {name: {entry["signer_id"] for entry in values} for name, values in partitions.items()}
+    problems = []
+    names = sorted(signers)
+    for index, first in enumerate(names):
+        for second in names[index + 1:]:
+            shared = signers[first] & signers[second]
+            if shared:
+                problems.append(f"signers {sorted(shared)} in both {first} and {second}")
+    for name, values in signers.items():
+        outside = values - set(fold["signers"][name])
+        if outside:
+            problems.append(f"{name} clips from signers {sorted(outside)} that the fold does not assign to {name}")
+    if problems:
+        raise ExperimentDataError("signer leakage: " + "; ".join(problems))
+    return {name: sorted(values) for name, values in signers.items()}
+
+
+def collect_ready_partition(name: str, partitions: dict, ready: dict, reasons: dict) -> tuple[list, list]:
+    """(verified ready entries, verified entries that could not be prepared = failed inputs) of an evaluation partition."""
+    entries = [entry for entry in ready.get(name, []) if entry["annotation_status"] == "verified"]
+    reasons.setdefault(name, Counter())["excluded:no_verified_annotation"] += len(ready.get(name, [])) - len(entries)
+    ready_ids = {entry["clip_id"] for entry in ready.get(name, [])}
+    failed = [entry for entry in partitions.get(name, []) if entry["clip_id"] not in ready_ids and entry.get("annotation_status") == "verified"]
+    return entries, failed
 
 
 def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("train", "validation", "test")) -> ExperimentData:
@@ -105,10 +141,33 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
     partitions = {name: [dict(by_id[clip]) for clip in fold["clips"][name]] for name in partitions_needed}
     if data["clip_limit_per_partition"]:
         partitions = {name: values[:int(data["clip_limit_per_partition"])] for name, values in partitions.items()}
+    loaded_signers = check_disjoint_signers(partitions, fold)
+    LOGGER.info("signers (checked disjoint): %s", loaded_signers)
+    intended = {name: len(values) for name, values in partitions.items()}
+    exclusions = load_label_exclusions(data["label_exclusion_list_path"])
+    exclusion_report, flagged_clip_ids = None, set()
+    if exclusions is not None:
+        expected = [entry for entry in partitions.get("train", []) if exclusions.is_excluded(entry)]
+        kept = [entry for entry in partitions.get("train", []) if not exclusions.is_excluded(entry)]
+        if "train" in partitions:
+            partitions["train"] = kept
+        if len(kept) + len(expected) != intended.get("train", 0) or any(exclusions.is_excluded(entry) for entry in kept):
+            raise ExperimentDataError("label exclusion list was not applied completely to the training clips.")
+        flagged_clip_ids = {entry["clip_id"] for name in ("validation", "test") for entry in partitions.get(name, []) if exclusions.is_excluded(entry)}
+        exclusion_report = dict(exclusions.describe(), training_clips_excluded=len(expected),
+                                training_clips_excluded_by_signer=dict(Counter(str(e["signer_id"]) for e in expected)),
+                                training_clips_excluded_by_reason=dict(Counter(r for e in expected for r in exclusions.reasons(e))),
+                                flagged_evaluation_clips={name: sum(e["clip_id"] in flagged_clip_ids for e in partitions.get(name, []))
+                                                          for name in ("validation", "test") if name in partitions})
+        LOGGER.info("label exclusion list %s (%d rules): %d training clips excluded %s; flagged but kept for evaluation: %s",
+                    exclusions.source, len(exclusions.rules), len(expected), exclusion_report["training_clips_excluded_by_signer"],
+                    exclusion_report["flagged_evaluation_clips"])
     schema = build_feature_schema(data["feature_schema"])
     store = PreparedSequenceStore(dict(configuration["preprocessing"], joint_selection=schema.joint_selection,
                                        coordinate_dimensions=schema.coordinate_dimensions), data["cache_folder"], schema.use_recovered_hands)
     reasons: dict = {name: Counter() for name in partitions}
+    if exclusion_report is not None and "train" in partitions:
+        reasons["train"]["excluded:label_exclusion_list"] = exclusion_report["training_clips_excluded"]
     ready: dict = {name: [] for name in partitions}
     time_bases = Counter()
     for name, values in partitions.items():
@@ -131,28 +190,29 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
             reasons["train"]["excluded:unreliable_normalization"] += 1
         else:
             training_entries.append(entry)
-    validation_entries = [entry for entry in ready.get("validation", []) if entry["annotation_status"] == "verified"]
-    reasons.setdefault("validation", Counter())["excluded:no_verified_annotation"] += len(ready.get("validation", [])) - len(validation_entries)
-    ready_validation_ids = {entry["clip_id"] for entry in ready.get("validation", [])}
-    validation_failed_entries = [entry for entry in partitions.get("validation", [])
-                                 if entry["clip_id"] not in ready_validation_ids and entry.get("annotation_status") == "verified"]
+    validation_entries, validation_failed_entries = collect_ready_partition("validation", partitions, ready, reasons)
+    test_entries, test_failed_entries = collect_ready_partition("test", partitions, ready, reasons) if "test" in partitions else ([], [])
     if not training_entries:
         raise ExperimentDataError(f"no usable training clips: {dict(reasons['train'])}")
     summary = {"dataset_name": data["dataset_name"], "fold_index": data["fold_index"], "split_protocol": split["protocol"],
                "split_hash": split["split_hash"], "manifest_hash": compute_manifest_hash(entries),
-               "intended_clips": {name: len(values) for name, values in partitions.items()},
+               "intended_clips": intended,
                "ready_clips": {name: len(values) for name, values in ready.items()},
                "training_clips": len(training_entries), "validation_clips": len(validation_entries),
                "validation_failed_inputs": len(validation_failed_entries),
                "training_frames": int(sum(entry["prepared_frames"] for entry in training_entries)),
                "training_signers": sorted({entry["signer_id"] for entry in training_entries}),
                "validation_signers": sorted({entry["signer_id"] for entry in validation_entries}),
+               "loaded_signers_checked_disjoint": loaded_signers, "label_exclusions": exclusion_report,
                "exclusions": {name: dict(counter) for name, counter in reasons.items()},
                "temporal_sampling": dict(time_bases), "feature_schema": schema.name, "feature_dimension": schema.dimension,
                "preprocessing_configuration_hash": store.configuration_hash,
                "extraction_versions": sorted({f"{e['extraction_label']}/{e['layout']}" for e in entries if e['status'] == 'available'})}
+    if test_entries or test_failed_entries:
+        summary.update(test_clips=len(test_entries), test_failed_inputs=len(test_failed_entries),
+                       test_signers=sorted({entry["signer_id"] for entry in test_entries}))
     return ExperimentData(partitions, ready, training_entries, validation_entries, store, schema, split, fold, summary["manifest_hash"], summary,
-                          validation_failed_entries)
+                          validation_failed_entries, test_entries, test_failed_entries, flagged_clip_ids)
 
 
 def check_ctc_feasibility(entries: list[dict], vocabulary: GlossVocabulary, minimum: MinimumInputFrames, maximum_fraction: float) -> tuple[list, dict]:
@@ -226,7 +286,10 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     source = None
     if mode in ("psl_transfer", "isharah_intermediate") and resume is None:
         source = load_checkpoint(configuration["transfer"]["source_checkpoint_path"], "cpu")
-    data = prepare_experiment_data(configuration, ("train", "validation"))
+    sealed_test = bool(configuration["training"]["sealed_test_monitoring"])
+    data = prepare_experiment_data(configuration, ("train", "validation", "test") if sealed_test else ("train", "validation"))
+    if sealed_test and not data.test_entries:
+        raise ExperimentDataError("training.sealed_test_monitoring needs test clips, but the fold has none ready.")
     schema_description = data.schema.describe()
     if resume is not None:
         if (resume["metadata"]["split_manifest_hash"], resume["metadata"]["fold_index"]) != (
@@ -280,6 +343,10 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         if training_wer_dataset else None
     if not data.validation_entries:
         raise ExperimentDataError("no validation clips: checkpoint selection on validation WER is impossible.")
+    test_loader = None
+    if sealed_test:
+        test_dataset = MVSDataset(data.test_entries, data.store, data.schema, standardizer, vocabulary, None, experiment["seed"])
+        test_loader, _ = build_data_loader(test_dataset, data_configuration["validation_batch_size"], False, configuration, device)
     sentence_bank, bank_entries, bank_source = build_sentence_bank(configuration, data, vocabulary)
     write_experiment_files(output_folder, configuration, data, vocabulary, standardizer, bank_entries, feasibility, statistics_source)
     metadata = {
@@ -305,7 +372,8 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
                 metadata["trainable_parameters"], device)
     context = TrainingContext(model, train_loader, train_dataset, train_sampler, validation_loader, training_wer_loader, vocabulary,
                               sentence_bank, configuration, output_folder, device, metadata, deadline,
-                              validation_failed_references=[list(entry["gloss_sequence"]) for entry in data.validation_failed_entries])
+                              validation_failed_entries=data.validation_failed_entries, test_loader=test_loader,
+                              test_failed_entries=data.test_failed_entries, flagged_clip_ids=data.flagged_clip_ids)
     summary = run_training(context, phases, resume)
     run_metadata = {"experiment": experiment["name"], "training_mode": mode, "summary": summary, "phases": [phase.__dict__ for phase in phases],
                     "transfer": transfer_report, "ctc_feasibility": feasibility, "trainable_parameters": metadata["trainable_parameters"],

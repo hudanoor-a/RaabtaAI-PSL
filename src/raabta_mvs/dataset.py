@@ -124,7 +124,8 @@ class MVSDataset:
         if self.augmentation:
             generator = create_augmentation_generator(self.seed, self.epoch, index)
             minimum = self.minimum_input_frames(targets) if self.minimum_input_frames and targets else 1
-            sequence, applied = augment_sequence(sequence, self.augmentation, generator, self.part_of_joint, minimum)
+            sequence, applied = augment_sequence(sequence, self.augmentation, generator, self.part_of_joint, minimum,
+                                                 self.schema.selection.bone_edges)
         features, valid = extract_features(sequence, self.schema)
         if self.standardizer is not None:
             features = self.standardizer.apply(features, valid)

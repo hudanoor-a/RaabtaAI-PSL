@@ -1,0 +1,62 @@
+# PSL clips that must not be used as training labels. Applied by data.label_exclusion_list_path.
+# Training drops every matching clip. Validation and test keep them and report a second WER without them.
+# professional_check_false: an expert marked the signer's sentence as signed wrong (signers 10, 11, 12 checked;
+#   signers 1-9 were not checked).
+# multi_repetition_clip: signer 10 sentences 1, 2, 4, 6, 7 hold several repetitions in one clip.
+# over_600_frames: any signer 10 clip of 601 frames or more (also a multi-repetition sign).
+signer_id,sentence_id,clip_id,minimum_frame_count,reason
+10,3,,,professional_check_false
+10,7,,,professional_check_false
+10,9,,,professional_check_false
+10,10,,,professional_check_false
+10,14,,,professional_check_false
+10,15,,,professional_check_false
+10,16,,,professional_check_false
+10,19,,,professional_check_false
+10,24,,,professional_check_false
+10,25,,,professional_check_false
+10,26,,,professional_check_false
+10,31,,,professional_check_false
+10,32,,,professional_check_false
+10,33,,,professional_check_false
+10,34,,,professional_check_false
+10,38,,,professional_check_false
+10,46,,,professional_check_false
+10,50,,,professional_check_false
+10,51,,,professional_check_false
+10,54,,,professional_check_false
+10,55,,,professional_check_false
+10,56,,,professional_check_false
+10,59,,,professional_check_false
+11,7,,,professional_check_false
+11,13,,,professional_check_false
+11,14,,,professional_check_false
+11,16,,,professional_check_false
+11,19,,,professional_check_false
+11,21,,,professional_check_false
+11,22,,,professional_check_false
+11,31,,,professional_check_false
+11,34,,,professional_check_false
+11,35,,,professional_check_false
+11,43,,,professional_check_false
+11,46,,,professional_check_false
+11,50,,,professional_check_false
+11,51,,,professional_check_false
+12,9,,,professional_check_false
+12,12,,,professional_check_false
+12,17,,,professional_check_false
+12,19,,,professional_check_false
+12,21,,,professional_check_false
+12,22,,,professional_check_false
+12,35,,,professional_check_false
+12,45,,,professional_check_false
+12,46,,,professional_check_false
+12,47,,,professional_check_false
+12,54,,,professional_check_false
+12,62,,,professional_check_false
+10,1,,,multi_repetition_clip
+10,2,,,multi_repetition_clip
+10,4,,,multi_repetition_clip
+10,6,,,multi_repetition_clip
+10,7,,,multi_repetition_clip
+10,,,601,over_600_frames
