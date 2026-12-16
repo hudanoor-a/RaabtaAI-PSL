@@ -1045,6 +1045,70 @@ validation WER, sealed test WER, final WER per held-out signer), and `/kaggle/wo
     ])
 
 
+def build_speed_comparison_notebook() -> dict:
+    return notebook([
+        markdown("""# Compare test-time speed variants on the validation signers of the 3 folds
+
+Attach the code dataset, the pose dataset, the PSL prep output and the two finished fold runs (their `best.pt` files).
+Each fold's validation partition runs at several speeds (`scripts/compare_test_time_speeds.py`); greedy WER per variant and
+per signer is printed as `TTA` lines and written to `/kaggle/working/tta_fold<k>.json`. Validation only: test is not touched.
+"""),
+        code('''REPOSITORY_SOURCE = "attached"
+ATTACHED_REPOSITORY_PATH = None
+GITHUB_REPOSITORY = "hudanoor-a/RaabtaAI-PSL"
+REPOSITORY_BRANCH = "main"
+REPOSITORY_COMMIT = None
+GITHUB_TOKEN_SECRET_NAME = "github_token1"
+FOLD_FILE = "configs/psl_three_fold_signers.json"
+EXPECTED_SPLIT_HASH = "''' + FOLD_SPLIT_HASH + '''"
+FOLDS = [0, 1, 2]
+'''),
+        code('''
+import torch
+if not torch.cuda.is_available():
+    raise RuntimeError("STOP: CUDA is not available in this session.")
+'''),
+        code(FOLD_BOOTSTRAP),
+        code('''
+import threading
+from psl_baseline_inputs import discover_prepared_psl_inputs, discover_psl_checkpoint, infer_pose_path_remapping, link_prepared_cache
+from raabta_mvs.checkpointing import load_checkpoint
+from raabta_mvs.dataset import PreparedSequenceStore
+from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
+from raabta_mvs.dataset_splitting import create_split_from_fold_file, write_split_manifest
+MANIFEST_PATH, _, _ = discover_prepared_psl_inputs()
+REMAPPING = infer_pose_path_remapping(MANIFEST_PATH)
+entries = load_manifest(MANIFEST_PATH)
+split = create_split_from_fold_file(entries, "psl", REPOSITORY / FOLD_FILE)
+assert split["split_hash"] == EXPECTED_SPLIT_HASH, split["split_hash"]
+SPLIT = "/kaggle/working/split.json"
+write_split_manifest(split, SPLIT)
+checkpoints = {k: discover_psl_checkpoint(f"PSL_STJA_FOLD{k}", "best.pt") for k in FOLDS}
+preprocessing = load_checkpoint(checkpoints[0], "cpu")["metadata"]["preprocessing_configuration"]
+store = PreparedSequenceStore(preprocessing, "/kaggle/working/cache")
+print("cache", json.dumps(link_prepared_cache(store, remap_pose_paths(entries, REMAPPING))))
+
+def run(k, gpu):
+    arguments = [sys.executable, str(REPOSITORY / "scripts" / "compare_test_time_speeds.py"), "--checkpoint", checkpoints[k],
+                 "--manifest", MANIFEST_PATH, "--split", SPLIT, "--output", f"/kaggle/working/tta_fold{k}.json",
+                 "--cache-folder", "/kaggle/working/cache", "--remapping", json.dumps(REMAPPING)]
+    process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               env=dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONUNBUFFERED="1"))
+    for line in process.stdout:
+        print(f"[fold {k}] {line}", end="", flush=True)
+    process.wait()
+    if process.returncode:
+        raise RuntimeError(f"fold {k} failed")
+
+threads = [threading.Thread(target=run, args=(k, k % max(1, torch.cuda.device_count()))) for k in FOLDS]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+'''),
+    ])
+
+
 NOTEBOOKS = {
     "pose_extraction/validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
@@ -1112,6 +1176,7 @@ NOTEBOOKS = {
     "training/smoke_psl_folds.ipynb": lambda: build_fold_notebook([0], smoke_test=True),
     "training/train_psl_folds_0_1.ipynb": lambda: build_fold_notebook([0, 1]),
     "training/train_psl_fold_2.ipynb": lambda: build_fold_notebook([2]),
+    "evaluation/compare_test_time_speeds.ipynb": build_speed_comparison_notebook,
 }
 
 

@@ -177,4 +177,26 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
     assert fold["test"]["verified_clips"] < fold["test"]["clips"] and fold["validation"]["verified_clips"] == fold["validation"]["clips"]
     assert fold["validation"]["wer_beam"] is not None and fold["test"]["wer_beam"] is not None
     assert fold["selection_bias"]["sealed_test_wer_at_best_epoch"] is not None
+    from compare_test_time_speeds import compare
+    report = compare(experiment / "checkpoints" / "best.pt", str(tmp_path / "manifest.jsonl"), str(tmp_path / "split.json"), "validation",
+                     None, {}, "cpu", limit=3)
+    assert set(report) >= {"speed_1.0", "average_0.75_1_1.33", "confident_0.5_to_2"} and all(v["all"] is not None for v in report.values())
     assert (experiment / "evaluation" / "fold_summary.json").is_file() and (experiment / "evaluation" / "plots" / "final_wer_by_signer.png").is_file()
+
+
+def test_test_time_speeds_change_length_and_combine_without_labels():
+    torch = pytest.importorskip("torch")
+    from raabta_mvs.evaluation import change_speed, combine_speed_outputs
+    sequence = make_sequence(frames=60)
+    assert change_speed(sequence, 0.5).frame_count == 120 and change_speed(sequence, 2.0).frame_count == 30
+    assert change_speed(sequence, 1.0) is sequence
+    base = torch.log_softmax(torch.randn(20, 6, generator=torch.Generator().manual_seed(0)), dim=-1)
+    same, length = combine_speed_outputs([(0.75, base, 20), (1.0, base, 20), (1.33, base, 20)], "average")
+    assert length == 20 and torch.allclose(same, base, atol=1e-5)
+    stretched = torch.nn.functional.interpolate(base.exp().T[None], size=27, mode="linear", align_corners=True)[0].T.log()
+    mixed, length = combine_speed_outputs([(0.75, stretched, 27), (1.0, base, 20)], "average")
+    assert length == 20 and mixed.shape == (20, 6) and torch.allclose(mixed.exp().sum(-1), torch.ones(20), atol=1e-4)
+    peaked = torch.log_softmax(base * 10, dim=-1)
+    assert combine_speed_outputs([(1.0, base, 20), (2.0, peaked, 20)], "most_confident")[0] is peaked
+    with pytest.raises(ValueError):
+        combine_speed_outputs([(1.0, base, 20), (2.0, base, 20)], "median")
