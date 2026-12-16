@@ -116,8 +116,7 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
     from raabta_mvs.configuration import load_training_configuration
     from raabta_mvs.dataset_manifest import build_manifest_entries, write_manifest
     from raabta_mvs.dataset_splitting import create_split_manifest
-    from raabta_mvs.experiment_pipeline import ExperimentDataError, check_disjoint_signers, run_experiment
-    from raabta_mvs.fold_evaluation import evaluate_fold
+    from raabta_mvs.experiment_pipeline import ExperimentDataError, check_disjoint_signers
     from raabta_mvs.pose_loading import discover_pose_clips
     from raabta_mvs.synthetic_data import build_synthetic_sentences, write_synthetic_annotations, write_synthetic_pose_dataset
 
@@ -138,17 +137,29 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
 
     with pytest.raises(ExperimentDataError, match="signer leakage"):
         check_disjoint_signers({"train": [{"signer_id": 1}], "test": [{"signer_id": 1}]}, {"signers": {"train": [1], "test": [1]}})
-    configuration = load_training_configuration(REPOSITORY / "configs" / "mvs_training_folds.yaml", [
-        f"data.manifest_path={(tmp_path / 'manifest.jsonl').as_posix()}", f"data.split_manifest_path={(tmp_path / 'split.json').as_posix()}",
-        f"data.sentence_bank_path={(tmp_path / 'bank.jsonl').as_posix()}", f"data.cache_folder={(tmp_path / 'cache').as_posix()}",
-        f"data.label_exclusion_list_path={(tmp_path / 'exclusions.csv').as_posix()}",
-        f"experiment.output_root={(tmp_path / 'runs').as_posix()}", "experiment.name=FOLD_CHECK", "data.batch_size=4", "data.validation_batch_size=4",
-        "data.num_workers=0", "training.maximum_epochs=3", "training.device=cpu",
-        "training.validation_every_n_epochs=2", "data.preload_prepared_sequences=true", "training.session_deadline_minutes=null",
-        "model.spatial_encoder=linear_projection", "model.projection_dimension=16", "model.temporal_channels=16", "model.lstm_hidden_dimension=8",
-        "data.training_wer_subset_size=0"])
-    result = run_experiment(configuration)
-    experiment = tmp_path / "runs" / "FOLD_CHECK"
+    import sys
+    sys.path.insert(0, str(REPOSITORY / "scripts"))
+    from psl_baseline_inputs import link_prepared_cache
+    from run_psl_fold import run_fold
+    from raabta_mvs.dataset import PreparedSequenceStore
+    from raabta_mvs.feature_extraction import build_feature_schema
+
+    defaults = load_training_configuration(REPOSITORY / "configs" / "mvs_training_folds.yaml")
+    schema = build_feature_schema("mvs_core")
+    store_settings = dict(defaults["preprocessing"], joint_selection=schema.joint_selection, coordinate_dimensions=schema.coordinate_dimensions)
+    team = PreparedSequenceStore(store_settings, tmp_path / "team" / "cache", schema.use_recovered_hands)   # an earlier prep output
+    for entry in entries[:5]:
+        team.prepare(entry)
+    ours = PreparedSequenceStore(store_settings, tmp_path / "runs" / "cache", schema.use_recovered_hands)
+    report = link_prepared_cache(ours, entries, input_root=tmp_path / "team")
+    assert report["linked"] == 5 and report["matching_keys"] == 5
+    fold_result = run_fold(0, str(REPOSITORY / "configs" / "mvs_training_folds.yaml"), str(tmp_path / "manifest.jsonl"), str(tmp_path / "split.json"),
+                       str(tmp_path / "bank.jsonl"), str(tmp_path / "exclusions.csv"), str(tmp_path / "runs"), str(tmp_path / "published"), [
+        "data.batch_size=4", "data.validation_batch_size=4", "data.num_workers=0", "training.maximum_epochs=3", "training.device=cpu",
+        "training.validation_every_n_epochs=2", "training.sealed_test_every_n_epochs=1", "training.session_deadline_minutes=null",
+        "model.spatial_encoder=linear_projection", "model.projection_dimension=16", "model.temporal_channels=16", "model.lstm_hidden_dimension=8"],
+        device="cpu")
+    experiment = tmp_path / "runs" / "PSL_STJA_FOLD0"
     summary = json.loads((experiment / "dataset_summary.json").read_text(encoding="utf-8"))
     assert summary["label_exclusions"]["training_clips_excluded"] == expected_excluded > 0
     assert summary["exclusions"]["train"]["excluded:label_exclusion_list"] == expected_excluded
@@ -161,8 +172,8 @@ def test_training_applies_the_exclusion_list_checks_signers_and_writes_a_sealed_
     assert set(json.loads(sealed[-1]["sealed_test_wer_by_signer"])) == {str(test_signer)} and sealed[-1]["sealed_test_wer_verified"] is not None
     for plot in ("loss", "wer", "validation_wer_by_signer", "sealed_test_wer"):
         assert (experiment / "plots" / f"{plot}.png").is_file()
-    fold = evaluate_fold(experiment, str(tmp_path / "manifest.jsonl"), str(tmp_path / "split.json"), str(tmp_path / "bank.jsonl"),
-                         str(tmp_path / "exclusions.csv"), training_summary=result["summary"])
+    fold = fold_result
+    assert (tmp_path / "published" / "fold0_summary.json").is_file() and (tmp_path / "published" / "fold0_plots" / "sealed_test_wer.png").is_file()
     assert fold["test"]["verified_clips"] < fold["test"]["clips"] and fold["validation"]["verified_clips"] == fold["validation"]["clips"]
     assert fold["validation"]["wer_beam"] is not None and fold["test"]["wer_beam"] is not None
     assert fold["selection_bias"]["sealed_test_wer_at_best_epoch"] is not None

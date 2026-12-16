@@ -42,7 +42,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "scheduler": "reduce_on_plateau", "scheduler_factor": 0.5, "scheduler_patience": 4, "minimum_learning_rate": 0.000001,
                  "early_stopping_patience": 12, "early_stopping_minimum_delta": 0.001, "monitor": "validation_wer", "device": "auto",
                  "session_deadline_minutes": None, "sealed_test_monitoring": False, "maximum_nonfinite_batch_fraction": 0.05,
-                 "validation_every_n_epochs": 1},
+                 "validation_every_n_epochs": 1, "sealed_test_every_n_epochs": 1},
     "transfer": {"source_checkpoint_path": None, "normalization_statistics": "source",
                  "head_warmup": {"epochs": 3, "freeze_encoder": True, "classifier_learning_rate": 0.001},
                  "full_finetuning": {"maximum_epochs": 50, "encoder_learning_rate": 0.00005, "classifier_learning_rate": 0.0003,
@@ -104,7 +104,8 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
     if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:
         problems.append("data.maximum_invalid_alignment_fraction must be in [0, 1)")
-    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience", "validation_every_n_epochs"):
+    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience", "validation_every_n_epochs",
+                 "sealed_test_every_n_epochs"):
         if not isinstance(training[name], int) or training[name] < (0 if name == "scheduler_patience" else 1):
             problems.append(f"training.{name} must be a positive integer")
     for name in ("learning_rate", "minimum_learning_rate", "adam_epsilon"):

@@ -161,3 +161,26 @@ def infer_pose_path_remapping(manifest_path, input_root="/kaggle/input"):
                and (folder.parent / relative).is_file()]
     root = _choose_attachment(f"pose tree holding {relative}", [folder.parent for folder in matches], required=True)
     return {old_prefix: str(root)}
+
+
+def link_prepared_cache(store, entries, input_root="/kaggle/input"):
+    """Reuse an attached prepared-sequence cache (for example the PSL prep output) when its preprocessing hash matches.
+
+    Links every attached .npz of the folder named like the store's configuration hash into the store's own cache folder
+    (a writable copy is not needed: files are only read). Then counts the manifest clips whose exact cache key exists:
+    the key also covers each pose file's path, size and modification time, so a different pose mount gives no hits.
+    Returns {"source", "linked", "clips", "matching_keys"}; nothing is linked when no attached folder matches."""
+    if store.cache_folder is None:
+        return {"source": None, "linked": 0, "clips": len(entries), "matching_keys": 0}
+    sources = [folder for folder, _, filenames in _attached_files(input_root)
+               if folder.name == store.configuration_hash and any(name.endswith(".npz") for name in filenames)]
+    linked = 0
+    for source in sources[:1]:
+        for path in source.glob("*.npz"):
+            target = store.cache_folder / path.name
+            if not target.exists():
+                target.symlink_to(path)
+                linked += 1
+    matching = sum((store.cache_folder / f"{e['dataset_name']}_{e['clip_id']}_{store.cache_key(e)}.npz").exists()
+                   for e in entries if e.get("status") == "available" and e.get("landmark_path"))
+    return {"source": str(sources[0]) if sources else None, "linked": linked, "clips": len(entries), "matching_keys": matching}

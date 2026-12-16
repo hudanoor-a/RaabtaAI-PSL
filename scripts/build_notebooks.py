@@ -867,25 +867,27 @@ FOLD_BOOTSTRAP = BOOTSTRAP.replace(
 assert "REPOSITORY_COMMIT.txt" in FOLD_BOOTSTRAP and "glob(" in FOLD_BOOTSTRAP
 
 
-def build_fold_notebook(fold_index: int, smoke_test: bool = False) -> dict:
+def build_fold_notebook(folds: list[int], smoke_test: bool = False) -> dict:
+    names = " and ".join(str(fold) for fold in folds)
     title = ("Smoke check of the PSL 3-fold pipeline (CPU, tiny)" if smoke_test else
-             f"Train and evaluate PSL STJA, signer fold {fold_index} of 3")
+             f"Train and evaluate PSL STJA, signer fold{'s' if len(folds) > 1 else ''} {names} of 3")
     mode_note = ("\n`SMOKE_TEST = True`: 2 epochs on 64 clips per partition and 64 evaluation clips, on CPU. Pipeline check only.\n"
-                 if smoke_test else "\nThe notebook stops at once if no CUDA GPU is attached.\n")
+                 if smoke_test else "\nThe notebook stops at once if no CUDA GPU is attached. Accelerator: GPU T4 x2 (one fold per GPU).\n")
+    workers = 4 if len(folds) == 1 else 2
     return notebook([
-        markdown(f"# {title}\n\n" + f"""
-CTR-GCN with STJA from scratch (`configs/mvs_training_folds.yaml`) on fold {fold_index} of the 3-fold signer split
-(`configs/psl_three_fold_signers.json`): 8 training signers, 2 validation signers, 2 test signers. Every signer is held out once
-over the three folds. Wrong labels (`configs/psl_label_exclusions.csv`) are left out of training. Validation and test keep every
-clip and also report a verified-only WER.
+        markdown(f"# {title}\n\n" + """
+CTR-GCN with STJA from scratch (`configs/mvs_training_folds.yaml`) on the 3-fold signer split
+(`configs/psl_three_fold_signers.json`): per fold 8 training signers, 2 validation signers, 2 test signers. Every signer is held
+out once over the three folds. Wrong labels (`configs/psl_label_exclusions.csv`) are left out of training. Validation and test
+keep every clip and also report a verified-only WER.
 
 Attach: the code dataset (`REPOSITORY_SOURCE = "attached"`), the pose dataset `hudanahmad/raabtaai-psl-poses-by-sentence`
-and the prep notebook output `hudanahmad/6-psl-data-prep` (manifest and sentence bank; its old split is not used).
+and the prep notebook output `hudanahmad/6-psl-data-prep` (manifest, sentence bank and prepared cache; its old split is not used).
 The split is rebuilt here from the manifest and must match `EXPECTED_SPLIT_HASH`.
 
-One session: train with early stopping on validation WER (the epoch cap fits about 12 hours on a T4), log a sealed test WER
-every epoch (never used for any choice), then evaluate `best.pt` on validation and test with the same code (greedy and beam).
-All metrics and plots are written to `/kaggle/working`.
+Each fold runs `scripts/run_psl_fold.py` in its own process on its own GPU (`CUDA_VISIBLE_DEVICES`): training with early
+stopping on validation WER, a sealed test log on the side (never used for any choice), then `best.pt` on validation and test
+with the same code (greedy and beam, all clips and verified clips). Everything is written to `/kaggle/working`.
 """ + mode_note),
         markdown("## 1. Settings"),
         code(f'''# ---- repository ----
@@ -896,20 +898,20 @@ REPOSITORY_BRANCH = "main"
 REPOSITORY_COMMIT = None
 GITHUB_TOKEN_SECRET_NAME = "github_token1"
 
-FOLD_INDEX = {fold_index}
-EXPERIMENT_NAME = f"PSL_STJA_FOLD{{FOLD_INDEX}}"
+FOLDS = {list(folds)}                      # one process per fold, fold i on GPU i
 CONFIG_FILE = "configs/mvs_training_folds.yaml"
 FOLD_FILE = "configs/psl_three_fold_signers.json"
 LABEL_EXCLUSION_LIST = "configs/psl_label_exclusions.csv"
 EXPECTED_SPLIT_HASH = "{FOLD_SPLIT_HASH}"
 POSE_PATH_REMAPPING = None               # None = detect; {{}} = manifest paths as they are
-BATCH_SIZE = 16
 SEED = 20261125
+BATCH_SIZE = 16
 # ---- speed switches (None = value in CONFIG_FILE) ----
-NUM_WORKERS = None                       # data.num_workers
+NUM_WORKERS = {workers}                          # data.num_workers per fold process (the session has 4 CPU cores)
 DETERMINISTIC = None                     # experiment.deterministic
 PRELOAD_IN_RAM = None                    # data.preload_prepared_sequences
 VALIDATION_EVERY_N_EPOCHS = None         # training.validation_every_n_epochs
+REUSE_PREPARED_CACHE = True              # link the prep output's cache when its preprocessing hash matches
 SMOKE_TEST = {smoke_test}
 EXTRA_OVERRIDES = []                     # e.g. ["augmentation.bone_length_jitter.probability=0.0"] for an ablation
 OUTPUT_ROOT = "/kaggle/working/raabta_mvs"
@@ -920,15 +922,19 @@ FINAL_EVALUATION_RESERVE_MINUTES = 60    # kept free for best.pt evaluation on v
         code('''
 import torch
 GPU = torch.cuda.is_available()
-print("torch", torch.__version__, "| CUDA:", GPU, "|", torch.cuda.get_device_name(0) if GPU else "no GPU")
+GPU_COUNT = torch.cuda.device_count() if GPU else 0
+print("torch", torch.__version__, "| CUDA:", GPU, "|", [torch.cuda.get_device_name(i) for i in range(GPU_COUNT)])
 if not GPU and not SMOKE_TEST:
-    raise RuntimeError("STOP: CUDA is not available in this session. Turn on the GPU accelerator (T4) and run again. Nothing was trained.")
+    raise RuntimeError("STOP: CUDA is not available in this session. Turn on the GPU accelerator (T4 x2) and run again. Nothing was trained.")
+PARALLEL = SMOKE_TEST or GPU_COUNT >= len(FOLDS)
+if not PARALLEL:
+    print(f"Only {GPU_COUNT} GPU(s) for {len(FOLDS)} folds: the folds run one after another on GPU 0.")
 '''),
         markdown("## 3. Environment"),
         code(FOLD_BOOTSTRAP),
-        markdown("## 4. Inputs, split and configuration"),
+        markdown("## 4. Inputs, split, prepared cache"),
         code(DISCOVERY + '''
-from psl_baseline_inputs import discover_prepared_psl_inputs, infer_pose_path_remapping, restore_psl_archive_if_needed
+from psl_baseline_inputs import discover_prepared_psl_inputs, infer_pose_path_remapping, link_prepared_cache, restore_psl_archive_if_needed
 MANIFEST_PATH, TEAM_SPLIT_PATH, SENTENCE_BANK_PATH = discover_prepared_psl_inputs()
 print("Prepared PSL inputs:", MANIFEST_PATH, SENTENCE_BANK_PATH, "(team split, not used: " + TEAM_SPLIT_PATH + ")", sep="\\n")
 restore_psl_archive_if_needed(MANIFEST_PATH)
@@ -936,24 +942,22 @@ if POSE_PATH_REMAPPING is None:
     POSE_PATH_REMAPPING = infer_pose_path_remapping(MANIFEST_PATH)
 print("pose path remapping:", POSE_PATH_REMAPPING)
 
-from raabta_mvs.dataset_manifest import load_manifest
+from raabta_mvs.configuration import load_training_configuration
+from raabta_mvs.dataset import PreparedSequenceStore
+from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import create_split_from_fold_file, select_fold, write_split_manifest
-split = create_split_from_fold_file(load_manifest(MANIFEST_PATH), "psl", REPOSITORY / FOLD_FILE)
+from raabta_mvs.feature_extraction import build_feature_schema
+entries = load_manifest(MANIFEST_PATH)
+split = create_split_from_fold_file(entries, "psl", REPOSITORY / FOLD_FILE)
 if split["split_hash"] != EXPECTED_SPLIT_HASH:
     raise ValueError(f"split hash {split['split_hash']} differs from {EXPECTED_SPLIT_HASH}: a different manifest or fold file is attached.")
 SPLIT_MANIFEST_PATH = "/kaggle/working/raabta_mvs_split/psl_three_fold_split.json"
 write_split_manifest(split, SPLIT_MANIFEST_PATH)
-fold = select_fold(split, FOLD_INDEX)
-print("fold", FOLD_INDEX, "signers:", fold["signers"], "clips:", fold["clip_counts"])
+for fold_index in FOLDS:
+    fold = select_fold(split, fold_index)
+    print("fold", fold_index, "signers:", fold["signers"], "clips:", fold["clip_counts"])
 
-SESSION_DEADLINE_AT = NOTEBOOK_STARTED_AT + (SESSION_LIMIT_HOURS * 60 - FINAL_EVALUATION_RESERVE_MINUTES) * 60
-from raabta_mvs.configuration import load_training_configuration
-overrides = [f"experiment.name={EXPERIMENT_NAME}", f"experiment.seed={SEED}", f"experiment.output_root={OUTPUT_ROOT}",
-             f"data.manifest_path={MANIFEST_PATH}", f"data.split_manifest_path={SPLIT_MANIFEST_PATH}", f"data.fold_index={FOLD_INDEX}",
-             f"data.sentence_bank_path={SENTENCE_BANK_PATH}", f"data.batch_size={BATCH_SIZE}",
-             f"data.label_exclusion_list_path={REPOSITORY / LABEL_EXCLUSION_LIST}",
-             f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}", f"data.cache_folder={OUTPUT_ROOT}/cache",
-             f"training.session_deadline_minutes={SESSION_LIMIT_HOURS * 60 - FINAL_EVALUATION_RESERVE_MINUTES}"]
+overrides = [f"experiment.seed={SEED}", f"data.batch_size={BATCH_SIZE}", f"data.pose_path_remapping={json.dumps(POSE_PATH_REMAPPING)}"]
 for key, value in (("data.num_workers", NUM_WORKERS), ("experiment.deterministic", DETERMINISTIC),
                    ("data.preload_prepared_sequences", PRELOAD_IN_RAM), ("training.validation_every_n_epochs", VALIDATION_EVERY_N_EPOCHS)):
     if value is not None:
@@ -961,48 +965,82 @@ for key, value in (("data.num_workers", NUM_WORKERS), ("experiment.deterministic
 if SMOKE_TEST:
     overrides += ["training.maximum_epochs=2", "data.clip_limit_per_partition=64", f"training.device={'cuda' if GPU else 'cpu'}",
                   "data.num_workers=0", "experiment.smoke_test=true"]
-configuration = load_training_configuration(REPOSITORY / CONFIG_FILE, overrides + EXTRA_OVERRIDES)
+overrides += EXTRA_OVERRIDES
+configuration = load_training_configuration(REPOSITORY / CONFIG_FILE, overrides)
 print(json.dumps({k: configuration[k] for k in ("experiment", "data", "augmentation", "training")}, indent=1, default=str))
+
+if REUSE_PREPARED_CACHE:
+    schema = build_feature_schema(configuration["data"]["feature_schema"])
+    store = PreparedSequenceStore(dict(configuration["preprocessing"], joint_selection=schema.joint_selection,
+                                       coordinate_dimensions=schema.coordinate_dimensions), f"{OUTPUT_ROOT}/cache", schema.use_recovered_hands)
+    cache_report = link_prepared_cache(store, remap_pose_paths([e for e in entries if e["dataset_name"] == "psl"], POSE_PATH_REMAPPING))
+    print("prepared cache", store.configuration_hash, json.dumps(cache_report))
+    if not cache_report["matching_keys"]:
+        print("The attached prepared cache does not match these pose files (hash or file keys differ): clips are prepared from the poses.")
 '''),
-        markdown("## 5. Train (early stopping and best.pt on validation WER; sealed test log on the side)"),
+        markdown("## 5. Train and evaluate every fold (one process per GPU)"),
         code('''
-from raabta_mvs.experiment_pipeline import run_experiment
-EXPERIMENT_FOLDER = Path(OUTPUT_ROOT) / EXPERIMENT_NAME
-result = run_experiment(configuration, session_deadline_at=SESSION_DEADLINE_AT)
-print(json.dumps(result["summary"], indent=1))
+import threading
+SESSION_DEADLINE_AT = NOTEBOOK_STARTED_AT + (SESSION_LIMIT_HOURS * 60 - FINAL_EVALUATION_RESERVE_MINUTES) * 60
+
+def command(fold_index):
+    arguments = [sys.executable, str(REPOSITORY / "scripts" / "run_psl_fold.py"), "--fold", str(fold_index),
+                 "--config", str(REPOSITORY / CONFIG_FILE), "--manifest", MANIFEST_PATH, "--split", SPLIT_MANIFEST_PATH,
+                 "--sentence-bank", SENTENCE_BANK_PATH, "--exclusions", str(REPOSITORY / LABEL_EXCLUSION_LIST),
+                 "--output-root", OUTPUT_ROOT, "--publish-folder", "/kaggle/working", "--deadline-at", str(SESSION_DEADLINE_AT)]
+    if SMOKE_TEST:
+        arguments += ["--evaluation-clip-limit", "64"]
+    for override in overrides:
+        arguments += ["--override", override]
+    return arguments
+
+def forward(process, fold_index):
+    with open(f"/kaggle/working/fold{fold_index}.log", "w") as log:
+        for line in process.stdout:
+            log.write(line)
+            log.flush()
+            print(f"[fold {fold_index}] {line}", end="", flush=True)
+
+def launch(fold_index, gpu):
+    environment = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONUNBUFFERED="1")
+    process = subprocess.Popen(command(fold_index), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environment)
+    thread = threading.Thread(target=forward, args=(process, fold_index), daemon=True)
+    thread.start()
+    return process, thread
+
+failures = []
+groups = [list(enumerate(FOLDS))] if PARALLEL else [[(0, fold_index)] for fold_index in FOLDS]
+for group in groups:
+    running = [(fold_index,) + launch(fold_index, gpu) for gpu, fold_index in group]
+    for fold_index, process, thread in running:
+        process.wait()
+        thread.join()
+        if process.returncode:
+            failures.append(fold_index)
+if failures:
+    raise RuntimeError(f"folds {failures} failed: see /kaggle/working/fold<k>.log")
 '''),
-        markdown("## 6. Evaluate best.pt on validation and test (same code, greedy and beam)"),
-        code('''
-import shutil
-from raabta_mvs.fold_evaluation import evaluate_fold
-summary = evaluate_fold(EXPERIMENT_FOLDER, MANIFEST_PATH, SPLIT_MANIFEST_PATH, SENTENCE_BANK_PATH, str(REPOSITORY / LABEL_EXCLUSION_LIST),
-                        device="cuda" if GPU else "cpu", cache_folder=f"{OUTPUT_ROOT}/cache", pose_path_remapping=POSE_PATH_REMAPPING,
-                        maximum_clips=64 if SMOKE_TEST else None, training_summary=result["summary"])
-plots = Path(f"/kaggle/working/fold{FOLD_INDEX}_plots")
-shutil.copyfile(EXPERIMENT_FOLDER / "evaluation" / "fold_summary.json", f"/kaggle/working/fold{FOLD_INDEX}_summary.json")
-shutil.copytree(EXPERIMENT_FOLDER / "plots", plots, dirs_exist_ok=True)
-shutil.copyfile(EXPERIMENT_FOLDER / "evaluation" / "plots" / "final_wer_by_signer.png", plots / "final_wer_by_signer.png")
-for partition in ("validation", "test"):
-    part = summary[partition]
-    print(f"{partition:10s} signers {summary['signers'][partition]}: WER greedy {part['wer_greedy']} beam {part['wer_beam']} | "
-          f"verified greedy {part['verified_wer_greedy']} beam {part['verified_wer_beam']} | per signer {part['per_signer_wer_greedy']}")
-print("selection bias:", json.dumps(summary["selection_bias"], indent=1))
-print("RESULT", json.dumps({"fold": FOLD_INDEX, "status": summary["training_status"], "best_epoch": summary["best_epoch"],
-                            "validation_wer": summary["validation"]["wer_greedy"], "test_wer": summary["test"]["wer_greedy"]}))
-'''),
+        markdown("## 6. Results"),
         code('''
 from IPython.display import Image, display
-for plot in sorted(Path(f"/kaggle/working/fold{FOLD_INDEX}_plots").glob("*.png")):
-    print(plot.name)
-    display(Image(filename=str(plot)))
+for fold_index in FOLDS:
+    summary = json.loads(Path(f"/kaggle/working/fold{fold_index}_summary.json").read_text())
+    for partition in ("validation", "test"):
+        part = summary[partition]
+        print(f"fold {fold_index} {partition:10s} signers {summary['signers'][partition]}: WER greedy {part['wer_greedy']} beam {part['wer_beam']} | "
+              f"verified greedy {part['verified_wer_greedy']} beam {part['verified_wer_beam']} | per signer {part['per_signer_wer_greedy']}")
+    print("selection bias:", json.dumps(summary["selection_bias"]))
+    for plot in sorted(Path(f"/kaggle/working/fold{fold_index}_plots").glob("*.png")):
+        print(plot.name)
+        display(Image(filename=str(plot)))
 '''),
         markdown('''
 ## Outputs
 
 `/kaggle/working/fold<k>_summary.json` (validation and test WER, greedy and beam, all clips and verified clips, per signer,
-selection-bias report), `/kaggle/working/fold<k>_plots/` (loss, validation WER, per-signer validation WER, sealed test WER,
-final WER per held-out signer), and `/kaggle/working/raabta_mvs/PSL_STJA_FOLD<k>/` (checkpoints, logs including
-`logs/sealed_test_history.csv`, `evaluation/validation/` and `evaluation/test/`).
+selection-bias report), `/kaggle/working/fold<k>.log`, `/kaggle/working/fold<k>_plots/` (loss, validation WER, per-signer
+validation WER, sealed test WER, final WER per held-out signer), and `/kaggle/working/raabta_mvs/PSL_STJA_FOLD<k>/`
+(checkpoints, logs including `logs/sealed_test_history.csv`, `evaluation/validation/` and `evaluation/test/`).
 '''),
     ])
 
@@ -1071,10 +1109,9 @@ NOTEBOOKS = {
     "evaluation/evaluate_psl_baseline_test.ipynb": build_evaluate_psl_baseline,
     "evaluation/evaluate_psl_stja_test.ipynb": lambda: build_evaluate_psl_baseline(stja=True),
     "inference/inference_demo.ipynb": build_inference,
-    "training/smoke_psl_folds.ipynb": lambda: build_fold_notebook(0, smoke_test=True),
-    "training/train_psl_fold_0.ipynb": lambda: build_fold_notebook(0),
-    "training/train_psl_fold_1.ipynb": lambda: build_fold_notebook(1),
-    "training/train_psl_fold_2.ipynb": lambda: build_fold_notebook(2),
+    "training/smoke_psl_folds.ipynb": lambda: build_fold_notebook([0], smoke_test=True),
+    "training/train_psl_folds_0_1.ipynb": lambda: build_fold_notebook([0, 1]),
+    "training/train_psl_fold_2.ipynb": lambda: build_fold_notebook([2]),
 }
 
 
