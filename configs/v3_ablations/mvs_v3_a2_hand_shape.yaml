@@ -2,7 +2,7 @@
 # Built from configs/mvs_training_folds.yaml (v2: mean per-signer WER 15.1% over 3 folds). Differences from v2:
 #   training.maximum_epochs 80 -> 150, early_stopping_patience 20 -> 30 (all v3 and ablation configs)
 #   data.feature_schema mvs_core_hand_shape + model.hand_shape_branch (wrist-relative, palm-scaled hands)
-# Do not run on a GPU before the review (Fable 5.2 and GPT Astra). Ablation rows a0-a6 change ONE thing each against a0.
+# Do not run on a GPU before the review. Each ablation row changes ONE thing: against a0, except a1b (against a1).
 experiment:
   name: PSL_STJA_FOLD
   training_mode: psl_scratch
@@ -25,6 +25,7 @@ data:
   validation_batch_size: 16
   num_workers: 4
   pin_memory: true
+  device_batches: false          # pack prepared MVS-Core XY clips on the device and cache evaluation batches
   length_bucketing: true
   bucket_size_multiplier: 50
   cache_folder: /kaggle/working/raabta_mvs/cache
@@ -86,7 +87,10 @@ ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
   maximum_epochs: 150                  # v2 best epochs were 78-80 of 80: still improving
+  cudnn_benchmark: true              # false skips kernel searches for varying lengths
+  fused_adamw: false                 # combine AdamW operations on CUDA
   compile_spatial_encoder: false      # speed switch: torch compile of the graph encoder (time the first epoch separately)
+  compile_eager_random: false         # use ordinary PyTorch dropout draws with the compiled encoder
   sentence_accuracy_every_n_epochs: 0 # 0 = no sentence scoring during training; best.pt is scored at the end
   learning_rate: 0.0003
   weight_decay: 0.0001

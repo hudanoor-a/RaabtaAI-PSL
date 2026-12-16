@@ -115,7 +115,7 @@ class DeviceBatches:
 
     def __init__(self, dataset, sampler, device):
         if (dataset.schema.groups != CORE_GROUPS or dataset.schema.coordinate_dimensions != 2
-                or dataset.schema.joint_selection != "compact_89_landmarks"):
+                or dataset.schema.joint_selection != "compact_89_landmarks" or dataset.schema.center_hand_paths):
             raise ValueError("data.device_batches requires the compact MVS-Core XY features")
         # Refuse new transforms until the device path and parity test cover them.
         supported = {"enabled", "horizontal_flip", "spatial_scale", "rotation", "spatial_translation",

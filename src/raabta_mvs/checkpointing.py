@@ -53,7 +53,7 @@ def restore_random_states(tensors: dict, plain: dict) -> None:
 
 
 def save_checkpoint(path: Path, model: torch.nn.Module, metadata: dict, optimizer=None, scheduler=None, scaler=None,
-                    epoch: int = 0, global_step: int = 0) -> Path:
+                    epoch: int = 0, global_step: int = 0, weight_average_state: dict | None = None) -> Path:
     """Write to a temporary file and rename, so an interrupted save never leaves a broken best.pt / last.pt."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +67,8 @@ def save_checkpoint(path: Path, model: torch.nn.Module, metadata: dict, optimize
         body["scheduler_state_dict"] = scheduler.state_dict()
     if scaler is not None:
         body["gradient_scaler_state_dict"] = scaler.state_dict()
+    if weight_average_state is not None:   # raw weights and their average in ONE file, so a resume cannot mix runs
+        body["weight_average_state_dict"] = weight_average_state
     temporary = path.with_name(f".{path.name}.{os.getpid()}.writing")
     torch.save(body, temporary)
     os.replace(temporary, path)

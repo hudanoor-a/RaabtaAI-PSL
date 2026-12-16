@@ -407,7 +407,7 @@ def run_remote(spec: dict, root: Path) -> int:
 
 def score_last_epoch(configuration: dict, experiment: Path, device) -> dict:
     """Validation WER (greedy, overall, per signer, verified-only) and sentence accuracy for the EMA and the plain weights
-    of the last epoch (last.pt and last_weight_average.pt). Only train and validation partitions are prepared."""
+    of the last epoch (both held in last.pt). Only train and validation partitions are prepared."""
     import torch
     from raabta_mvs.dataset import MVSDataset
     from raabta_mvs.evaluation import load_model_bundle
@@ -421,9 +421,9 @@ def score_last_epoch(configuration: dict, experiment: Path, device) -> dict:
     bank, _, _ = build_sentence_bank(configuration, data, bundle.vocabulary)
     autocast_dtype, _ = select_mixed_precision(configuration["training"]["mixed_precision"], device)
     weights = {"plain": None}
-    average_path = experiment / "checkpoints" / "last_weight_average.pt"
-    if average_path.exists():
-        weights["ema"] = torch.load(average_path, map_location=device, weights_only=True)["shadow"]
+    last = torch.load(experiment / "checkpoints" / "last.pt", map_location=device, weights_only=True)
+    if last.get("weight_average_state_dict"):
+        weights["ema"] = last["weight_average_state_dict"]["shadow"]
     raw = {key: value.detach().clone() for key, value in bundle.model.state_dict().items()}
     scores = {}
     for kind, state in weights.items():
