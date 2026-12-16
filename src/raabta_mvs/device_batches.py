@@ -1,5 +1,6 @@
 """Packed MVS-Core clips with batched augmentation on the model's device.
 
+Use 271 features for MVS-Core or 391 with hand shapes. Compute hand shapes on the device.
 Draw parameters on the host with each clip's original NumPy stream. This includes
 noise, since drawing it on another stream would change all later decisions.
 Positions stay in FP32. Round to FP32 again after applying the transforms in FP64.
