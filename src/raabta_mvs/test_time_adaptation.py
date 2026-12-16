@@ -92,7 +92,7 @@ def build_default_grid() -> list[AdaptationSettings]:
     (graph encoder frozen) get the full grid; the full-depth groups get the middle point only (CPU cost)."""
     grid = []
     for parameters in ("temporal_norm", "temporal_norm_head"):
-        for steps, learning_rate in ((20, 1e-3), (60, 1e-3), (60, 3e-3)):
+        for steps, learning_rate in ((20, 1e-3), (60, 1e-3), (60, 3e-3), (60, 1e-2)):
             for margin in (40.0, 20.0, 10.0):
                 grid.append(AdaptationSettings(minimum_margin=margin, steps=steps, learning_rate=learning_rate, parameters=parameters))
     for parameters in ("norm", "norm_head"):
