@@ -65,8 +65,8 @@ class ExclusionRule:
                 return False
         if self.maximum_any_hand_coverage is not None:
             coverage = (entry.get("quality") or {}).get("any_hand_coverage")
-            if coverage is None:
-                raise LabelExclusionError(f"rule {self} needs quality.any_hand_coverage, but clip {entry['clip_id']} has none in the manifest.")
+            if coverage is None:   # unknown coverage (for example a failed input): no evidence of a fault, so keep the clip
+                return False
             return float(coverage) < self.maximum_any_hand_coverage
         return True
 
