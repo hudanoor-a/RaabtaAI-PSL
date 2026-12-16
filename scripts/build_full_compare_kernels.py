@@ -98,9 +98,9 @@ for row in session["runs"]:
     tests_cell = """import os, shutil
 copy = Path("/tmp/raabta-code-copy")     # the attached dataset is read-only: run the unit tests on a copy
 shutil.copytree(REPOSITORY, copy, dirs_exist_ok=True)
-result = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "tests/mvs"], cwd=copy, capture_output=True, text=True,
+result = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:warnings", "-q", "--tb=short", "tests/mvs"], cwd=copy, capture_output=True, text=True,
                         env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-print(result.stdout[-5000:], result.stderr[-2000:])
+print(result.stdout[-12000:], result.stderr[-2000:])
 if result.returncode:
     raise RuntimeError("unit tests failed")"""
     cells = [("markdown", header), ("markdown", "## 1. Settings"), ("code", settings_cell), ("markdown", "## 2. Code"), ("code", find_cell)]

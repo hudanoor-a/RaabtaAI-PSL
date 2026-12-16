@@ -63,8 +63,8 @@ def test_bank_sentence_scores_use_the_top_ranked_sentence():
             {"annotated": True, "signer_id": 1, "reference_glosses": ["c"], "ranked_sentence_ids": ["1"]},
             {"annotated": True, "signer_id": 2, "reference_glosses": ["c"], "ranked_sentence_ids": []}]   # failed input: empty answer
     scores = bank_sentence_scores(rows, bank)
-    assert scores["per_signer_wer"] == {"1": 2 / 3, "2": 1.0}
-    assert abs(scores["wer"] - 3 / 4) < 1e-9 and scores["clips"] == 3
+    assert scores["per_signer_wer"] == {"1": round(2 / 3, 6), "2": 1.0}   # signer 1: reference c, answer a b
+    assert scores["wer"] == 0.75 and scores["clips"] == 3 and scores["wer_mean_over_signers"] == round((2 / 3 + 1) / 2, 6)
 
 
 def test_notebooks_carry_the_decision_rule_and_pinned_commit():
