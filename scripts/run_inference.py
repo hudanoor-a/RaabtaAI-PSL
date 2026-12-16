@@ -31,6 +31,8 @@ def main(arguments=None) -> int:
     parser.add_argument("--sentence-bank", help="Override the sentence bank stored in the checkpoint.")
     parser.add_argument("--calibration-file", help="Rejection-threshold calibration (rejection_calibration.json).")
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--bank-matcher-templates", default="auto",
+                        help="auto = checkpoints/bank_matcher_templates.npz next to the checkpoint if present; a path; or none")
     parser.add_argument("--output-json")
     parser.add_argument("--generate-speech", action="store_true")
     parser.add_argument("--speech-provider", default="gtts", choices=("none", "gtts", "command"), help="gtts needs internet access.")
@@ -45,7 +47,8 @@ def main(arguments=None) -> int:
                            parsed.generate_speech, parsed.speech_provider if parsed.generate_speech else "none", parsed.speech_command_template,
                            parsed.pose_python, parsed.extraction_config, parsed.hand_recovery_calibration_file,
                            Path(parsed.output_json).parent if parsed.output_json else None,
-                           video_as_flat_pose=parsed.video_as_flat_pose)
+                           video_as_flat_pose=parsed.video_as_flat_pose,
+                           bank_matcher_templates=None if parsed.bank_matcher_templates == "none" else parsed.bank_matcher_templates)
     text = json.dumps(result, indent=1, ensure_ascii=False, default=str)
     if parsed.output_json:
         Path(parsed.output_json).write_text(text, encoding="utf-8")
