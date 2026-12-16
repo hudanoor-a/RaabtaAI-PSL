@@ -9,7 +9,8 @@ finite -> optimizer step. Samples whose output length is too short for their tar
 + adjacent repeats) are counted as invalid alignments and EXCLUDED from the loss; zero_infinity=True is only a
 safety net, never the way invalid samples are hidden. A batch with a non-finite loss is skipped and counted.
 
-Validation every epoch: CTC loss, greedy-decoded corpus WER, closed-set sentence accuracy (argmax of CTC sentence
+Validation every epoch: CTC loss, greedy-decoded corpus WER (annotated validation clips that could not be prepared
+count as failed inputs with an empty hypothesis, as in evaluation.py), closed-set sentence accuracy (argmax of CTC sentence
 likelihood over the sentence bank, when a bank is given) and exact gloss-sequence accuracy. Training WER is measured
 on a deterministic subset. The scheduler (ReduceLROnPlateau) and early stopping follow validation WER; the best
 checkpoint is chosen by validation WER, ties (within early_stopping_minimum_delta) broken by validation CTC loss —
@@ -83,6 +84,7 @@ class TrainingContext:
     metadata: dict
     session_deadline_at: float | None = None
     history: list = field(default_factory=list)
+    validation_failed_references: list = field(default_factory=list)   # reference glosses of failed validation inputs
 
 
 def select_device(setting: str) -> torch.device:
@@ -144,8 +146,10 @@ def compute_ctc_loss(log_probabilities: torch.Tensor, output_lengths: torch.Tens
     return per_sample[feasible].mean(), int(feasible.sum()), invalid
 
 
-def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype) -> dict:
-    """Validation pass without augmentation: loss, greedy WER, sentence accuracy."""
+def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype,
+                    failed_references: list | None = None) -> dict:
+    """Validation pass without augmentation: loss, greedy WER, sentence accuracy. `failed_references` are the reference
+    glosses of clips that could not be prepared: each counts with an empty hypothesis and no sentence (as in evaluation.py)."""
     model.eval()
     total_loss, counted, invalid = 0.0, 0, 0
     references, hypotheses, sentence_hits, sentence_total = [], [], 0, 0
@@ -168,11 +172,16 @@ def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, d
                     sentence_hits += bool(ranked and math.isfinite(ranked[0]["log_probability"])
                                           and ranked[0]["sentence_id"] == str(batch["sentence_ids"][index]))
                     sentence_total += 1
+    failed_references = [list(reference) for reference in failed_references or []]
+    references.extend(failed_references)
+    hypotheses.extend([] for _ in failed_references)
+    if sentence_bank is not None:
+        sentence_total += len(failed_references)
     wer = compute_corpus_word_error_rate(references, hypotheses)
     return {"ctc_loss": total_loss / counted if counted else math.nan, "word_error_rate": wer["word_error_rate"],
             "exact_gloss_sequence_accuracy": wer["exact_gloss_sequence_accuracy"],
             "sentence_accuracy": sentence_hits / sentence_total if sentence_total else None, "invalid_alignments": invalid,
-            "clips": len(references)}
+            "clips": len(references), "failed_inputs": len(failed_references)}
 
 
 def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype, phase: TrainingPhase, global_step: int) -> tuple[dict, int]:
@@ -231,8 +240,12 @@ def append_history(output_folder: Path, row: dict) -> None:
         handle.write(json.dumps(row) + "\n")
     csv_file = logs / "training_history.csv"
     new = not csv_file.exists()
+    fieldnames = list(row)
+    if not new:   # a resumed run keeps the columns of its existing file (new keys stay in the .jsonl history)
+        with csv_file.open(newline="", encoding="utf-8") as handle:
+            fieldnames = next(csv.reader(handle), fieldnames)
     with csv_file.open("a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(row))
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
         if new:
             writer.writeheader()
         writer.writerow(row)
@@ -282,7 +295,8 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 training_result, global_step = train_one_epoch(context, optimizer, scaler, autocast_dtype, phase, global_step)
             except torch.cuda.OutOfMemoryError as error:
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
-            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype)
+            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype,
+                                         context.validation_failed_references)
             training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
                             if context.training_wer_loader is not None else None)
             epoch += 1
@@ -303,6 +317,7 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                    "validation_sentence_accuracy": validation["sentence_accuracy"],
                    "validation_exact_gloss_sequence_accuracy": validation["exact_gloss_sequence_accuracy"],
                    "validation_invalid_ctc_alignment_count": validation["invalid_alignments"],
+                   "validation_failed_inputs": validation["failed_inputs"],
                    "learning_rate": max(group["lr"] for group in optimizer.param_groups),
                    "learning_rates": json.dumps({group.get("name", str(i)): group["lr"] for i, group in enumerate(optimizer.param_groups)}),
                    "epoch_duration_seconds": round(time.time() - epoch_started, 2),
