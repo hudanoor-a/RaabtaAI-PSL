@@ -42,7 +42,33 @@ def per_signer_beam(predictions: list[dict], keep=lambda row: True) -> dict:
     return {signer: compute_corpus_word_error_rate(*values)["word_error_rate"] for signer, values in sorted(groups.items())}
 
 
-def summarise_partition(metrics: dict, folder: Path) -> dict:
+def bank_sentence_scores(predictions: list[dict], bank_glosses: dict, keep=lambda row: True) -> dict | None:
+    """WER of the glosses of the model's best bank sentence (closed set: one of the bank's sentences), per signer and
+    pooled. Uses only the model's own ranking (`ranked_sentence_ids`), so it needs no matcher. Failed inputs count as
+    empty answers. A separate number: never part of the free (greedy) WER."""
+    if not bank_glosses:
+        return None
+    groups: dict = {}
+    for row in predictions:
+        if row.get("annotated") and row.get("is_known_sentence", True) and keep(row):
+            choice = (row.get("ranked_sentence_ids") or [None])[0]
+            references, hypotheses = groups.setdefault(str(row["signer_id"]), ([], []))
+            references.append(row["reference_glosses"])
+            hypotheses.append(list(bank_glosses.get(str(choice), [])) if choice is not None else [])
+    if not groups:
+        return None
+    per_signer = {signer: compute_corpus_word_error_rate(*values)["word_error_rate"] for signer, values in sorted(groups.items())}
+    references = [reference for values in groups.values() for reference in values[0]]
+    hypotheses = [hypothesis for values in groups.values() for hypothesis in values[1]]
+    return {"wer": compute_corpus_word_error_rate(references, hypotheses)["word_error_rate"], "per_signer_wer": per_signer,
+            "wer_mean_over_signers": round(float(np.mean(list(per_signer.values()))), 6), "clips": len(references)}
+
+
+def mean_over_signers(per_signer: dict | None) -> float | None:
+    return round(float(np.mean(list(per_signer.values()))), 6) if per_signer else None
+
+
+def summarise_partition(metrics: dict, folder: Path, bank_glosses: dict | None = None) -> dict:
     predictions = read_jsonl(folder / "predictions.jsonl")
     verified = metrics.get("verified_only") or {}
     sentence = metrics.get("sentence") or {}
@@ -57,6 +83,10 @@ def summarise_partition(metrics: dict, folder: Path) -> dict:
         "per_signer_wer_beam": per_signer_beam(predictions),
         "per_signer_verified_wer_greedy": verified.get("per_signer_greedy"),
         "per_signer_verified_wer_beam": per_signer_beam(predictions, lambda row: not row.get("label_exclusion_reasons")) if verified else None,
+        "wer_greedy_mean_over_signers": mean_over_signers({signer: values["word_error_rate"] for signer, values in metrics["robustness"]["signer"].items()}),
+        "verified_wer_greedy_mean_over_signers": mean_over_signers(verified.get("per_signer_greedy")),
+        "bank_sentence": bank_sentence_scores(predictions, bank_glosses or {}),
+        "bank_sentence_verified": bank_sentence_scores(predictions, bank_glosses or {}, lambda row: not row.get("label_exclusion_reasons")),
         "end_to_end_sentence_accuracy": sentence.get("end_to_end_sentence_accuracy"),
         "top_3_sentence_accuracy": sentence.get("top_3_sentence_accuracy"),
         "signer_bootstrap_wer_interval": metrics.get("signer_bootstrap_wer_interval"),
@@ -120,7 +150,7 @@ def write_fold_plot(summary: dict, path: Path) -> None:
 
 
 def prepare_bank_matcher_templates(checkpoint: Path, manifest_path: str, split_manifest_path: str, label_exclusion_list_path: str | None,
-                                   pose_path_remapping: dict | None, settings: dict) -> Path:
+                                   pose_path_remapping: dict | None, settings: dict, maximum_clips: int | None = None) -> Path:
     """Hand-shape templates from the fold's TRAINING clips (label exclusion list applied), saved next to the checkpoint."""
     from raabta_mvs.bank_matcher import TEMPLATE_FILE_NAME, build_templates_from_entries
     from raabta_mvs.checkpointing import load_checkpoint
@@ -134,6 +164,8 @@ def prepare_bank_matcher_templates(checkpoint: Path, manifest_path: str, split_m
     exclusions = load_label_exclusions(label_exclusion_list_path)
     by_id = {entry["clip_id"]: entry for entry in entries}
     training = [by_id[clip] for clip in fold["clips"]["train"] if exclusions is None or not exclusions.is_excluded(by_id[clip], training=True)]
+    if maximum_clips:   # pipeline smoke checks only, like evaluate_partition's maximum_clips
+        training = training[:maximum_clips]
     templates = build_templates_from_entries(training, {key: value for key, value in settings.items() if key != "enabled"},
                                              {"fold": metadata["fold_index"], "training_signers": fold["signers"]["train"],
                                               "split_hash": fold.get("split_hash")},
@@ -182,7 +214,7 @@ def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manif
     templates_path = None
     if (bank_matcher or {}).get("enabled"):
         templates_path = prepare_bank_matcher_templates(best, manifest_path, split_manifest_path, label_exclusion_list_path,
-                                                        pose_path_remapping, bank_matcher)
+                                                        pose_path_remapping, bank_matcher, maximum_clips)
         common["bank_matcher_templates_path"] = templates_path
     validation = evaluate_partition(best, manifest_path, split_manifest_path, "validation", output, calibrate_rejection=True, **common)
     rejection = load_rejection_settings(output / "validation" / "rejection_calibration.json")
@@ -192,13 +224,20 @@ def evaluate_fold(experiment_folder: str | Path, manifest_path: str, split_manif
     split = json.loads(Path(split_manifest_path).read_text(encoding="utf-8"))
     fold = next(f for f in split["folds"] if f["fold_index"] == validation["fold_index"])
     from raabta_mvs.checkpointing import load_checkpoint
-    best_epoch = load_checkpoint(best, "cpu")["epoch"]
+    best_checkpoint = load_checkpoint(best, "cpu")
+    best_epoch = best_checkpoint["epoch"]
+    from raabta_mvs.annotation_loading import load_sentence_bank
+    bank_glosses = {}
+    for entry in (load_sentence_bank(sentence_bank_path) if sentence_bank_path else best_checkpoint["metadata"].get("sentence_bank") or []):
+        bank_glosses.setdefault(str(entry["sentence_id"]), list(entry["gloss_sequence"]))
     summary = {"fold_index": validation["fold_index"], "split_hash": split["split_hash"], "signers": fold["signers"],
                "best_epoch": best_epoch, "training_status": (training_summary or {}).get("status"),
                "epochs_run": (training_summary or {}).get("epochs_run"), "checkpoint_identity": validation["checkpoint_identity"],
                "smoke_check_clip_limit": maximum_clips, "test_time_speeds": test_time_speeds or [1.0],
                "test_time_combination": test_time_combination,
-               "validation": summarise_partition(validation, output / "validation"), "test": summarise_partition(test, output / "test"),
+               "sentence_bank_sentences": len(bank_glosses),
+               "validation": summarise_partition(validation, output / "validation", bank_glosses),
+               "test": summarise_partition(test, output / "test", bank_glosses),
                "selection_bias": describe_selection_bias(experiment_folder, best_epoch),
                "note": "main numbers count every clip; verified_* drop the clips on the label exclusion list"}
     (output / "fold_summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
