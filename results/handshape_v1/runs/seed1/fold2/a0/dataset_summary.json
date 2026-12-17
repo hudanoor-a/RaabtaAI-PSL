@@ -1,0 +1,106 @@
+{
+ "dataset_name": "psl",
+ "fold_index": 2,
+ "split_protocol": "grouped_cross_validation",
+ "split_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3",
+ "manifest_hash": "f869f4f65285734686ab9761ff3a7f99eb2287429e6a976d4ae3697762f505a4",
+ "intended_clips": {
+  "train": 5663,
+  "validation": 1363
+ },
+ "ready_clips": {
+  "train": 5543,
+  "validation": 1356
+ },
+ "training_clips": 5542,
+ "validation_clips": 1356,
+ "validation_failed_inputs": 7,
+ "training_frames": 876439,
+ "training_signers": [
+  1,
+  2,
+  5,
+  6,
+  7,
+  8,
+  9,
+  12
+ ],
+ "validation_signers": [
+  3,
+  10
+ ],
+ "loaded_signers_checked_disjoint": {
+  "train": [
+   1,
+   2,
+   5,
+   6,
+   7,
+   8,
+   9,
+   12
+  ],
+  "validation": [
+   3,
+   10
+  ]
+ },
+ "label_exclusions": {
+  "source": "/content/raabta_full/code/configs/psl_label_exclusions.csv",
+  "rules": 56,
+  "hash": "ec67e846cb4b0b88",
+  "reasons": [
+   "missing_hands",
+   "multi_repetition_clip",
+   "over_600_frames",
+   "professional_check_false"
+  ],
+  "evaluation_only_reasons": [
+   "missing_hands"
+  ],
+  "training_clips_excluded": 120,
+  "training_clips_excluded_by_signer": {
+   "12": 120
+  },
+  "training_clips_excluded_by_reason": {
+   "professional_check_false": 120
+  },
+  "flagged_evaluation_clips": {
+   "validation": 259
+  }
+ },
+ "exclusions": {
+  "train": {
+   "excluded:label_exclusion_list": 120,
+   "excluded:quality_tier_C": 1
+  },
+  "validation": {
+   "not_ready:length_policy": 7,
+   "excluded:no_verified_annotation": 0
+  }
+ },
+ "temporal_sampling": {
+  "unknown frame rate: original frame indices preserved": 6899
+ },
+ "feature_schema": "mvs_core",
+ "feature_dimension": 271,
+ "preprocessing_configuration_hash": "b7503f3c918df56f",
+ "extraction_versions": [
+  "previous/flat_npy"
+ ],
+ "ctc_feasibility": {
+  "checked": 5542,
+  "infeasible": 0,
+  "infeasible_fraction": 0.0,
+  "examples": []
+ },
+ "validation_out_of_vocabulary": {
+  "reference_glosses": 5428,
+  "out_of_vocabulary_glosses": 0,
+  "out_of_vocabulary_rate": 0.0,
+  "out_of_vocabulary_types": []
+ },
+ "normalization_statistics_source": "fitted on this experiment's training clips only",
+ "temporal_sampling_note": "PSL with a container frame rate is resampled to preprocessing.temporal.target_frames_per_second; datasets with an unknown frame rate (Isharah frame folders) keep their original frame indices."
+}

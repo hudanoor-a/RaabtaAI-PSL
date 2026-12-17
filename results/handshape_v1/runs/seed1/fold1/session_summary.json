@@ -1,0 +1,161 @@
+{
+ "commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515",
+ "runs": [
+  {
+   "arm": "a0",
+   "fold": 1,
+   "prefix": "a0_fold1",
+   "experiment": "PSL_V3_A0_FOLD1",
+   "exit_status": 0,
+   "wall_seconds": 6720.7,
+   "best_epoch": 83,
+   "epochs_run": 100,
+   "training_status": "completed",
+   "bank_matcher_error": null,
+   "validation": {
+    "signers": [
+     2,
+     8
+    ],
+    "wer_greedy": 0.121026,
+    "wer_greedy_mean_over_signers": 0.118659,
+    "per_signer_wer_greedy": {
+     "2": 0.081841,
+     "8": 0.155477
+    },
+    "verified_wer_greedy": 0.11821,
+    "per_signer_verified_wer_greedy": {
+     "2": 0.081841,
+     "8": 0.151314
+    },
+    "bank_sentence_per_signer_wer": {
+     "2": 0.066862,
+     "8": 0.110504
+    },
+    "bank_plus_matcher_wer": 0.06564102564102564
+   },
+   "test": {
+    "signers": [
+     5,
+     7
+    ],
+    "wer_greedy": 0.153478,
+    "wer_greedy_mean_over_signers": 0.152113,
+    "per_signer_wer_greedy": {
+     "5": 0.059395,
+     "7": 0.244831
+    },
+    "verified_wer_greedy": 0.15298,
+    "per_signer_verified_wer_greedy": {
+     "5": 0.059395,
+     "7": 0.244347
+    },
+    "bank_sentence_per_signer_wer": {
+     "5": 0.041838,
+     "7": 0.200218
+    },
+    "bank_plus_matcher_wer": 0.09090909090909091
+   },
+   "training_history": "/kaggle/working/raabta_mvs/PSL_V3_A0_FOLD1/logs/training_history.csv"
+  },
+  {
+   "arm": "a2",
+   "fold": 1,
+   "prefix": "a2_fold1",
+   "experiment": "PSL_V3_A2_FOLD1",
+   "exit_status": 0,
+   "wall_seconds": 6720.7,
+   "best_epoch": 66,
+   "epochs_run": 82,
+   "training_status": "completed",
+   "bank_matcher_error": null,
+   "validation": {
+    "signers": [
+     2,
+     8
+    ],
+    "wer_greedy": 0.009402,
+    "wer_greedy_mean_over_signers": 0.00943,
+    "per_signer_wer_greedy": {
+     "2": 0.009865,
+     "8": 0.008995
+    },
+    "verified_wer_greedy": 0.009575,
+    "per_signer_verified_wer_greedy": {
+     "2": 0.009865,
+     "8": 0.009312
+    },
+    "bank_sentence_per_signer_wer": {
+     "2": 0.003288,
+     "8": 0.003212
+    },
+    "bank_plus_matcher_wer": 0.002905982905982906
+   },
+   "test": {
+    "signers": [
+     5,
+     7
+    ],
+    "wer_greedy": 0.012882,
+    "wer_greedy_mean_over_signers": 0.01276,
+    "per_signer_wer_greedy": {
+     "5": 0.004483,
+     "7": 0.021037
+    },
+    "verified_wer_greedy": 0.012918,
+    "per_signer_verified_wer_greedy": {
+     "5": 0.004483,
+     "7": 0.021152
+    },
+    "bank_sentence_per_signer_wer": {
+     "5": 0.001121,
+     "7": 0.003264
+    },
+    "bank_plus_matcher_wer": 0.003312476996687523
+   },
+   "training_history": "/kaggle/working/raabta_mvs/PSL_V3_A2_FOLD1/logs/training_history.csv"
+  }
+ ],
+ "inputs": {
+  "manifest": "/kaggle/input/notebooks/hudanahmad/6-psl-data-prep/raabta_mvs_data/psl/psl_previous.jsonl",
+  "sentence_bank": "/kaggle/input/notebooks/hudanahmad/6-psl-data-prep/raabta_mvs_data/psl/psl_sentence_bank.jsonl",
+  "sentence_bank_sha256": "e296dff7ff6d724b0f425ff3385f95429aa1e74c7be2db77b087e76458f264c4",
+  "sentence_bank_sentences": 65,
+  "pose_path_remapping": {},
+  "split": "/kaggle/working/split/psl_three_fold_split.json",
+  "split_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3",
+  "cache": {
+   "b7503f3c918df56f": {
+    "source": null,
+    "linked": 0,
+    "clips": 8333,
+    "matching_keys": 0
+   }
+  },
+  "commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515"
+ },
+ "arms": {
+  "a0": "configs/v3_ablations/mvs_v3_a0_baseline.yaml",
+  "a2": "configs/v3_ablations/mvs_v3_a2_hand_shape.yaml"
+ },
+ "common_overrides": [
+  "experiment.seed=20261125",
+  "experiment.deterministic=false",
+  "data.batch_size=16",
+  "training.maximum_epochs=100",
+  "training.early_stopping_patience=30",
+  "training.monitor=validation_wer",
+  "training.validation_every_n_epochs=1",
+  "training.sealed_test_monitoring=false",
+  "training.sentence_accuracy_every_n_epochs=0",
+  "training.mixed_precision=auto",
+  "data.device_batches=false",
+  "data.preload_prepared_sequences=true",
+  "data.persistent_workers=true",
+  "decoding.bank_matcher.enabled=true"
+ ],
+ "smoke": false,
+ "smoke_clip_limit": null,
+ "gpus": 2,
+ "session_wall_seconds": 6761.8
+}

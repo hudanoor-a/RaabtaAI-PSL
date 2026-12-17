@@ -1,0 +1,3 @@
+signer_id,word_error_rate,substitutions,deletions,insertions,reference_glosses,sequences,exact_gloss_sequence_accuracy,end_to_end_sentence_accuracy
+1,0.309533,556,200,46,2591,655,0.496183,0.69313
+6,0.055536,92,48,15,2791,705,0.855319,0.957447

@@ -1,0 +1,3 @@
+fold,partition,signers,clips,failed_inputs,wer_greedy,wer_beam,verified_clips,verified_wer_greedy,verified_wer_beam,per_signer_wer_greedy,per_signer_verified_wer_greedy
+1,validation,2 8,1474,0,0.121026,0.118974,1438,0.11821,0.116121,"{""2"": 0.081841, ""8"": 0.155477}","{""2"": 0.081841, ""8"": 0.151314}"
+1,test,5 7,1379,0,0.153478,0.152558,1375,0.15298,0.152058,"{""5"": 0.059395, ""7"": 0.244831}","{""5"": 0.059395, ""7"": 0.244347}"

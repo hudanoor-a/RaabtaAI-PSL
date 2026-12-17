@@ -1,0 +1,228 @@
+experiment:
+  name: PSL_V3_A0_FOLD0
+  training_mode: psl_scratch
+  seed: 20261125
+  deterministic: false
+  output_root: /kaggle/working/raabta_mvs
+  smoke_test: false
+data:
+  dataset_name: psl
+  manifest_path: /kaggle/input/notebooks/hudanahmad/6-psl-data-prep/raabta_mvs_data/psl/psl_previous.jsonl
+  split_manifest_path: /kaggle/working/split/psl_three_fold_split.json
+  fold_index: 0
+  sentence_bank_path: /kaggle/input/notebooks/hudanahmad/6-psl-data-prep/raabta_mvs_data/psl/psl_sentence_bank.jsonl
+  feature_schema: mvs_core
+  allowed_training_quality_tiers:
+  - A
+  - B
+  allow_mixed_extraction_versions: false
+  exclude_unreliable_normalization: true
+  pose_path_remapping: {}
+  batch_size: 16
+  validation_batch_size: 16
+  num_workers: 2
+  device_batches: false
+  preload_prepared_sequences: true
+  persistent_workers: true
+  prefetch_factor: 2
+  pin_memory: true
+  length_bucketing: true
+  bucket_size_multiplier: 50
+  cache_folder: /tmp/raabta_prepared_cache
+  maximum_invalid_alignment_fraction: 0.02
+  training_wer_subset_size: 0
+  clip_limit_per_partition: null
+  label_exclusion_list_path: /kaggle/input/datasets/justletmehaveaname/raabta-psl-code-v3-handshape/configs/psl_label_exclusions.csv
+preprocessing:
+  joint_selection: compact_89_landmarks
+  coordinate_dimensions: 2
+  minimum_body_joint_visibility: 0.5
+  use_recovered_hands: true
+  normalization:
+    origin: shoulder_midpoint
+    scale: median_valid_shoulder_width
+    minimum_shoulder_visibility: 0.5
+    minimum_valid_shoulder_frames: 5
+    epsilon: 1.0e-06
+    maximum_origin_fill_gap_in_frames: 15
+  interpolation:
+    enabled: false
+    maximum_gap_in_frames: 2
+    maximum_gap_in_seconds: 0.1
+    maximum_hand_endpoint_distance_in_shoulder_widths: 1.0
+  temporal:
+    target_frames_per_second: 20
+    unknown_frame_rate_policy: preserve_frame_indices
+    resampling_method: nearest
+    use_container_frame_rate_when_timestamps_missing: true
+  sequence_length:
+    minimum_sequence_frames: 8
+    maximum_sequence_frames: 600
+    above_maximum_policy: reject
+  rest_trimming:
+    enabled: true
+    margin_frames: 4
+    raised_level_in_shoulder_widths: 0.75
+    maximum_trimmed_fraction: 0.5
+standardization:
+  enabled: true
+  minimum_standard_deviation: 0.0001
+  clipping_standard_deviations: 5.0
+augmentation:
+  enabled: true
+  spatial_scale:
+    probability: 0.5
+    minimum: 0.9
+    maximum: 1.1
+  spatial_translation:
+    probability: 0.3
+    maximum_in_shoulder_widths: 0.03
+  rotation:
+    probability: 0.3
+    maximum_degrees: 5
+  coordinate_noise:
+    probability: 0.3
+    standard_deviation_in_shoulder_widths: 0.005
+  temporal_speed:
+    probability: 0.5
+    minimum: 0.6
+    maximum: 1.6
+    distribution: log_uniform
+    maximum_output_frames: 600
+  face_modality_dropout:
+    probability: 0.15
+  short_hand_dropout:
+    probability: 0.1
+    maximum_gap_in_frames: 2
+  horizontal_flip:
+    enabled: false
+  bone_length_jitter:
+    probability: 0.5
+    part_scale_maximum: 0.12
+    per_bone_standard_deviation: 0.03
+  hand_segment_dropout:
+    probability: 0.5
+    maximum_segments: 3
+    maximum_segment_fraction: 0.8
+    whole_clip_probability: 0.3
+    left_hand_share: 0.75
+  arm_position_shift:
+    probability: 0.0
+    vertical_maximum: 0.2
+    horizontal_maximum: 0.1
+    scale_minimum: 0.85
+    scale_maximum: 1.15
+  low_framing:
+    probability: 0.0
+    arm_drop_share: 0.5
+    left_share: 0.5
+    whole_clip_probability: 0.5
+    maximum_segments: 2
+    maximum_segment_fraction: 0.8
+    bottom_edge_minimum: 0.8
+    bottom_edge_maximum: 1.8
+model:
+  spatial_encoder: ctr_gcn_stja
+  graph_topology: compact_89_v1
+  graph_channels:
+  - 64
+  - 128
+  graph_dropout: 0.1
+  projection_dimension: 256
+  projection_dropout: 0.2
+  temporal_channels: 256
+  temporal_kernel_sizes:
+  - 5
+  - 5
+  temporal_strides:
+  - 1
+  - 2
+  temporal_dropout: 0.15
+  lstm_hidden_dimension: 128
+  lstm_num_layers: 2
+  lstm_bidirectional: true
+  lstm_dropout: 0.25
+  classifier_dropout: 0.2
+  graph_readout: mean
+  part_token_dimension: 64
+  part_dropout: 0.0
+  hand_shape_branch: false
+  hand_shape_dimension: 128
+  hand_shape_dropout: 0.1
+ctc:
+  blank_index: 0
+  reduction: mean
+  zero_infinity: true
+training:
+  cudnn_benchmark: true
+  fused_adamw: false
+  compile_spatial_encoder: false
+  compile_eager_random: false
+  sentence_accuracy_every_n_epochs: 0
+  maximum_epochs: 100
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  optimizer: adamw
+  adam_betas:
+  - 0.9
+  - 0.999
+  adam_epsilon: 1.0e-08
+  gradient_clip_norm: 1.0
+  gradient_accumulation_steps: 1
+  mixed_precision: auto
+  scheduler: reduce_on_plateau
+  scheduler_factor: 0.5
+  scheduler_patience: 4
+  minimum_learning_rate: 1.0e-06
+  early_stopping_patience: 30
+  early_stopping_minimum_delta: 0.001
+  monitor: validation_wer
+  device: auto
+  session_deadline_minutes: 630
+  sealed_test_monitoring: false
+  maximum_nonfinite_batch_fraction: 0.05
+  validation_every_n_epochs: 1
+  sealed_test_every_n_epochs: 5
+  warmup_epochs: 0
+  weight_averaging: none
+  weight_averaging_decay: 0.999
+transfer:
+  source_checkpoint_path: null
+  normalization_statistics: source
+  head_warmup:
+    epochs: 3
+    freeze_encoder: true
+    classifier_learning_rate: 0.001
+  full_finetuning:
+    maximum_epochs: 50
+    encoder_learning_rate: 5.0e-05
+    classifier_learning_rate: 0.0003
+    weight_decay: 0.0001
+    gradient_clip_norm: 1.0
+    early_stopping_patience: 12
+    scheduler_patience: 4
+decoding:
+  beam_search:
+    enabled: true
+    beam_width: 10
+    token_pruning_top_k: 20
+  test_time_speeds:
+  - 1.0
+  test_time_combination: average
+  bank_matcher:
+    enabled: true
+    sampled_frames: 32
+    minimum_hand_frames: 8
+rejection:
+  reject_quality_tiers:
+  - C
+  reject_unreliable_normalization: true
+  minimum_best_log_probability_per_output_frame: null
+  minimum_top_two_score_margin: null
+  maximum_normalized_greedy_edit_distance: null
+  length_normalization: none
+checkpointing:
+  save_best: true
+  save_last: true
+  save_every_n_epochs: 5
+  keep_periodic_checkpoints: 2
