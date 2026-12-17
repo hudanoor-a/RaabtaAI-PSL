@@ -203,6 +203,8 @@ def calibrate_current(part: Partition, quantile_grid: int = 25) -> dict:
     view, 25-quantile grids, no unknown sentences. Returns the rule and the number of wrong examples it saw."""
     usable = part.k_usable
     per_frame, margins, label = part.k_pf[usable], part.k_mg[usable], part.k_correct[usable]
+    if not label.any() or label.all():   # no correct or no wrong examples: not calibrated (sentence_matching does the same)
+        return {"rule": {}, "wrong_examples": int((~label).sum())}
     finite_margins = margins[np.isfinite(margins)]
     frame_grid = np.unique(np.quantile(per_frame, np.linspace(0, 1, quantile_grid)))
     margin_grid = np.unique(np.concatenate([[-np.inf], np.quantile(finite_margins, np.linspace(0, 1, quantile_grid)) if finite_margins.size else []]))
@@ -408,7 +410,8 @@ def action_report(parsed, runs, choice: dict) -> dict:
         for signer in sorted(set(part.signer.tolist())):
             mine = part.subset(part.signer == signer)
             entry["test_per_signer"][int(signer)] = {k: mine.outcome(v) for k, v in rules.items()}
-            # with the bank matcher as the app's "auto" default would run it (None = no templates saved: matcher off)
+            # with the bank matcher on: the app default for the current rule; for the chosen rule only when the matcher
+            # file is named explicitly (its rule file turns "auto" off). None = no templates saved: matcher off
             entry["test_per_signer"][int(signer)].update(
                 {f"{k}_with_matcher": (mine.outcome_with_matcher(v, run["templates"], run["distances"]) if run["templates"] else None)
                  for k, v in rules.items()})
@@ -449,7 +452,7 @@ def write_report_tables(report: dict) -> str:
     lines += ["", "| Seed | Rule | Bank matcher | Correct | Wrong | No match | Simulated missing-sentence shown % |", "| --- | --- | --- | --- | --- | --- | --- |"]
     for seed in ("seed1", "seed2"):
         for rule in ("current", "chosen"):
-            for suffix, label in (("", "off"), ("_with_matcher", "auto (app default)")):
+            for suffix, label in (("", "off"), ("_with_matcher", "on (app default)" if rule == "current" else "on (explicit override: matcher file named)")):
                 total = {"clips": 0, "correct": 0, "wrong": 0, "rejected": 0, "unknown_shown": 0}
                 missing = False
                 for name, entry in report["runs"].items():
