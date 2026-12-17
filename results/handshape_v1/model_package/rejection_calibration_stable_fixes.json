@@ -1,0 +1,17 @@
+{
+ "thresholds_calibrated": true,
+ "design": "frame | balanced+unknown",
+ "use_with_bank_matcher": false,
+ "minimum_best_log_probability_per_output_frame": -0.06098901968232044,
+ "minimum_top_two_score_margin": null,
+ "maximum_normalized_greedy_edit_distance": null,
+ "input_fixes": {
+  "frame_fill": true,
+  "shoulder_leveling": "per frame"
+ },
+ "provenance": {
+  "run_folder": "seed1_fold1",
+  "partition": "validation",
+  "source": "configs/tt_screen_choice.json, cutoffs_per_run.seed1_fold1 (helm/tt-screen 41af2b9): the stable no-match rule refitted on clean validation clips (signers 2 and 8) with frame fill and per-frame shoulder leveling on"
+ }
+}

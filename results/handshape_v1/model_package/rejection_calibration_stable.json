@@ -1,0 +1,14 @@
+{
+ "thresholds_calibrated": true,
+ "design": "frame | balanced+unknown",
+ "use_with_bank_matcher": false,
+ "minimum_best_log_probability_per_output_frame": -0.061385362014310295,
+ "minimum_top_two_score_margin": null,
+ "maximum_normalized_greedy_edit_distance": null,
+ "validation_wrong_known_examples": 6,
+ "validation_unknown_sentence_examples": 1474,
+ "provenance": {
+  "run_folder": "seed1_fold1",
+  "partition": "validation"
+ }
+}

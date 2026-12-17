@@ -186,3 +186,142 @@ def test_translator_mirror_switch(trained):
         normal["details"]["signals"]["best_candidate_log_probability_per_output_frame"], abs=1e-4)
     via_files = run_inference(trained["package"], pose_file=trained["clip"], mirror_input=True)
     assert via_files["mirror_input"] is True and via_files["answer"]["mirror_input"] is True
+
+
+# ---- input fixes: frame fill and shoulder leveling (input_fixes.py) ---------------------------------------------------
+
+FIXES_RULE = dict(RULE, minimum_best_log_probability_per_output_frame=-2e9)   # another value, so the rule in use shows
+
+
+@pytest.fixture(scope="module")
+def fixed_package(trained):
+    """A package like handshape-v1.1: the same checkpoint, both rules, the fixes on by default."""
+    rule_file = trained["folder"] / "rule_fixes.json"
+    rule_file.write_text(json.dumps(FIXES_RULE), encoding="utf-8")
+    package = build_model_package(trained["run"] / "checkpoints" / "best.pt", trained["folder"] / "Model-Package-Fixes", "test-v1.1", trained["rule"],
+                                  trained["run"] / "resolved_config.yaml", expected_frames_per_second=30, readme_text="# test\n",
+                                  rejection_calibration_file_with_fixes=rule_file, input_fixes_on=True)
+    return {"package": package, "zip": zip_model_package(package, trained["folder"] / "Model-Package-Fixes.zip")}
+
+
+def per_frame(answer):
+    return answer["details"]["signals"]["best_candidate_log_probability_per_output_frame"]
+
+
+def reference_answer(translator, landmarks, leveling: bool):
+    """The clip through infer_pose_clip directly (no translator logic), as the plain path of handshape-v1 did."""
+    from raabta_mvs.inference import infer_pose_clip
+    visibility = translator.bundle.preprocessing["minimum_body_joint_visibility"]
+    clip = pose_clip_from_array(np.asarray(landmarks, dtype=np.float32), minimum_body_joint_visibility=visibility)
+    return infer_pose_clip(clip, translator.bundle, translator.sentence_bank, translator.rejection_by_leveling[leveling])
+
+
+def test_plain_path_unchanged(trained, fixed_package):
+    landmarks = np.load(trained["clip"])
+    old = SignLanguageTranslator(trained["package"])                       # a package without the fixes (like handshape-v1)
+    assert not old.frame_fill and not old.shoulder_leveling
+    answer = old.translate_landmarks(landmarks, frames_per_second=30, include_details=True)
+    reference = reference_answer(old, landmarks, False)
+    assert answer["input_fixes"] == {"frame_fill": False, "frames_filled": False, "shoulder_leveling": False}
+    assert answer["glosses"] == reference["predicted_glosses"] and answer["sentence_id"] == reference["sentence_id"]
+    assert per_frame(answer) == reference["signals"]["best_candidate_log_probability_per_output_frame"]
+    switched_off = SignLanguageTranslator(fixed_package["package"])
+    for clip, rate in ((landmarks, 30), (landmarks[::2], 15), (landmarks, None)):
+        before = old.translate_landmarks(clip, frames_per_second=rate, include_details=True)
+        after = switched_off.translate_landmarks(clip, frames_per_second=rate, include_details=True, frame_fill=False, shoulder_leveling=False)
+        for key in ("no_match", "sentence_id", "glosses", "confidence", "no_match_reason", "quality_warnings"):
+            assert before[key] == after[key], (key, rate)
+        assert per_frame(before) == per_frame(after)
+    slow = switched_off.translate_landmarks(landmarks[::2], frames_per_second=15, frame_fill=False, shoulder_leveling=False)
+    assert any("changed to 30 fps" in warning for warning in slow["quality_warnings"]) and not slow["input_fixes"]["frames_filled"]
+    for model in (trained["run"] / "checkpoints" / "best.pt", trained["package"]):
+        result = run_inference(model, pose_file=trained["clip"])
+        assert result["input_fixes"]["frame_fill"] is False and result["input_fixes"]["shoulder_leveling"] is False
+    plain = run_inference(trained["package"], pose_file=trained["clip"])
+    off = run_inference(fixed_package["package"], pose_file=trained["clip"], frame_fill=False, shoulder_leveling=False)
+    for key in ("status", "predicted_glosses", "sentence_id", "rejection_reason", "signals", "quality_warnings"):
+        assert plain[key] == off[key], key
+
+
+def test_fixes_package_turns_both_fixes_on(trained, fixed_package):
+    from raabta_mvs.input_fixes import fill_dropped, level_shoulders
+    from raabta_mvs.model_package import package_inference_defaults
+    package = load_model_package(fixed_package["zip"])
+    assert package.input_fix_defaults == {"frame_fill": True, "shoulder_leveling": True}
+    assert {"rejection_calibration_stable.json", "rejection_calibration_stable_fixes.json"} <= set(package.manifest["files"])
+    assert package.rule_file_for(True).name == "rejection_calibration_stable_fixes.json"
+    assert package.rule_file_for(False).name == "rejection_calibration_stable.json"
+    assert package_inference_defaults(fixed_package["package"], None, "auto", False)[1].name == "rejection_calibration_stable_fixes.json"
+    assert package_inference_defaults(fixed_package["package"], None, "auto", False, False)[1].name == "rejection_calibration_stable.json"
+    assert load_model_package(trained["package"]).input_fix_defaults == {"frame_fill": False, "shoulder_leveling": False}
+
+    translator = SignLanguageTranslator(fixed_package["zip"])
+    assert translator.rejection["minimum_best_log_probability_per_output_frame"] == -2e9
+    visibility = translator.bundle.preprocessing["minimum_body_joint_visibility"]
+    landmarks = np.load(trained["clip"])
+    answer = translator.translate_landmarks(landmarks, frames_per_second=30, include_details=True)
+    assert answer["input_fixes"] == {"frame_fill": True, "frames_filled": False, "shoulder_leveling": True}
+    reference = reference_answer(translator, level_shoulders(landmarks, visibility, per_frame=True), True)
+    assert answer["glosses"] == reference["predicted_glosses"]
+    assert per_frame(answer) == reference["signals"]["best_candidate_log_probability_per_output_frame"]
+
+    half = landmarks[::2]
+    no_timing = translator.translate_landmarks(half, include_details=True)
+    assert not no_timing["input_fixes"]["frames_filled"]
+    assert per_frame(no_timing) == reference_answer(translator, level_shoulders(half, visibility, per_frame=True), True)[
+        "signals"]["best_candidate_log_probability_per_output_frame"]
+    filled = translator.translate_landmarks(half, frames_per_second=15, include_details=True)
+    assert filled["input_fixes"]["frames_filled"] and any("frame fill" in warning for warning in filled["quality_warnings"])
+    assert not any("changed to 30 fps" in warning for warning in filled["quality_warnings"])
+    assert per_frame(filled) == reference_answer(translator, level_shoulders(fill_dropped(half, 2), visibility, per_frame=True), True)[
+        "signals"]["best_candidate_log_probability_per_output_frame"]
+    by_times = translator.translate_landmarks(half, frame_timestamps=(np.arange(len(half)) / 15).tolist(), include_details=True)
+    assert by_times["input_fixes"]["frames_filled"] and per_frame(by_times) == per_frame(filled)
+
+    from_file = run_inference(fixed_package["package"], pose_file=trained["clip"])
+    assert from_file["input_fixes"]["shoulder_leveling"] and from_file["predicted_glosses"] == answer["glosses"]
+    assert from_file["signals"]["best_candidate_log_probability_per_output_frame"] == per_frame(answer)
+    half_file = trained["folder"] / "half.npy"
+    np.save(half_file, half)
+    from_half = run_inference(fixed_package["package"], pose_file=half_file, frames_per_second=15)
+    assert from_half["input_fixes"]["frame_fill_applied"] and from_half["answer"]["input_fixes"]["frames_filled"]
+    assert from_half["signals"]["best_candidate_log_probability_per_output_frame"] == per_frame(filled)
+
+
+def test_command_line_demo_and_server_options(trained, fixed_package, tmp_path, monkeypatch):
+    import run_demo
+    import run_inference as run_inference_script
+    output = tmp_path / "result.json"
+    run_inference_script.main(["--model-package", str(fixed_package["package"]), "--pose-file", str(trained["clip"]),
+                               "--no-shoulder-leveling", "--frames-per-second", "15", "--output-json", str(output)])
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["input_fixes"]["shoulder_leveling"] is False and result["input_fixes"]["frame_fill"] is True
+    assert result["input_fixes"]["frame_fill_applied"]
+
+    seen = {}
+    monkeypatch.setattr(run_demo, "launch_demo", lambda *arguments, **keywords: seen.update(keywords, arguments=arguments))
+    run_demo.main(["--model-package", str(fixed_package["zip"])])
+    assert seen["frame_fill"] is True and seen["shoulder_leveling"] is True
+    assert seen["arguments"][1].endswith("rejection_calibration_stable_fixes.json")
+    assert seen["rule_files"][False].name == "rejection_calibration_stable.json"
+    run_demo.main(["--model-package", str(fixed_package["zip"]), "--no-shoulder-leveling", "--no-frame-fill"])
+    assert seen["frame_fill"] is False and seen["shoulder_leveling"] is False
+    assert seen["arguments"][1].endswith("rejection_calibration_stable.json")
+    run_demo.main(["--model-package", str(trained["zip"])])
+    assert seen["frame_fill"] is False and seen["shoulder_leveling"] is False
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    import serve_api
+    frames = np.load(trained["clip"])
+    client = TestClient(serve_api.create_app(str(fixed_package["zip"])))
+    on = client.post("/translate", json={"frames": frames[::2].tolist(), "frames_per_second": 15}).json()
+    assert on["input_fixes"] == {"frame_fill": True, "frames_filled": True, "shoulder_leveling": True}
+    off = client.post("/translate", json={"frames": frames.tolist(), "frame_fill": False, "shoulder_leveling": False}).json()
+    assert off["input_fixes"] == {"frame_fill": False, "frames_filled": False, "shoulder_leveling": False}
+    times = client.post("/translate", json={"frames": frames[::2].tolist(), "frame_timestamps": (np.arange(len(frames[::2])) / 15).tolist()}).json()
+    assert times["input_fixes"]["frames_filled"] and times["sentence_id"] == on["sentence_id"]
+    server_off = TestClient(serve_api.create_app(str(fixed_package["zip"]), frame_fill=False, shoulder_leveling=False))
+    assert server_off.post("/translate", json={"frames": frames.tolist()}).json()["input_fixes"]["shoulder_leveling"] is False

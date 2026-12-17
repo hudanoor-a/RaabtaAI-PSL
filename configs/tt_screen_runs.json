@@ -1,0 +1,11 @@
+{
+ "description": "The 6 saved a2 checkpoints (code 4d1fddd) and their stable no-match rule files, paths on the VM. Seed 1: Kaggle kernels raabta-v3-handshape-fold-0/-1 and the Colab fold 2 run; seed 2: full-results-seed2.",
+ "runs": {
+  "seed1_fold0": {"seed": 1, "fold": 0, "run_folder": "/home/ubuntu/data/raabta-a2/fold0/raabta_mvs/PSL_V3_A2_FOLD0", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed1_fold0.json"},
+  "seed1_fold1": {"seed": 1, "fold": 1, "run_folder": "/home/ubuntu/data/raabta-a2/fold1/raabta_mvs/PSL_V3_A2_FOLD1", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed1_fold1.json"},
+  "seed1_fold2": {"seed": 1, "fold": 2, "run_folder": "/home/ubuntu/data/raabta-a2/fold2/raabta_mvs/PSL_V3_A2_FOLD2", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed1_fold2.json"},
+  "seed2_fold0": {"seed": 2, "fold": 0, "run_folder": "/home/ubuntu/full-audit/full-results-seed2/fold0/raabta_mvs/PSL_V3_A2_FOLD0", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed2_fold0.json"},
+  "seed2_fold1": {"seed": 2, "fold": 1, "run_folder": "/home/ubuntu/full-audit/full-results-seed2/fold1/raabta_mvs/PSL_V3_A2_FOLD1", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed2_fold1.json"},
+  "seed2_fold2": {"seed": 2, "fold": 2, "run_folder": "/home/ubuntu/full-audit/full-results-seed2/fold2/raabta_mvs/PSL_V3_A2_FOLD2", "rule_file": "/home/ubuntu/stable-reject/out/rejection_calibration_stable_seed2_fold2.json"}
+ }
+}

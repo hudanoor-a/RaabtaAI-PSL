@@ -9,9 +9,16 @@ A model package (folder or zip from scripts/build_model_package.py) can replace 
 brings its own "no match" rule file and keeps the bank matcher off; --calibration-file and --bank-matcher-templates
 still override it.
 
+Input fixes (src/raabta_mvs/input_fixes.py): --frame-fill / --no-frame-fill and --shoulder-leveling /
+--no-shoulder-leveling. Default: the package's setting (on for handshape-v1.1, off for handshape-v1 and plain
+checkpoints). Frame fill needs the clip's timing: --frames-per-second or --frame-timestamps (for --video, the
+video's own frame rate is used); without it, or with no missing frames, it does nothing.
+
 Examples:
   python scripts/run_inference.py --pose-file clip/01_01.npy --model-package RaabtaAI-PSL-handshape-model
   python scripts/run_inference.py --pose-file clip/01_01.npy --checkpoint best.pt --output-json result.json
+  python scripts/run_inference.py --pose-file slow_clip.npy --model-package RaabtaAI-PSL-handshape-model-v1.1 --frames-per-second 15
+  python scripts/run_inference.py --pose-file clip.npy --model-package RaabtaAI-PSL-handshape-model-v1.1 --no-frame-fill --no-shoulder-leveling
   python scripts/run_inference.py --video sign.mp4 --checkpoint best.pt --pose-python /tmp/pose_env/bin/python \\
       --hand-recovery-calibration-file hand_recovery_calibration.json --calibration-file rejection_calibration.json
 """
@@ -20,6 +27,8 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
+import numpy as np
 
 from script_setup import configure_logging
 
@@ -52,14 +61,25 @@ def main(arguments=None) -> int:
                         help="Flip the clip left to right first: a left-handed signer or a mirrored camera image (never automatic).")
     parser.add_argument("--video-as-flat-pose", action="store_true",
                         help="Ignore extracted pose sidecars to match flat PSL training poses.")
+    parser.add_argument("--frame-fill", action=argparse.BooleanOptionalAction, default=None,
+                        help="Fill missing frames back to the training frame rate when the timing shows them (default: the package's setting).")
+    parser.add_argument("--shoulder-leveling", action=argparse.BooleanOptionalAction, default=None,
+                        help="Turn each frame so the shoulders are level (default: the package's setting).")
+    parser.add_argument("--frames-per-second", type=float, help="Frame rate of the clip, used only by frame fill.")
+    parser.add_argument("--frame-timestamps", help="A .json list or .npy array with one time in seconds per frame, used only by frame fill.")
     parsed = parser.parse_args(arguments)
+    timestamps = None
+    if parsed.frame_timestamps:
+        path = Path(parsed.frame_timestamps)
+        timestamps = np.load(path, allow_pickle=False) if path.suffix == ".npy" else json.loads(path.read_text(encoding="utf-8"))
     result = run_inference(parsed.model_package or parsed.checkpoint, parsed.pose_file, parsed.video, parsed.sentence_bank, parsed.calibration_file, parsed.device,
                            parsed.generate_speech, parsed.speech_provider if parsed.generate_speech else "none", parsed.speech_command_template,
                            parsed.pose_python, parsed.extraction_config, parsed.hand_recovery_calibration_file,
                            Path(parsed.output_json).parent if parsed.output_json else None,
                            video_as_flat_pose=parsed.video_as_flat_pose,
                            bank_matcher_templates=None if parsed.bank_matcher_templates == "none" else parsed.bank_matcher_templates,
-                           mirror_input=parsed.mirror_input)
+                           mirror_input=parsed.mirror_input, frame_fill=parsed.frame_fill, shoulder_leveling=parsed.shoulder_leveling,
+                           frames_per_second=parsed.frames_per_second, frame_timestamps=timestamps)
     text = json.dumps(result, indent=1, ensure_ascii=False, default=str)
     if parsed.output_json:
         Path(parsed.output_json).write_text(text, encoding="utf-8")
