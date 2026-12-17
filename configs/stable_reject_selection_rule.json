@@ -1,0 +1,11 @@
+{
+ "written_before": "the select step on all folds and before any test clip is scored by stable_rejection.py",
+ "data": "validation signers only: leave-one-validation-signer-out inside each fold (choose on one validation signer, score the other), 3 folds x 2 seeds",
+ "requirements": {
+  "held_out_wrong_among_shown_at_most": 0.01,
+  "held_out_unknown_shown_rate_at_most": 0.05,
+  "bootstrap_rule_type_change_at_most": 0.10
+ },
+ "then": "highest held_out_correct_rate; if two designs are within 0.5 points, take the one with fewer signals, then the smaller seed_validation_rejection_change",
+ "note": "the current calibration is listed for comparison and is not a candidate"
+}
