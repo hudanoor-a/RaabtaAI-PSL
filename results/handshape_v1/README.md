@@ -4,6 +4,8 @@ This folder keeps the results of the full comparison between the old model (a0) 
 
 - The trained model itself is not here. It is in the GitHub release `model-handshape-v1` as `RaabtaAI-PSL-handshape-model.zip`.
 - How to use the model in an app: `docs/INFERENCE_GUIDE.md`.
+- The full story in easy words, with all links: [docs/FINAL_REPORT.md](../../docs/FINAL_REPORT.md).
+- Train one group again on Colab: [notebooks/colab/train_one_fold_colab.ipynb](../../notebooks/colab/train_one_fold_colab.ipynb).
 
 ## The main result
 

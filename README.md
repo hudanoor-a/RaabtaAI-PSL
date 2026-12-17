@@ -1,5 +1,7 @@
 # RaabtaAI-PSL pose extraction
 
+> **Final report of the signer split and hand-shape work:** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) (results, links to the Kaggle and Colab notebooks, the model and the inference guide).
+
 The three extraction notebooks below produce the inputs for the combined pose datasets.
 
 | Dataset | Extraction notebook | Input to the combiner |
