@@ -32,7 +32,8 @@ def main(arguments=None) -> int:
     parser.add_argument("--calibration-file", help="Rejection-threshold calibration (rejection_calibration.json).")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--bank-matcher-templates", default="auto",
-                        help="auto = checkpoints/bank_matcher_templates.npz next to the checkpoint if present; a path; or none")
+                        help="auto = checkpoints/bank_matcher_templates.npz next to the checkpoint if present (off with a stable "
+                             "no-match rule file, see scripts/stable_rejection.py); a path; or none")
     parser.add_argument("--output-json")
     parser.add_argument("--generate-speech", action="store_true")
     parser.add_argument("--speech-provider", default="gtts", choices=("none", "gtts", "command"), help="gtts needs internet access.")
