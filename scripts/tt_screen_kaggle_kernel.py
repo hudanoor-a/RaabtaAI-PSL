@@ -19,23 +19,26 @@ pose_root = os.path.dirname(pose_root)
 print("bundle", root, "poses", pose_root, "code commit c91393d (bundle version 2)", flush=True)
 work = "/kaggle/working"
 shutil.copytree(f"{root}/code", f"{work}/code", dirs_exist_ok=True)
-if PLAN.startswith("choice:"):                       # test step: plain and the frozen winner only
+jobs = []
+if PLAN == "choice:all":                             # test step: plain and the frozen winner only, clean (all clips) and stresses (2 takes)
     choice = json.load(open(f"{root}/tt_screen_choice.json"))
     fixes = ["plain"] + ([choice["winner"]] if choice["winner"] != "plain" else [])
-    stresses = ["clean"] if PLAN == "choice:clean" else ["jitter_0.03", "keep_1_of_2", "keep_1_of_3", "rotate_10", "rotate_-10", "rotate_15", "rotate_-15"]
-    plan = ",".join(f"{s}:{f}" for s in stresses for f in fixes)
-    tag = PLAN.split(":")[1]
+    print("frozen winner", choice["winner"], flush=True)
+    stresses = ["jitter_0.03", "keep_1_of_2", "keep_1_of_3", "rotate_10", "rotate_-10", "rotate_15", "rotate_-15"]
+    jobs.append((",".join(f"clean:{f}" for f in fixes), "clean", "all"))
+    jobs.append((",".join(f"{s}:{f}" for s in stresses for f in fixes), "stress", "2"))
 else:
-    plan, tag = PLAN, PLAN
+    jobs.append((PLAN, PLAN, TAKES))
 runs = {f"seed{s}_fold{FOLD}": {"seed": s, "fold": FOLD, "run_folder": f"{root}/runs/seed{s}_fold{FOLD}",
                                 "rule_file": f"{root}/rules/rejection_calibration_stable_seed{s}_fold{FOLD}.json"} for s in (1, 2)}
 json.dump({"runs": runs}, open(f"{work}/runs.json", "w"), indent=1)
-import torch; print("torch", torch.__version__, "cpus", os.cpu_count(), "plan", plan, flush=True)
-command = [sys.executable, "scripts/tt_screen.py", "run", "--runs", f"{work}/runs.json", "--partition", PARTITION, "--plan", plan,
-           "--tag", f"{tag}_fold{FOLD}", "--manifest", f"{root}/psl_previous.jsonl", "--sentence-bank", f"{root}/psl_sentence_bank.jsonl",
-           "--pose-root", pose_root, "--output", f"{work}/out", "--workers", str(os.cpu_count() or 4)]
-if TAKES != "all":
-    command += ["--takes-per-sentence", TAKES]
-subprocess.run(command, cwd=f"{work}/code", check=True)
+import torch; print("torch", torch.__version__, "cpus", os.cpu_count(), "jobs", jobs, flush=True)
+for plan, tag, takes in jobs:
+    command = [sys.executable, "scripts/tt_screen.py", "run", "--runs", f"{work}/runs.json", "--partition", PARTITION, "--plan", plan,
+               "--tag", f"{tag}_fold{FOLD}", "--manifest", f"{root}/psl_previous.jsonl", "--sentence-bank", f"{root}/psl_sentence_bank.jsonl",
+               "--pose-root", pose_root, "--output", f"{work}/out", "--workers", str(os.cpu_count() or 4)]
+    if takes != "all":
+        command += ["--takes-per-sentence", takes]
+    subprocess.run(command, cwd=f"{work}/code", check=True)
 shutil.rmtree(f"{work}/code")
 print("DONE", flush=True)
