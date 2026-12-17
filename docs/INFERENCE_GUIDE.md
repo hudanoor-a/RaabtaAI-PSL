@@ -30,6 +30,8 @@ Inside the zip is one folder, `RaabtaAI-PSL-handshape-model/`:
 
 You do not need any training data.
 
+**Version 1.1.** `RaabtaAI-PSL-handshape-model-v1.1.zip` holds the same model with two fixes turned on (section 5.6). It has one more file, `rejection_calibration_stable_fixes.json`: the "no match" rule used while the fixes are on. Use it the same way as the first zip.
+
 ## 3. What to install
 
 Tested with Python 3.12, torch 2.16 (CPU), numpy 2.5 and pyyaml 6.0.
@@ -106,7 +108,7 @@ Quick check of the order: record a clip with your left hand down out of view. Po
 
 - The training videos ran at about 30 frames per second. The model was trained on the frames as they were, without changing the speed.
 - Send about 30 frames per second if you can.
-- Also send the real frame rate (`frames_per_second`). If it is more than 15% away from 30 (for example 15 or 60), the code changes the clip to 30 frames per second and adds a note to `quality_warnings`. This case is not tested yet, so 30 is safest.
+- Also send the real frame rate (`frames_per_second`), or better the time of each frame (`frame_timestamps`). With version 1.1, a clip with fewer frames is filled back to 30 frames per second (section 5.6). A clip with many more frames (for example 60 per second) is changed to 30 frames per second with a note in `quality_warnings`. That case is not tested, so 30 is safest.
 
 ### 5.4 Clip length
 
@@ -120,6 +122,32 @@ Quick check of the order: record a clip with your left hand down out of view. Po
 - The signer faces the camera. Both shoulders and both hands must be in the picture.
 - Do not flip the image before MediaPipe. If the app shows a mirror image to the user, flip only the preview on screen, not the frames sent to MediaPipe. (In MediaPipe for the web, keep `selfieMode` off.)
 - If the frames really are mirrored, or the signer is left-handed, use the mirror switch below.
+
+### 5.6 Two fixes for phone clips (version 1.1)
+
+Version 1.1 turns on two fixes. They change the clip just before the model reads it.
+
+- **Frame fill.** Some phones give fewer than 30 frames per second, or skip frames. The code fills each gap by blending the frames on both sides. It does this only when it knows the timing and frames are missing. Otherwise it changes nothing.
+- **Shoulder leveling.** The code turns each frame so the line between the shoulders is flat. This helps when the phone is held at a tilt.
+
+**The app should send the frame timing.** Best: `frame_timestamps`, one time in seconds per frame (this also shows single skipped frames). Or at least `frames_per_second`. Without either, frame fill does nothing for that clip.
+
+```python
+answer = translator.translate_landmarks(frames, frame_timestamps=times)  # seconds
+answer = translator.translate_landmarks(frames, frames_per_second=15)    # or the rate
+```
+
+Over HTTP, add `"frame_timestamps": [...]` or `"frames_per_second": 15` to the request body.
+
+What it changed in our tests (6 test signers, word error): normal clips stayed about the same (2.40% to 2.42%). With 2 of every 3 frames missing: 7.33% to 2.77%. With the phone tilted 15 degrees: about 4.8% to 2.6%.
+
+**How to turn them off:**
+
+- Python: `SignLanguageTranslator(path, frame_fill=False, shoulder_leveling=False)`, or the same two settings in one `translate_landmarks` call.
+- HTTP: `"frame_fill": false, "shoulder_leveling": false` in the request body, or start the server with `--no-frame-fill --no-shoulder-leveling`.
+- Command line and demo: `--no-frame-fill --no-shoulder-leveling`.
+
+With both off, the model gives exactly the answers of version 1. While leveling is on, the "no match" cut-off comes from `rejection_calibration_stable_fixes.json`. With leveling off, it comes from the old file. The answer has a field `input_fixes` that shows which fixes were on and whether frames were filled.
 
 ## 6. The mirror switch
 
@@ -224,7 +252,8 @@ Every call returns the same fields:
 | `quality_warnings` | list of text | Notes about the input. |
 | `seconds` | number | Time the model took for this clip. |
 | `mirror_input` | true/false | Whether the mirror switch was on. |
-| `model_version` | text | `handshape-v1`. |
+| `input_fixes` | object | `frame_fill` and `shoulder_leveling`: whether each fix was on. `frames_filled`: true when missing frames were filled (section 5.6). |
+| `model_version` | text | `handshape-v1` or `handshape-v1.1`. |
 
 Example:
 
@@ -233,7 +262,8 @@ Example:
  "glosses": ["آپ", "ابو", "نام", "کیا"], "confidence": 0.9999, "no_match_reason": null, "message_urdu": null,
  "quality_warnings": ["hand_source inferred: non-zero hand blocks assumed to be Holistic detections",
                       "frame size unknown: x and y used as normalised (square assumption)"],
- "seconds": 0.125, "mirror_input": false, "model_version": "handshape-v1"}
+ "seconds": 0.125, "mirror_input": false,
+ "input_fixes": {"frame_fill": false, "frames_filled": false, "shoulder_leveling": false}, "model_version": "handshape-v1"}
 ```
 
 The two warnings in this example appear for every clip sent as numbers. They are normal. You can hide them from users.
@@ -288,7 +318,7 @@ Measured on a small cloud server: 2 ARM cores (Neoverse-N1), 11 GB of memory, no
 - Not tested on live phone recordings through the app yet. The first real phone clips should be checked by a person.
 - Left-handed signers: only with the mirror switch, and not tested on real left-handed signers.
 - One full clip at a time. It is not live and does not split a long video into sentences.
-- The frame rate change for clips far from 30 frames per second is not tested.
+- Frame fill and shoulder leveling were tested on changed copies of real clips (frames taken out, picture turned), not on real phone clips. Clips with many more than 30 frames per second are not tested.
 
 ## 13. How good it is, and how we checked the package
 

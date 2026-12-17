@@ -283,7 +283,52 @@ How: 16-bit maths on the T4 (it has no fast support for the format the team used
 
 ## 14. Test-time fixes (smoothing, frame fill, tilt)
 
-The check is running. Results will be added here.
+These are small fixes that change a clip just before the model reads it. The model itself is not trained again. We picked the fixes on the validation signers only. Then we checked the winner once on the 6 test signers. Details: [results/tt_screen/REPORT.md](../results/tt_screen/REPORT.md).
+
+What we tried:
+
+1. **Smoothing.** Calm shaky points by averaging each point over a few frames.
+2. **Frame fill.** Some phones give fewer frames, or skip frames. The fix fills each gap by blending the frames on both sides. It runs only when the video timing shows that frames are missing.
+3. **Shoulder leveling.** Turn each frame so the line between the shoulders is flat. This undoes a tilted phone.
+
+**Result: frame fill and shoulder leveling passed. They are now on in the model package (version 1.1).** No smoothing option passed. Shaky points cost this model only about 1 point of WER, and smoothing won back too little. Some smoothing also hurt clips with missing frames or a tilt.
+
+Test signers, WER %, average of the 2 seeds:
+
+| Clips | Without the fixes | With frame fill and leveling |
+| --- | --- | --- |
+| Normal clips | 2.40 | 2.42 |
+| Every 2nd frame missing | 3.23 | 2.66 |
+| 2 of every 3 frames missing | 7.33 | 2.77 |
+| Phone tilted 10 degrees (right / left) | 3.49 / 3.21 | 2.61 / 2.59 |
+| Phone tilted 15 degrees (right / left) | 4.88 / 4.69 | 2.63 / 2.59 |
+| Shaky points (only a check that nothing breaks) | 3.24 | 3.36 |
+
+The missing frames, the tilt and the shaky points were made by computer from the real test clips.
+
+What the app shows:
+
+1. Normal clips: about the same as before.
+2. With 2 of every 3 frames missing: correct answers go from 82% and 85% of clips (seed 1 and seed 2) to 96%.
+3. Wrong answers never went up by more than 0.1 point.
+
+The handed-off model (group 1, seed 1):
+
+1. WER on signer 5 goes from 0.45% to 0.56%. On signer 7 it goes from 2.10% to 2.14%.
+2. Its "no match" cut-off with the fixes on is -0.0610 (it was -0.0614). The new cut-off is a new file in the package. The old file is kept for when leveling is turned off.
+3. On signers 5 and 7 the app shows 1,363 correct, 3 wrong and 13 "no match" (before: 1,364, 2 and 13).
+4. We checked the new package on 26 clips (normal, missing frames, tilted), with the fixes on and off. All 52 answers matched the check above.
+
+Two more checks:
+
+1. Mirror switch: a clip flipped twice gives the same answer as the original in all 1,929 clips checked.
+2. With both fixes off, the model gives exactly the old answers.
+
+Limits:
+
+1. The missing frames and the tilt were made by computer, not filmed with a real phone.
+2. Frame fill needs the app to send the frame timing. Without it, frame fill does nothing.
+3. Leveling also removes a lean that a signer makes on purpose. This did not hurt any signer in our tests (the worst change was 0.15 points).
 
 ## 15. Links
 
@@ -292,6 +337,8 @@ The check is running. Results will be added here.
 | What | Link |
 | --- | --- |
 | Handed-off model (zip) | [GitHub release model-handshape-v1](https://github.com/hudanoor-a/RaabtaAI-PSL/releases/tag/model-handshape-v1) |
+| Model with the two fixes on (version 1.1) | `RaabtaAI-PSL-handshape-model-v1.1.zip`, shared with this report. Same model file, plus the fixes and the new cut-off. |
+| Test-time fixes report | [results/tt_screen/REPORT.md](../results/tt_screen/REPORT.md) |
 | How to use the model in an app | [docs/INFERENCE_GUIDE.md](INFERENCE_GUIDE.md) |
 | All results, logs and plots | [results/handshape_v1](../results/handshape_v1/README.md) |
 | Every number in one place | [results/handshape_v1/REPORT_DATA.md](../results/handshape_v1/REPORT_DATA.md) |
@@ -334,7 +381,7 @@ Group 2 (both seeds) ran on Colab as a script. The Colab notebook runs the same 
 3. **Only 12 signers.** All 12 were seen while we designed the changes. The v2 fixes were chosen after seeing test results. Only newly recorded signers can give a fully fair number.
 4. **Full clips, not live.** The model reads a whole clip. Live signing is not tested.
 5. **Signer 10 is still the hardest** (about 11%). Many of its clips are expert-flagged or hold several takes in one file.
-6. **Things that still break the model:** left-handed signers (mirror image), shaky body points, and low frame rates.
+6. **Things that still break the model:** left-handed signers (mirror image) without the mirror switch. Low frame rates and a tilted phone are now handled by the fixes in section 14, but frame fill only works when the app sends the frame timing.
 7. **The expert sheet covers only signers 10, 11 and 12.**
 8. **a0 in group 0 was still improving** at round 99 of 100. A longer a0 might be a little better. The a2 gain is far bigger than this.
 
