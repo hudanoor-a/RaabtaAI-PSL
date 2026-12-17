@@ -31,6 +31,9 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from raabta_mvs import bank_matcher as matcher  # noqa: E402  (numpy only)
+
 REJECT_TIERS = ("C",)
 INF = math.inf
 
@@ -62,7 +65,7 @@ def load_bank(path: str) -> tuple[list[str], dict]:
 def view_of(record: dict, removed: str | None, order: list[str], glosses: dict) -> dict:
     """The app's signals for one clip with `removed` taken out of the bank (None = full bank)."""
     if record.get("failed"):
-        return {"hard": "failed_input", "best": None, "per_frame": None, "margin": None, "ned": None}
+        return {"hard": "failed_input", "best": None, "per_frame": None, "margin": None, "ned": None, "top5": []}
     scores = record["scores"]
     items = [(sentence, -INF if scores.get(sentence) is None else scores[sentence]) for sentence in order if sentence != removed]
     ranked = sorted(items, key=lambda item: item[1], reverse=True)      # stable: ties keep bank order, as SentenceBank.rank
@@ -79,7 +82,8 @@ def view_of(record: dict, removed: str | None, order: list[str], glosses: dict) 
         hard = "unreliable_normalization"
     elif not finite:
         hard = "no_feasible_candidate"
-    return {"hard": hard, "best": best_id if finite else None, "per_frame": per_frame, "margin": margin, "ned": ned}
+    top5 = [sentence for sentence, value in ranked[:5] if math.isfinite(value)]
+    return {"hard": hard, "best": best_id if finite else None, "per_frame": per_frame, "margin": margin, "ned": ned, "top5": top5}
 
 
 class Partition:
@@ -97,6 +101,9 @@ class Partition:
             setattr(self, name + "_mg", np.array([-INF if v["margin"] is None else v["margin"] for v in views]))
             setattr(self, name + "_ned", np.array([INF if v["ned"] is None else v["ned"] for v in views]))
             setattr(self, name + "_best", np.array([v["best"] or "" for v in views]))
+            top5 = np.empty(len(views), dtype=object)
+            top5[:] = [v["top5"] for v in views]
+            setattr(self, name + "_top5", top5)
         self.k_correct = self.k_best == self.sentence
 
     def subset(self, mask: np.ndarray) -> "Partition":
@@ -112,6 +119,26 @@ class Partition:
         pf, mg, ned, hard = (getattr(self, f"{view}_{name}") for name in ("pf", "mg", "ned", "hard"))
         return (~hard & (pf >= rule.get("frame", -INF)) & (mg >= rule.get("margin", -INF)) & (ned <= rule.get("edit", INF)))
 
+    def outcome_with_matcher(self, rule: dict, settings: dict, distances: dict) -> dict:
+        """The app with the bank matcher on (inference.infer_pose_clip): fused choice and acceptance per clip, both views.
+        distances: clip_id -> {sentence: hand distance} or None (no hand signature)."""
+        counts = {"clips": len(self.records), "correct": 0, "wrong": 0, "rejected": 0, "unknown_shown": 0, "changed_by_matcher": 0}
+        for view in ("k", "u"):
+            model_accepted = self.accept(rule, view)
+            for i, record in enumerate(self.records):
+                margin = getattr(self, f"{view}_mg")[i]
+                choice = matcher.fuse_sentence_choice(list(getattr(self, f"{view}_top5")[i]), None if margin == -INF else float(margin),
+                                                      distances.get(record["clip_id"]), settings)
+                accepted, _ = matcher.decide_acceptance(choice, bool(model_accepted[i]), settings, bool(getattr(self, f"{view}_hard")[i]))
+                if view == "u":
+                    counts["unknown_shown"] += bool(accepted)
+                elif not accepted:
+                    counts["rejected"] += 1
+                else:
+                    counts["correct" if choice["sentence_id"] == self.sentence[i] else "wrong"] += 1
+                    counts["changed_by_matcher"] += choice["changed"]
+        return counts
+
     def outcome(self, rule: dict) -> dict:
         known = self.accept(rule, "k")
         unknown = self.accept(rule, "u")
@@ -119,20 +146,31 @@ class Partition:
                 "rejected": int((~known).sum()), "unknown_shown": int(unknown.sum())}
 
 
-def load_runs(parsed, order, glosses) -> dict:
-    """{(seed, fold): {"validation": Partition, "test": Partition, "saved": {...}}}"""
+def load_runs(parsed, order, glosses, partitions: tuple = ("validation", "test")) -> dict:
+    """{(seed, fold): {partition: Partition, "saved": {partition: ...}, "templates": ...}} for the given partitions only.
+    `select` passes ("validation",): test clips are dropped as they are read (before any view is built) and no test file
+    (metrics, distances, templates) is opened, so the choice cannot depend on test data."""
     runs = json.loads(Path(parsed.runs).read_text())
     out = {}
     for run in runs:
-        records = [json.loads(line) for line in (Path(parsed.scores) / f"{run['name']}.jsonl").open(encoding="utf-8")]
-        records = [r for r in records if r.get("annotated")]
-        saved = {}
-        for partition in ("validation", "test"):
+        records = []
+        for line in (Path(parsed.scores) / f"{run['name']}.jsonl").open(encoding="utf-8"):
+            record = json.loads(line)
+            if record["partition"] in partitions and record.get("annotated"):
+                records.append(record)
+        entry = {"name": run["name"], "saved": {}, "templates": None, "distances": None}
+        for partition in partitions:
             metrics = json.loads((Path(run["run_folder"]) / "evaluation" / partition / "metrics.json").read_text())
-            saved[partition] = {"rejection_settings": metrics["rejection_settings"], "calibration": metrics.get("rejection_calibration")}
-        out[(run["seed"], run["fold"])] = {"name": run["name"], "saved": saved,
-                                           "validation": Partition([r for r in records if r["partition"] == "validation"], order, glosses),
-                                           "test": Partition([r for r in records if r["partition"] == "test"], order, glosses)}
+            entry["saved"][partition] = {"rejection_settings": metrics["rejection_settings"], "calibration": metrics.get("rejection_calibration")}
+            entry[partition] = Partition([r for r in records if r["partition"] == partition], order, glosses)
+        if "test" in partitions:
+            # the app's matcher: templates saved next to the checkpoint (inference.py "auto") and all-sentence distances
+            templates = Path(run["run_folder"]) / "checkpoints" / matcher.TEMPLATE_FILE_NAME
+            distances = Path(parsed.scores) / f"{run['name']}_distances.jsonl"
+            if templates.is_file() and distances.is_file():
+                entry["templates"] = matcher.HandShapeTemplates.load(templates).settings
+                entry["distances"] = {row["clip_id"]: row["distances"] for row in map(json.loads, distances.open(encoding="utf-8"))}
+        out[(run["seed"], run["fold"])] = entry
     return out
 
 
@@ -370,9 +408,13 @@ def action_report(parsed, runs, choice: dict) -> dict:
         for signer in sorted(set(part.signer.tolist())):
             mine = part.subset(part.signer == signer)
             entry["test_per_signer"][int(signer)] = {k: mine.outcome(v) for k, v in rules.items()}
+            # with the bank matcher as the app's "auto" default would run it (None = no templates saved: matcher off)
+            entry["test_per_signer"][int(signer)].update(
+                {f"{k}_with_matcher": (mine.outcome_with_matcher(v, run["templates"], run["distances"]) if run["templates"] else None)
+                 for k, v in rules.items()})
         out["runs"][f"seed{seed}_fold{fold}"] = entry
         # the chosen rule in the app's calibration file format (inference.py --rejection-calibration-file)
-        calibration = {"thresholds_calibrated": True, "design": choice["design"],
+        calibration = {"thresholds_calibrated": True, "design": choice["design"], "use_with_bank_matcher": False,
                        "minimum_best_log_probability_per_output_frame": rules["chosen"].get("frame"),
                        "minimum_top_two_score_margin": rules["chosen"].get("margin"),
                        "maximum_normalized_greedy_edit_distance": rules["chosen"].get("edit"),
@@ -404,6 +446,25 @@ def write_report_tables(report: dict) -> str:
             t = totals.get((seed, rule))
             cells.append(f"{t['correct']} / {t['wrong']} / {t['rejected']} / {percent(t['unknown_shown'], t['clips'])}" if t else "-")
         lines.append(f"| {seed[4:]} | all | all 6 | {totals.get((seed, 'current'), {}).get('clips', '-')} | {cells[0]} | {cells[1]} |")
+    lines += ["", "| Seed | Rule | Bank matcher | Correct | Wrong | No match | Simulated missing-sentence shown % |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for seed in ("seed1", "seed2"):
+        for rule in ("current", "chosen"):
+            for suffix, label in (("", "off"), ("_with_matcher", "auto (app default)")):
+                total = {"clips": 0, "correct": 0, "wrong": 0, "rejected": 0, "unknown_shown": 0}
+                missing = False
+                for name, entry in report["runs"].items():
+                    if not name.startswith(seed):
+                        continue
+                    for results in entry["test_per_signer"].values():
+                        r = results.get(rule + suffix)
+                        if r is None:   # no templates saved next to this checkpoint: the app runs without the matcher
+                            missing = True
+                            r = results[rule]
+                        for key in total:
+                            total[key] += r[key]
+                note = " (no templates saved: same as off)" if suffix and missing else ""
+                lines.append(f"| {seed[4:]} | {rule} | {label}{note} | {total['correct']} | {total['wrong']} | {total['rejected']} | "
+                             f"{percent(total['unknown_shown'], total['clips'])} |")
     return "\n".join(lines)
 
 
@@ -418,7 +479,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--bootstrap", type=int, default=50)
     parsed = parser.parse_args(arguments)
     order, glosses = load_bank(parsed.sentence_bank)
-    runs = load_runs(parsed, order, glosses)
+    runs = load_runs(parsed, order, glosses, ("validation",) if parsed.action == "select" else ("validation", "test"))
     output = Path(parsed.output)
     output.mkdir(parents=True, exist_ok=True)
     if parsed.action == "check":
