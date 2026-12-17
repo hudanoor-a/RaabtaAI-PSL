@@ -1,0 +1,6 @@
+{
+ "design": "frame | balanced+unknown",
+ "meaning": "one rule type for every fold: a per-frame score cutoff only (no gap rule, no edit rule). The cutoff maximises balanced accuracy on the fold's pooled validation signers, where the negatives are the wrong known answers plus every validation clip seen as an unknown sentence (its own sentence taken out of the bank), one weight per example.",
+ "chosen_by": "configs/stable_reject_selection_rule.json on the select step (validation signers only); frame+margin | unknown<=2% was within 0.5 points (97.27 vs 97.34 held-out correct) and has more signals; frame | unknown<=5% and the edit designs failed a requirement",
+ "select_numbers": {"held_out_correct_rate": 0.9734, "held_out_wrong_among_shown": 0.0092, "held_out_unknown_shown_rate": 0.036, "bootstrap_rule_type_change": 0.0, "seed_validation_rejection_change": 0.0073}
+}
