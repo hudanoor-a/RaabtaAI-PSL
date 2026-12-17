@@ -2,9 +2,21 @@
 plan and the same fixed noise draws as the VM (the draw is keyed on clip and stress only)."""
 import glob, json, os, subprocess, sys, shutil
 FOLD, PARTITION, PLAN, TAKES = int("__FOLD__"), "__PARTITION__", "__PLAN__", "__TAKES__"
-root = os.path.dirname(glob.glob("/kaggle/input/**/BUNDLE_COMMIT.txt", recursive=True)[0])
-pose_root = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/psl/signer01", recursive=True)[0]))
-print("bundle", root, "poses", pose_root, "commit", open(f"{root}/BUNDLE_COMMIT.txt").read().strip(), flush=True)
+def find(test, depth=6):
+    for top, folders, files in os.walk("/kaggle/input", followlinks=True):
+        if top.count(os.sep) - 2 > depth:
+            folders[:] = []
+            continue
+        hit = test(top, folders, files)
+        if hit:
+            return hit
+for top, folders, files in os.walk("/kaggle/input", followlinks=True):
+    if top.count(os.sep) <= 5:
+        print("mounted:", top, folders[:5], files[:5], flush=True)
+root = find(lambda top, folders, files: top if "psl_sentence_bank.jsonl" in files and "code" in folders else None)
+pose_root = find(lambda top, folders, files: top if os.path.basename(top) == "psl" and "signer01" in folders else None)
+pose_root = os.path.dirname(pose_root)
+print("bundle", root, "poses", pose_root, "code commit c91393d (bundle version 2)", flush=True)
 work = "/kaggle/working"
 shutil.copytree(f"{root}/code", f"{work}/code", dirs_exist_ok=True)
 if PLAN.startswith("choice:"):                       # test step: plain and the frozen winner only
