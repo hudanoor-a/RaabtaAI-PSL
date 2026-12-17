@@ -1,0 +1,129 @@
+{
+ "frozen_before_test": true,
+ "rule": "configs/tt_screen_selection_rule.json",
+ "winner": "fill+level_frame",
+ "settings": {
+  "fill": "missing frames filled back to the training frame rate by linear interpolation; trigger: timing known and the camera rate below the training rate",
+  "level_frame": "rotate each frame so its shoulder line is level"
+ },
+ "family_winners": {
+  "frame_fill": "fill",
+  "leveling": "level_frame"
+ },
+ "combination": "fill+level_frame",
+ "combination_passes": true,
+ "cutoffs_per_run": {
+  "seed1_fold0": -0.06323531289308175,
+  "seed1_fold1": -0.06098901968232044,
+  "seed1_fold2": -0.029889844262295084,
+  "seed2_fold0": -0.06835725859693877,
+  "seed2_fold1": -0.0431017491659084,
+  "seed2_fold2": -0.041516932650679
+ },
+ "plain_cutoffs_per_run": {
+  "seed1_fold0": -0.07944045476190476,
+  "seed1_fold1": -0.061385362014310295,
+  "seed1_fold2": -0.02176934177848436,
+  "seed2_fold0": -0.07070883570289123,
+  "seed2_fold1": -0.0434571375,
+  "seed2_fold2": -0.042872338346656894
+ },
+ "validation_summary": {
+  "s3_raw_bodyface": {
+   "passes": false,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": false,
+    "app_clean": true,
+    "app_stress": true
+   }
+  },
+  "s5_raw_bodyface": {
+   "passes": false,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": false,
+    "app_clean": true,
+    "app_stress": true
+   }
+  },
+  "s5_raw_all": {
+   "passes": false,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": false,
+    "target_gain": true,
+    "app_clean": false,
+    "app_stress": false
+   }
+  },
+  "s5_norm_all": {
+   "passes": false,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": false,
+    "target_gain": true,
+    "app_clean": false,
+    "app_stress": false
+   }
+  },
+  "fill": {
+   "passes": true,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": true,
+    "app_clean": true,
+    "app_stress": true
+   }
+  },
+  "level_clip": {
+   "passes": false,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": true,
+    "app_clean": false,
+    "app_stress": true
+   }
+  },
+  "level_frame": {
+   "passes": true,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": true,
+    "app_clean": true,
+    "app_stress": true
+   }
+  },
+  "fill+level_frame": {
+   "passes": true,
+   "checks": {
+    "clean_mean": true,
+    "clean_per_seed": true,
+    "clean_per_signer": true,
+    "no_regression": true,
+    "target_gain": true,
+    "app_clean": true,
+    "app_stress": true
+   }
+  }
+ }
+}

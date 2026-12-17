@@ -1,0 +1,56 @@
+{
+ "seed1_fold0": {
+  "clips": 100,
+  "same_words": 100,
+  "same_status": 100,
+  "same_sentence": 100,
+  "same_ranked_top5": 100,
+  "max_per_frame_difference": 2.7359509088831224e-08,
+  "mismatches": []
+ },
+ "seed1_fold1": {
+  "clips": 1429,
+  "same_words": 1429,
+  "same_status": 1429,
+  "same_sentence": 1429,
+  "same_ranked_top5": 1429,
+  "max_per_frame_difference": 9.5367431640625e-07,
+  "mismatches": []
+ },
+ "seed1_fold2": {
+  "clips": 100,
+  "same_words": 100,
+  "same_status": 100,
+  "same_sentence": 100,
+  "same_ranked_top5": 100,
+  "max_per_frame_difference": 6.396596024735302e-08,
+  "mismatches": []
+ },
+ "seed2_fold0": {
+  "clips": 100,
+  "same_words": 100,
+  "same_status": 100,
+  "same_sentence": 100,
+  "same_ranked_top5": 100,
+  "max_per_frame_difference": 1.795151654410132e-07,
+  "mismatches": []
+ },
+ "seed2_fold1": {
+  "clips": 100,
+  "same_words": 100,
+  "same_status": 100,
+  "same_sentence": 100,
+  "same_ranked_top5": 100,
+  "max_per_frame_difference": 2.980232238769531e-07,
+  "mismatches": []
+ },
+ "seed2_fold2": {
+  "clips": 100,
+  "same_words": 100,
+  "same_status": 100,
+  "same_sentence": 100,
+  "same_ranked_top5": 100,
+  "max_per_frame_difference": 3.433227539068051e-07,
+  "mismatches": []
+ }
+}

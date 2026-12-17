@@ -1,0 +1,51 @@
+{
+ "description": "Choice rule for scoring-time fixes of the a2 hand-shape model (replaces the first version of this file, commit b59d0c9, which was never applied; agreed by the coordinator with an independent checker). Committed before any result of the screen was read. Applied by scripts/tt_screen_select.py: `select` reads validation records only; `test` is run once on the frozen winner.",
+ "comparison": {
+  "baseline": "plain a2 (no fix) on identical clips within each fold and seed",
+  "failures": "a clip that fails counts as an empty answer (all words wrong, app: no match)",
+  "wer": "greedy model words, percent; mean over signers with equal weight, then mean over the 2 seeds",
+  "clips": "clean: every validation clip; stresses: a fixed sample of 2 takes per signer and sentence (same clips and the same noise draws for every option); B, C and the smoothing noisy-vs-clean check use the clean records of the same sample clips",
+  "matcher": "bank matcher off"
+ },
+ "stresses": {
+  "jitter": ["jitter_0.03"],
+  "frame_drop": ["keep_1_of_2", "keep_1_of_3"],
+  "tilt": ["rotate_10", "rotate_-10", "rotate_15", "rotate_-15"]
+ },
+ "families": {
+  "smoothing": {"options": ["s3_raw_bodyface", "s5_raw_bodyface", "s5_raw_all", "s5_norm_all"], "target": "jitter"},
+  "frame_fill": {"options": ["fill"], "target": "frame_drop", "trigger": "only when timing is known and frames are missing (camera rate below the training clips); on other inputs it changes nothing"},
+  "leveling": {"options": ["level_clip", "level_frame"], "target": "tilt"}
+ },
+ "options_order_note": "within a family the list goes from fewer changes to more; all options cost well under a millisecond per clip, so speed does not separate them",
+ "clean_limits": {
+  "maximum_mean_rise": 0.30,
+  "maximum_rise_per_seed": 0.50,
+  "maximum_rise_per_signer_seed_mean": 1.0
+ },
+ "target_gain": {
+  "rule": "with B = plain stressed WER and C = plain clean WER (levels of the target averaged equally, then seeds), the option's stressed WER must be lower than B by at least max(0.5, 0.25 * max(0, B - C)) points, and lower than plain in both seeds",
+  "plain_barely_degrades": "if B - C < 0.5 the family keeps plain",
+  "smoothing_extra": "the option's noisy WER minus its own clean WER (same sample clips) at most 3.0 points",
+  "no_regression": "for every stress level (target levels one by one and every unrelated stress), option WER minus plain WER at most 0.50 points (mean of seeds)"
+ },
+ "app": {
+  "cutoff": "one stable per-frame cutoff per option, fold and seed, fitted on clean validation clips only with the missing-sentence simulation (scripts/stable_rejection.py calibrate_design, design 'frame | balanced+unknown', the design of the rule files)",
+  "validation": "fit on one validation signer and score the other, then swap; baseline and option alike",
+  "clean_requirements": "pooled over the 6 validation signers, in each seed: wrong among shown <= 1%, simulated missing-sentence shown <= 5%, and correct shown per input down at most 0.5 points against plain",
+  "stress_requirements": "for every stress level (mean of seeds): wrong shown per input up at most 0.5 points and correct shown per input down at most 0.5 points against plain on the same stressed clips",
+  "test_cutoff": "fitted on both validation signers of the fold (clean), frozen with the choice"
+ },
+ "pick": {
+  "family_winner": "lowest targeted validation WER among passing options of the family; within 0.1 points prefer fewer changes (earlier in the list), then faster",
+  "combination": "if two or more families have a winner, score the combined pipeline once on validation (fill, then leveling, then smoothing) with its own cutoffs and apply every rule above (each component's target gain on its own target); if the combination fails, the winner is the single passing option with the largest targeted gain (B minus option WER)",
+  "no_winner": "plain"
+ },
+ "test": {
+  "once": "freeze settings, triggers and cutoffs before any test record exists; score only the winner and plain on the 6 test signers once",
+  "requirements": "the clean limits above on the 6 test signers; overall (12 signers) and test clean means of the winner within 0.30 points of the baselines 2.73 and 2.40; fold 1 seed 1 (the packaged model, release model-handshape-v1) alone: clean limits against its own plain on signers 5 and 7, and wrong among shown <= 1% for each of its test signers; the app clean and stress requirements with the frozen cutoffs; the target gain and no-regression rules on the test sample",
+  "on_failure": "revert to plain; do not try the runner-up"
+ },
+ "mirror_switch": "main's manual mirror_input switch (pose_loading.mirror_pose_clip, inference.infer_pose_clip): a clip flipped twice must give the original words and decisions; mismatches are reported; it stays off by default",
+ "report": "simulated stresses are reported separately from the clean results"
+}
