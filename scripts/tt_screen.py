@@ -8,15 +8,16 @@ measured on the array that is fed in, as the app would.
 
 A condition is (stress, fix). Stresses (pose_perturbations, fixed draws: generator keyed on clip and STRESS name, so
 every fix under one stress sees the same noise): clean, jitter_0.03 (all points), jitter_body_0.03 (body points),
-keep_1_of_2, keep_1_of_3 (frames dropped), rotate_15 (15 degree tilt).
+keep_1_of_2, keep_1_of_3 (frames dropped), rotate_+-10 and rotate_+-15 (tilt both ways).
+jitter_body_0.03 is still available as a stress but is not in the plans.
 Fixes: plain; s5_raw_all, s5_norm_all, s5_raw_bodyface, s3_raw_bodyface (moving average over 5 or 3 frames; raw = on
 the raw points before normalisation, norm = on the normalised points after gap interpolation, as helm/robust-fixes
 preprocessing.temporal_smoothing); fill (dropped frames filled back to the original rate by linear interpolation);
 level_frame (each frame rotated so the shoulders are level), level_clip (one rotation per clip, median shoulder angle).
 
-  python scripts/tt_screen.py run --runs RUNS.json --partition validation --plan screen --output OUT --workers 2
-  python scripts/tt_screen.py summarise --runs RUNS.json --output OUT
-  python scripts/tt_screen.py select --runs RUNS.json --output OUT --rule configs/tt_screen_selection_rule.json --choice CHOICE.json
+  python scripts/tt_screen.py run --runs RUNS.json --partition validation --plan clean --tag clean --output OUT ...
+  python scripts/tt_screen.py run --runs RUNS.json --partition validation --plan stress --tag stress --takes-per-sentence 2 ...
+  then scripts/tt_screen_select.py (choice on validation only, then the one test report).
 """
 
 from __future__ import annotations
@@ -40,16 +41,15 @@ sys.path.insert(0, str(REPOSITORY / "src"))
 from raabta_mvs import pose_perturbations as perturb  # noqa: E402
 
 LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
-STRESSES = ("clean", "jitter_0.03", "jitter_body_0.03", "keep_1_of_2", "keep_1_of_3", "rotate_15")
-SMOOTHING = ("s5_raw_all", "s5_norm_all", "s5_raw_bodyface", "s3_raw_bodyface")
-LEVELING = ("level_frame", "level_clip")
+STRESSES = ("clean", "jitter_0.03", "keep_1_of_2", "keep_1_of_3", "rotate_10", "rotate_-10", "rotate_15", "rotate_-15")
+SMOOTHING = ("s3_raw_bodyface", "s5_raw_bodyface", "s5_raw_all", "s5_norm_all")      # fewer changes first
+LEVELING = ("level_clip", "level_frame")                                              # fewer changes first
+SINGLE_FIXES = SMOOTHING + LEVELING + ("fill",)
 PLANS = {
-    # every (stress, fix) pair scored in the validation screen
-    "screen": [("clean", f) for f in ("plain",) + SMOOTHING + LEVELING]
-              + [(s, f) for s in ("jitter_0.03", "jitter_body_0.03") for f in ("plain",) + SMOOTHING]
-              + [(s, f) for s in ("keep_1_of_2", "keep_1_of_3") for f in ("plain", "fill")]
-              + [("rotate_15", f) for f in ("plain",) + LEVELING],
-    "clean": [("clean", "plain")],
+    # clean clips: every fix that changes a clean clip (fill does nothing without missing frames)
+    "clean": [("clean", f) for f in ("plain",) + SMOOTHING + LEVELING],
+    # stressed copies: every fix on every stress (targets and regression checks); fill only where timing shows missing frames
+    "stress": [(s, f) for s in STRESSES[1:] for f in ("plain",) + SMOOTHING + LEVELING + (("fill",) if s.startswith("keep") else ())],
 }
 STATE: dict = {}
 
@@ -65,8 +65,8 @@ def stress(raw: np.ndarray, name: str, generator) -> np.ndarray:
         return perturb.jitter_parts(raw, generator, 0.03, ("body",))
     if name.startswith("keep_1_of_"):
         return perturb.keep_every(raw, generator, int(name.rsplit("_", 1)[1]))
-    if name == "rotate_15":
-        return perturb.rotate(raw, generator, 15)
+    if name.startswith("rotate_"):
+        return perturb.rotate(raw, generator, float(name.split("_", 1)[1]))
     raise ValueError(name)
 
 
@@ -149,19 +149,25 @@ def level_shoulders(raw: np.ndarray, minimum_visibility: float, per_frame: bool)
 
 
 def raw_fix(raw: np.ndarray, fix: str, stress_name: str, minimum_visibility: float) -> np.ndarray:
-    if fix in ("plain", "s5_norm_all"):
-        return raw
-    if fix == "s5_raw_all":
-        return smooth_parts(raw, 5, ("body", "left", "right", "face"))
-    if fix == "s5_raw_bodyface":
-        return smooth_parts(raw, 5, ("body", "face"))
-    if fix == "s3_raw_bodyface":
-        return smooth_parts(raw, 3, ("body", "face"))
-    if fix == "fill":
-        return fill_dropped(raw, int(stress_name.rsplit("_", 1)[1])) if stress_name.startswith("keep_1_of_") else raw
-    if fix in LEVELING:
-        return level_shoulders(raw, minimum_visibility, fix == "level_frame")
-    raise ValueError(fix)
+    """A fix or a combination "a+b": frame fill first (only when frames are missing), then shoulder leveling, then raw
+    smoothing. s5_norm_all acts later, on the normalised points."""
+    parts = fix.split("+")
+    unknown = set(parts) - set(SINGLE_FIXES) - {"plain"}
+    if unknown:
+        raise ValueError(fix)
+    out = raw
+    if "fill" in parts and stress_name.startswith("keep_1_of_"):
+        out = fill_dropped(out, int(stress_name.rsplit("_", 1)[1]))
+    for level in LEVELING:
+        if level in parts:
+            out = level_shoulders(out, minimum_visibility, level == "level_frame")
+    if "s5_raw_all" in parts:
+        out = smooth_parts(out, 5, ("body", "left", "right", "face"))
+    if "s5_raw_bodyface" in parts:
+        out = smooth_parts(out, 5, ("body", "face"))
+    if "s3_raw_bodyface" in parts:
+        out = smooth_parts(out, 3, ("body", "face"))
+    return out
 
 
 def smooth_positions(positions: np.ndarray, joint_mask: np.ndarray, window_frames: int) -> np.ndarray:
@@ -230,6 +236,7 @@ def score_clip(task: tuple) -> list[dict]:
         for stress_name, fix in conditions:
             if stress_name not in stressed:
                 stressed[stress_name] = stress(raw, stress_name, perturb.condition_generator(entry["clip_id"], stress_name, seed))
+            started = time.perf_counter()
             fed = raw_fix(stressed[stress_name], fix, stress_name, visibility)
             row = {"run": key, "clip_id": entry["clip_id"], "signer_id": entry["signer_id"], "reference_sentence_id": str(entry["sentence_id"]),
                    "reference_glosses": entry["gloss_sequence"], "stress": stress_name, "fix": fix, "raw_frames": int(fed.shape[0])}
@@ -239,7 +246,7 @@ def score_clip(task: tuple) -> list[dict]:
                 clip = read_pose_clip(record, visibility, memory_map=False)
                 tier = assign_quality_tier(measure_clip_metrics(clip))["tier"]
                 sequence = normalise_pose_clip(clip, preprocessing)
-                if fix == "s5_norm_all":
+                if "s5_norm_all" in fix.split("+"):
                     sequence.positions = smooth_positions(sequence.positions, sequence.joint_mask, 5)
                 sequence, trim_note = trim_rest_frames(sequence, preprocessing.get("rest_trimming") or {})
                 sequence, _ = resample_to_frame_rate(sequence, record.frames_per_second, preprocessing["temporal"])
@@ -256,7 +263,10 @@ def score_clip(task: tuple) -> list[dict]:
             row.update(failed=None, tier=tier, normalization_reliable=bool(sequence.normalization_reliable), output_length=int(output_length),
                        predicted_glosses=greedy, best_sentence_id=best["sentence_id"] if finite else None,
                        per_frame=best["log_probability"] / max(int(output_length), 1) if finite else None,
-                       top5=[item["sentence_id"] for item in ranked[:5]])
+                       top5=[item["sentence_id"] for item in ranked[:5]], seconds=round(time.perf_counter() - started, 4))
+            if stress_name == "clean":       # every bank sentence, for refitting the stable no-match cutoff
+                row["scores"] = {item["sentence_id"]: (round(float(item["log_probability"]), 6) if math.isfinite(item["log_probability"]) else None)
+                                 for item in ranked}
             out.append(row)
     temporary.unlink(missing_ok=True)
     return out
@@ -295,16 +305,16 @@ def run(parsed) -> int:
             tasks.append((sorted(keys), entry, str(Path(parsed.pose_root) / relative_pose_path(entry["landmark_path"])), conditions, parsed.seed))
     output = Path(parsed.output)
     output.mkdir(parents=True, exist_ok=True)
-    (output / f"plan_{parsed.partition}.json").write_text(json.dumps({
+    (output / f"plan_{parsed.partition}_{parsed.tag}.json").write_text(json.dumps({
         "partition": parsed.partition, "conditions": conditions, "clips": len(tasks), "takes_per_sentence": parsed.takes_per_sentence,
         "seed": parsed.seed, "runs": runs}, indent=1))
     print(f"{len(tasks)} clips x {len(conditions)} conditions x runs per fold, {parsed.workers} workers", flush=True)
     done = 0
-    with (output / f"records_{parsed.partition}.jsonl").open("w", encoding="utf-8") as handle, \
+    with (output / f"records_{parsed.partition}_{parsed.tag}.jsonl").open("w", encoding="utf-8") as handle, \
             ProcessPoolExecutor(parsed.workers, initializer=start_worker, initargs=(runs, parsed.sentence_bank, parsed.threads)) as pool:
         for rows in pool.map(score_clip, tasks, chunksize=1):
             for row in rows:
-                row["partition"] = parsed.partition
+                row.update(partition=parsed.partition, seed=runs[row["run"]]["seed"], fold=runs[row["run"]]["fold"])
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
             done += 1
             if done % 50 == 0 or done == len(tasks):
@@ -314,129 +324,12 @@ def run(parsed) -> int:
     return 0
 
 
-# ---- summary ---------------------------------------------------------------------------------------------------------
-
-def edit_distance(first, second) -> int:
-    previous = list(range(len(second) + 1))
-    for i, a in enumerate(first, 1):
-        current = [i]
-        for j, b in enumerate(second, 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a != b)))
-        previous = current
-    return previous[-1]
-
-
-def app_answer(row: dict, cutoff: float) -> str:
-    """correct / wrong / none under the stable no-match rule (matcher off)."""
-    if row.get("failed") or row.get("tier") == "C" or not row.get("normalization_reliable", True) or row.get("per_frame") is None:
-        return "none"
-    if row["per_frame"] < cutoff:
-        return "none"
-    return "correct" if row["best_sentence_id"] == row["reference_sentence_id"] else "wrong"
-
-
-def summarise_rows(rows: list[dict], cutoff_of) -> dict:
-    """WER (greedy model words, %) per signer and signer mean; app correct / wrong / no match (% of clips)."""
-    errors, words, answers = {}, {}, {"correct": 0, "wrong": 0, "none": 0}
-    for row in rows:
-        signer = row["signer_id"]
-        predicted = [] if row.get("failed") else row["predicted_glosses"]
-        errors[signer] = errors.get(signer, 0) + edit_distance(row["reference_glosses"], predicted)
-        words[signer] = words.get(signer, 0) + len(row["reference_glosses"])
-        answers[app_answer(row, cutoff_of(row["run"]))] += 1
-    per_signer = {str(s): 100 * errors[s] / words[s] for s in sorted(errors)}
-    count = max(len(rows), 1)
-    return {"clips": len(rows), "wer_per_signer": per_signer, "wer_mean": float(np.mean(list(per_signer.values()))) if per_signer else None,
-            "app_correct": 100 * answers["correct"] / count, "app_wrong": 100 * answers["wrong"] / count, "app_no_match": 100 * answers["none"] / count,
-            "app_counts": answers, "failed": sum(bool(r.get("failed")) for r in rows), "tier_c": sum(r.get("tier") == "C" for r in rows)}
-
-
-def load_cutoffs(runs: dict) -> dict:
-    return {key: json.loads(Path(run["rule_file"]).read_text())["minimum_best_log_probability_per_output_frame"] for key, run in runs.items()}
-
-
-def summarise(parsed) -> int:
-    runs = load_runs(parsed.runs)
-    cutoffs = load_cutoffs(runs)
-    output = Path(parsed.output)
-    rows = [json.loads(line) for line in (output / f"records_{parsed.partition}.jsonl").open(encoding="utf-8")]
-    groups: dict = {}
-    for row in rows:
-        seed = runs[row["run"]]["seed"]
-        groups.setdefault((seed, row["stress"], row["fix"]), []).append(row)
-    table = {f"seed{seed}|{stress_name}|{fix}": summarise_rows(group, cutoffs.get) for (seed, stress_name, fix), group in sorted(groups.items())}
-    # reproduction check: clean plain vs the saved predictions (same greedy words, same best sentence, same per-frame score)
-    checks = {}
-    for key, run_info in runs.items():
-        saved = {r["clip_id"]: r for r in map(json.loads, (Path(run_info["run_folder"]) / "evaluation" / parsed.partition / "predictions.jsonl").open(encoding="utf-8"))}
-        mine = [r for r in rows if r["run"] == key and r["stress"] == "clean" and r["fix"] == "plain"]
-        same_words = sum(r.get("predicted_glosses") == saved[r["clip_id"]]["predicted_glosses"] for r in mine)
-        same_best = sum(r.get("best_sentence_id") == saved[r["clip_id"]].get("best_candidate_sentence_id") for r in mine)
-        same_tier = sum(r.get("tier") == saved[r["clip_id"]].get("quality_tier") for r in mine)
-        differences = [abs(r["per_frame"] - saved[r["clip_id"]]["signals"]["best_candidate_log_probability_per_output_frame"])
-                       for r in mine if r.get("per_frame") is not None and (saved[r["clip_id"]].get("signals") or {}).get("best_candidate_log_probability_per_output_frame") is not None]
-        checks[key] = {"clips": len(mine), "same_greedy_words": same_words, "same_best_sentence": same_best, "same_quality_tier": same_tier,
-                       "failed": sum(bool(r.get("failed")) for r in mine), "max_per_frame_difference": max(differences) if differences else None}
-    result = {"partition": parsed.partition, "conditions": table, "reproduction": checks}
-    (output / f"summary_{parsed.partition}.json").write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps(checks, indent=1))
-    print("| seed | stress | fix | clips | WER mean | " + " | ".join(f"s{s}" for s in sorted({int(s) for v in table.values() for s in v["wer_per_signer"]})) + " | app correct / wrong / none |")
-    for name, value in table.items():
-        print(f"| {' | '.join(name.split('|'))} | {value['clips']} | {value['wer_mean']:.2f} | "
-              + " | ".join(f"{w:.2f}" for w in value["wer_per_signer"].values())
-              + f" | {value['app_correct']:.2f} / {value['app_wrong']:.2f} / {value['app_no_match']:.2f} |")
-    return 0
-
-
-# ---- selection (validation only) -------------------------------------------------------------------------------------
-
-def select(parsed) -> int:
-    rule = json.loads(Path(parsed.rule).read_text())
-    summary = json.loads((Path(parsed.output) / "summary_validation.json").read_text())
-    assert summary["partition"] == "validation"
-    table = summary["conditions"]
-    seeds = sorted({name.split("|")[0] for name in table})
-    verdicts = {}
-    for fix, targets in rule["targets"].items():
-        checks, improvement = [], []
-        for seed in seeds:
-            plain, mine = table[f"{seed}|clean|plain"], table.get(f"{seed}|clean|{fix}") or table[f"{seed}|clean|plain"]
-            clean_delta = mine["wer_mean"] - plain["wer_mean"]
-            signer_delta = max(mine["wer_per_signer"][s] - plain["wer_per_signer"][s] for s in plain["wer_per_signer"])
-            wrong_clean = mine["app_wrong"] - plain["app_wrong"]
-            checks.append({"seed": seed, "clean_mean_delta": clean_delta, "worst_signer_delta": signer_delta, "app_wrong_delta_clean": wrong_clean})
-            for target in targets:
-                base, fixed = table[f"{seed}|{target}|plain"], table[f"{seed}|{target}|{fix}"]
-                checks[-1][f"{target}_improvement"] = base["wer_mean"] - fixed["wer_mean"]
-                checks[-1][f"{target}_app_wrong_delta"] = fixed["app_wrong"] - base["app_wrong"]
-                improvement.append(base["wer_mean"] - fixed["wer_mean"])
-        limits = rule["default_on"]
-        helps = all(c[f"{t}_improvement"] >= limits["minimum_targeted_stress_improvement"] for c in checks for t in targets)
-        safe = all(c["clean_mean_delta"] <= limits["maximum_clean_mean_wer_increase"] and c["worst_signer_delta"] <= limits["maximum_clean_signer_wer_increase"]
-                   and c["app_wrong_delta_clean"] <= limits["maximum_app_wrong_increase"]
-                   and all(c[f"{t}_app_wrong_delta"] <= limits["maximum_app_wrong_increase"] for t in targets) for c in checks)
-        verdicts[fix] = {"targets": targets, "checks": checks, "mean_targeted_improvement": float(np.mean(improvement)),
-                         "passes_default_on": helps and safe, "passes_option": helps}
-    choice = {}
-    for group, members in rule["alternatives"].items():
-        passing = sorted([m for m in members if verdicts[m]["passes_default_on"]],
-                         key=lambda m: (-verdicts[m]["mean_targeted_improvement"], members.index(m)))
-        for member in members:
-            state = "off"
-            if passing and member == passing[0]:
-                state = "on"
-            elif verdicts[member]["passes_option"]:
-                state = "option"
-            choice[member] = {"group": group, "state": state}
-    frozen = {"frozen_before_test": True, "rule_file": parsed.rule, "choices": choice, "verdicts": verdicts}
-    Path(parsed.choice).write_text(json.dumps(frozen, indent=1), encoding="utf-8")
-    print(json.dumps({k: v["state"] for k, v in choice.items()}, indent=1))
-    return 0
+# ---- analysis: see scripts/tt_screen_select.py ----
 
 
 def main(arguments=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("run", "summarise", "select"))
+    parser.add_argument("action", choices=("run",))
     parser.add_argument("--runs", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--partition", default="validation")
@@ -449,10 +342,9 @@ def main(arguments=None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--threads", type=int, default=1)
-    parser.add_argument("--rule")
-    parser.add_argument("--choice")
+    parser.add_argument("--tag", required=True, help="records_<partition>_<tag>.jsonl")
     parsed = parser.parse_args(arguments)
-    return {"run": run, "summarise": summarise, "select": select}[parsed.action](parsed)
+    return run(parsed)
 
 
 if __name__ == "__main__":
