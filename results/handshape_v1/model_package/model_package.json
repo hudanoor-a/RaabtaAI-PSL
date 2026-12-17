@@ -1,11 +1,14 @@
 {
  "format_version": "raabta_model_package_v1",
- "model_version": "handshape-v1",
+ "model_version": "handshape-v1.1",
  "checkpoint_file": "best.pt",
  "defaults": {
   "rejection_calibration_file": "rejection_calibration_stable.json",
   "bank_matcher_templates_file": null,
-  "ignore_extraction_sidecars": true
+  "ignore_extraction_sidecars": true,
+  "rejection_calibration_file_with_fixes": "rejection_calibration_stable_fixes.json",
+  "frame_fill": true,
+  "shoulder_leveling": true
  },
  "input": {
   "values_per_frame": 1662,
@@ -71,14 +74,38 @@
   "training_code_commit": "4d1fddd",
   "training_frames_per_second": "about 30 (estimated from the source videos; the pose files store no frame rate and training did not resample)",
   "no_match_rule": "stable rule from scripts/stable_rejection.py, seed 1 fold 1: no match when the best sentence's log-probability per output frame is below -0.0614 (confidence below 0.9405)",
-  "bank_matcher": "off (the stable rule was chosen and tested without it)"
+  "bank_matcher": "off (the stable rule was chosen and tested without it)",
+  "model_version_notes": "handshape-v1.1: the same best.pt as handshape-v1, plus two input fixes on by default (frame fill and per-frame shoulder leveling, src/raabta_mvs/input_fixes.py) and the no-match rule fitted with them on",
+  "input_fixes": {
+   "frame_fill": "on: when the video timing shows missing frames, they are filled back to 30 fps by straight-line blending; needs frames_per_second or frame_timestamps; nothing changes without timing or without missing frames",
+   "shoulder_leveling": "on: each frame turned about the shoulder midpoint so the shoulder line is flat",
+   "chosen_by": "results/tt_screen/REPORT.md (validation signers, then the 6 test signers once)",
+   "no_match_rule_with_fixes": "seed 1 fold 1: no match when the best sentence's log-probability per output frame is below -0.0610 (confidence below 0.9408)",
+   "test_word_error_rate_per_signer_plain_to_fixes": {
+    "5": [
+     0.0045,
+     0.0056
+    ],
+    "7": [
+     0.021,
+     0.0214
+    ]
+   },
+   "test_with_fixes_and_their_no_match_rule": {
+    "clips": 1379,
+    "correct": 1363,
+    "wrong": 3,
+    "no_match": 13
+   }
+  }
  },
  "files": {
-  "README.md": "5499342c8afdcaeb0481fa19eaccccd215b817adfb837f1353c15feede157051",
+  "README.md": "73c76549bd973564252d930b7eaa7e0e99ffea251be4bcda99911e3faabab991",
   "best.pt": "c9cf884f09fbc0b2dbc740524d2f30ec8d42844e165e2c86ea660ac882926bd8",
   "feature_schema.json": "db7b124dd548f7f640a0ece900438b0f66f917f07e0cfe52bda8b3afcd79e748",
   "normalization_statistics.json": "6dbebae988c9ab270dcb5c3115ce1454c1f7d400c6b5d55c249c283ecba9a121",
   "rejection_calibration_stable.json": "68cc16011915439a26a92b43e41e61ead84c224fb808d8bbc94c2673c4ff80de",
+  "rejection_calibration_stable_fixes.json": "728e477edd9ac6a7a467280a9c086a9c5672e6e96694c0b135b6cd6301ba5234",
   "resolved_config.yaml": "3576349f78ccc6913a8e2ade75c2753a12a025e5e9a06bc587c7cd9b044136cf",
   "sentence_bank.jsonl": "e296dff7ff6d724b0f425ff3385f95429aa1e74c7be2db77b087e76458f264c4",
   "vocabulary.json": "a802035172ad5717e6e575f7fa8a2e139d57b772d4ece613f0ca1330df17b830"
