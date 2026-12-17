@@ -13,6 +13,9 @@ fold_file: configs/psl_three_fold_signers.json
 label_exclusions: configs/psl_label_exclusions.csv
 time_limit_minutes: 28            # whole remote script; training stops early to keep 3 minutes for scoring
 scoring_reserve_minutes: 3
+# Also score the EMA weights on the validation clips mirrored left-right (a left-handed signer; v2 gave 91% WER there in
+# .helm-research/robustness-opus.md). Result key validation.ema_mirrored. Adds one validation pass (about 20 s on a T4).
+mirrored_validation_score: true
 
 # Fixed for every small run, applied after the variant's config and before its own overrides.
 fixed_overrides:
@@ -46,3 +49,16 @@ variants:
   a3_position_shift: {config: configs/v3_ablations/mvs_v3_a3_position_shift.yaml, overrides: {}}
   a3b_low_framing: {config: configs/v3_ablations/mvs_v3_a3b_low_framing.yaml, overrides: {}}
   v3_all: {config: configs/mvs_training_folds_v3.yaml, overrides: {}}
+  # Robustness fixes (.helm-research/robustness-opus.md), each one change against a2_hand_shape; a2_mirror_smooth5 is
+  # both together (compare it against a2_mirror and a2_smooth5). Smoothing runs inside normalisation, so the checkpoint
+  # carries it to evaluation and the app.
+  a2_mirror:                        # mirror half of the training clips (left-handed signer); labels unchanged
+    config: configs/v3_ablations/mvs_v3_a2_hand_shape.yaml
+    overrides: {augmentation.horizontal_flip: {enabled: true, probability: 0.5}}
+  a2_smooth5:                       # centred 5-frame moving average of every usable point before features
+    config: configs/v3_ablations/mvs_v3_a2_hand_shape.yaml
+    overrides: {preprocessing.temporal_smoothing: {enabled: true, window_frames: 5}}
+  a2_mirror_smooth5:
+    config: configs/v3_ablations/mvs_v3_a2_hand_shape.yaml
+    overrides: {augmentation.horizontal_flip: {enabled: true, probability: 0.5},
+                preprocessing.temporal_smoothing: {enabled: true, window_frames: 5}}

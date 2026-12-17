@@ -283,6 +283,7 @@ def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tup
     if schema.center_hand_paths:
         positions = center_hand_paths(positions, mask, schema)
     blocks, valid_blocks = [], []
+    hand_shape = None
 
     def add(values: np.ndarray, valid: np.ndarray) -> None:
         blocks.append(values.reshape(frames, -1))
@@ -320,7 +321,9 @@ def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tup
             else:
                 add(bone_valid.astype(np.float64), np.ones_like(bone_valid))
         elif group in HAND_SHAPE_GROUPS:
-            shape, shape_valid = compute_hand_shape(sequence, schema)
+            if hand_shape is None:
+                hand_shape = compute_hand_shape(sequence, schema)
+            shape, shape_valid = hand_shape
             if group == "hand_shape":
                 add(shape, np.repeat(shape_valid[:, :, None], HAND_SHAPE_WIDTH, axis=2))
             else:

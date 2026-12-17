@@ -1,8 +1,6 @@
 """Packed MVS-Core clips with batched augmentation on the model's device.
 
-Schemas: mvs_core (271) and mvs_core_hand_shape (391: the hand-shape values are computed on the device from the
-augmented positions, the same formulas as feature_extraction.compute_hand_shape, in FP64).
-
+Use 271 features for MVS-Core or 391 with hand shapes. Compute hand shapes on the device.
 Draw parameters on the host with each clip's original NumPy stream. This includes
 noise, since drawing it on another stream would change all later decisions.
 Positions stay in FP32. Round to FP32 again after applying the transforms in FP64.
@@ -18,7 +16,7 @@ import torch
 from raabta_mvs.batch_collation import collate_metadata
 from raabta_mvs.data_augmentation import build_skeleton_tree, create_augmentation_generator
 from raabta_mvs.dataset import sample_metadata
-from raabta_mvs.feature_extraction import CORE_GROUPS, FINGER_BASE_AND_TIP, FINGER_CHAINS, HAND_SHAPE_GROUPS, HAND_SHAPE_WIDTH
+from raabta_mvs.feature_extraction import CORE_GROUPS, FINGER_BASE_AND_TIP, FINGER_CHAINS, HAND_SHAPE_GROUPS
 from raabta_mvs.landmark_schema import HAND_MIDDLE_FINGER_MCP, HAND_WRIST
 
 
@@ -114,14 +112,51 @@ def draw_plan(n: int, minimum: int, settings: dict | None, rng: np.random.Genera
     return Plan(frames, (scale, cosine, sine, dx, dy), noise, keep, segments, factors - 1., applied)
 
 
+def signed_angles(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+    cross = first[..., 0] * second[..., 1] - first[..., 1] * second[..., 0]
+    return torch.atan2(cross, (first * second).sum(dim=-1)) / torch.pi
+
+
+class BatchedHandShape:
+    """Match compute_hand_shape after augmentation and before coordinate standardization."""
+
+    def __init__(self, schema, device):
+        self.joints = torch.as_tensor(np.concatenate(schema.hand_positions()), dtype=torch.long, device=device)
+        self.chains = torch.tensor(FINGER_CHAINS, device=device).flatten()
+        self.tips = torch.tensor(FINGER_BASE_AND_TIP, device=device).flatten()
+
+    def __call__(self, xy, valid):
+        # [batch, time, hand, joint, xy]. Only complete hands contribute to scale.
+        hand = xy.index_select(2, self.joints).unflatten(2, (2, 21)).double()
+        present = valid.index_select(2, self.joints).unflatten(2, (2, 21)).all(dim=-1)
+        palm = (hand[..., HAND_MIDDLE_FINGER_MCP, :] - hand[..., HAND_WRIST, :]).square().sum(-1).sqrt()
+        # NumPy averages both middle lengths for even counts. torch.median takes the lower one.
+        ordered = palm.masked_fill(~present, torch.inf).sort(dim=1).values
+        count = present.sum(dim=1, keepdim=True)
+        lower = (count - 1).clamp_min(0) // 2
+        scale = (ordered.gather(1, lower) + ordered.gather(1, count // 2)) * 0.5
+        usable = (count > 0) & (scale > 1e-6)
+        present = present & usable
+        local = (hand - hand[..., HAND_WRIST:HAND_WRIST + 1, :]) / scale.masked_fill(~usable, 1)[..., None, None]
+        local[:, :, 0, :, 0].neg_()  # mirror only the left hand
+        fingers = local.index_select(3, self.chains).unflatten(3, (len(FINGER_CHAINS), 5))
+        bones = fingers.diff(dim=4)
+        bends = signed_angles(bones[..., :-1, :], bones[..., 1:, :])
+        endpoints = local.index_select(3, self.tips)
+        directions = endpoints[..., 1::2, :] - endpoints[..., ::2, :]
+        spreads = signed_angles(directions[..., :-1, :], directions[..., 1:, :])
+        values = torch.cat((local[..., 1:, :].flatten(-2), bends.flatten(-2), spreads), dim=-1)
+        return values.masked_fill_(~present.unsqueeze(-1), 0).flatten(-2).float(), present
+
+
 class DeviceBatches:
     """Store each source frame once. Gather repeated frames with identical masks and noise."""
 
     def __init__(self, dataset, sampler, device):
         if (dataset.schema.groups not in (CORE_GROUPS, CORE_GROUPS + HAND_SHAPE_GROUPS) or dataset.schema.coordinate_dimensions != 2
                 or dataset.schema.joint_selection != "compact_89_landmarks" or dataset.schema.center_hand_paths):
-            raise ValueError("data.device_batches requires the compact MVS-Core XY features (optionally with hand shape)")
-        self.hand_shape = dataset.schema.groups == CORE_GROUPS + HAND_SHAPE_GROUPS
+            raise ValueError("data.device_batches requires compact MVS-Core XY features with optional hand shape")
+        self.hand_shape = BatchedHandShape(dataset.schema, device) if "hand_shape" in dataset.schema.groups else None
         # Refuse new transforms until the device path and parity test cover them.
         supported = {"enabled", "horizontal_flip", "spatial_scale", "rotation", "spatial_translation",
                      "coordinate_noise", "face_modality_dropout", "short_hand_dropout", "bone_length_jitter",
@@ -146,7 +181,6 @@ class DeviceBatches:
             self.minimum.append(dataset.minimum_input_frames(targets) if dataset.minimum_input_frames and targets else 1)
         self.positions, self.masks = self.tensor(positions), self.tensor(masks)
         self.parts = self.tensor(dataset.part_of_joint)
-        self.hands = [self.tensor(np.asarray(positions, dtype=np.int64)) for positions in dataset.schema.hand_positions()]
         order, parent, self.groups = build_skeleton_tree(dataset.part_of_joint, dataset.schema.selection.bone_edges)
         self.parents = self.tensor(np.maximum(parent, 0))
         # Each joint inherits the displacements along its path, even across missing links.
@@ -163,9 +197,6 @@ class DeviceBatches:
             self.mean = self.tensor(standardizer.mean[:178].reshape(89, 2))
             self.std = self.tensor(standardizer.standard_deviation[:178].reshape(89, 2))
             self.limit = standardizer.clipping_standard_deviations
-            shape_columns = slice(271, 271 + 2 * HAND_SHAPE_WIDTH)
-            self.shape_mean = self.tensor(standardizer.mean[shape_columns].astype(np.float64))
-            self.shape_std = self.tensor(standardizer.standard_deviation[shape_columns].astype(np.float64))
 
     def tensor(self, values: np.ndarray) -> torch.Tensor:
         return torch.from_numpy(values).to(self.device, non_blocking=True)
@@ -195,47 +226,19 @@ class DeviceBatches:
             xy, valid, parts = self.transform(xy, valid, parts, plans, shape)
         pad = padding.to(self.device, non_blocking=True).unsqueeze(-1)
         valid = valid & ~pad
-        shape_features = self.hand_shape_features(xy, valid) if self.hand_shape else None
+        extra = ()
+        if self.hand_shape is not None:
+            values, present = self.hand_shape(xy, valid)
+            if self.normalize:
+                values.clamp_(-self.limit, self.limit)
+            extra = (values, present)
         if self.normalize:
             xy = ((xy - self.mean) / self.std).clamp(-self.limit, self.limit)
         xy = xy.masked_fill(~valid.unsqueeze(-1), 0.)
-        features = torch.cat((xy.flatten(2), valid, parts & ~pad) + (shape_features or ()), dim=-1)
+        features = torch.cat((xy.flatten(2), valid, parts & ~pad, *extra), dim=-1)
         samples = [dict(self.samples[i], quality_metadata=dict(self.samples[i]["quality_metadata"], augmentations=p.applied))
                    for i, p in zip(indices, plans)]
         return dict(features=features, input_lengths=lengths, padding_mask=padding, **collate_metadata(samples))
-
-    def hand_shape_features(self, xy: torch.Tensor, valid: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """(B, T, 118) standardised hand-shape values and (B, T, 2) validity, as compute_hand_shape + FeatureStandardizer.
-        The palm scale is each clip's median palm length over its frames with all 21 joints of that hand (numpy's median:
-        the mean of the two middle values for an even count)."""
-        values, flags = [], []
-        for side, positions in enumerate(self.hands):
-            hand = xy.index_select(2, positions).double()                       # (B, T, 21, 2)
-            present = valid.index_select(2, positions).all(dim=-1)              # (B, T)
-            palm = torch.linalg.vector_norm(hand[:, :, HAND_MIDDLE_FINGER_MCP] - hand[:, :, HAND_WRIST], dim=-1)
-            ordered = palm.masked_fill(~present, float("inf")).sort(dim=1).values
-            count = present.sum(dim=1)
-            low, high = ((count - 1).clamp(min=0) // 2).unsqueeze(1), (count // 2).unsqueeze(1)
-            scale = torch.where(count > 0, (ordered.gather(1, low) + ordered.gather(1, high)).squeeze(1) / 2, torch.zeros_like(palm[:, 0]))
-            usable = scale > 1e-6
-            local = (hand - hand[:, :, [HAND_WRIST]]) / torch.where(usable, scale, torch.ones_like(scale))[:, None, None, None]
-            if side == 0:
-                local = local * local.new_tensor([-1.0, 1.0])                     # mirror the left hand in its own frame
-            bends = []
-            for chain in FINGER_CHAINS:
-                bones = local[:, :, list(chain[1:])] - local[:, :, list(chain[:-1])]
-                bends.append(signed_angle(bones[:, :, :-1], bones[:, :, 1:]))
-            directions = torch.stack([local[:, :, tip] - local[:, :, base] for base, tip in FINGER_BASE_AND_TIP], dim=2)
-            spreads = signed_angle(directions[:, :, :-1], directions[:, :, 1:])
-            row = torch.cat([local[:, :, 1:].flatten(2)] + bends + [spreads], dim=-1)
-            keep = present & usable[:, None]
-            values.append(row.masked_fill(~keep.unsqueeze(-1), 0.))
-            flags.append(keep)
-        shape, flags = torch.cat(values, dim=-1), torch.stack(flags, dim=-1)
-        if self.normalize:
-            column_valid = flags.repeat_interleave(HAND_SHAPE_WIDTH, dim=-1)
-            shape = ((shape - self.shape_mean) / self.shape_std).clamp(-self.limit, self.limit).masked_fill(~column_valid, 0.)
-        return shape.float(), flags
 
     def transform(self, xy, valid, parts, plans, shape):
         scale, c, s, dx, dy = self.tensor(np.array([p.affine for p in plans]))[:, None, None, :].unbind(-1)
@@ -261,9 +264,3 @@ class DeviceBatches:
             cols = bones.masked_fill(~both.unsqueeze(-1), 0).movedim(2, 0)
             xy += (self.paths @ cols.flatten(1)).view_as(cols).movedim(0, 2)
         return xy.float(), valid & long.index_select(2, self.parts), parts & short & long
-
-
-def signed_angle(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
-    """feature_extraction.signed_angle on tensors: signed angle from `first` to `second` (..., 2) in units of pi."""
-    cross = first[..., 0] * second[..., 1] - first[..., 1] * second[..., 0]
-    return torch.atan2(cross, (first * second).sum(dim=-1)) / torch.pi

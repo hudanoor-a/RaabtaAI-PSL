@@ -27,7 +27,7 @@ import sys
 
 from script_setup import configure_logging
 
-from raabta_mvs.inference import resolve_bank_matcher_templates, run_inference
+from raabta_mvs.inference import resolve_bank_matcher_templates, prepare_inference
 from raabta_mvs.model_package import is_model_package, package_inference_defaults, resolve_input_fixes
 
 
@@ -42,10 +42,18 @@ def launch_demo(checkpoint: str, rejection_calibration_file: str | None = None, 
     except ImportError as error:
         raise RuntimeError("The demo needs gradio (pip install gradio); scripts/run_inference.py works without it.") from error
 
+    import torch
+    predict = prepare_inference(checkpoint, rejection_calibration_file=rejection_calibration_file,
+                                bank_matcher_templates=bank_matcher_templates)
+    if predict is None:
+        raise ValueError("The demo needs a checkpoint with a sentence bank.")
+
+    @torch.inference_mode()
     def translate(video, pose_file, speak, mirror, fill, leveling, rate):
         rule_file = rule_files[bool(leveling)] if rule_files else rejection_calibration_file
-        result = run_inference(checkpoint, pose_file.name if pose_file else None, None if pose_file else video, None, rule_file and str(rule_file),
-                               "cpu", bool(speak), speech_provider if speak else "none", pose_python=pose_python,
+        result = predict(pose_file.name if pose_file else None, None if pose_file else video,
+                               rejection_calibration_file=rule_file and str(rule_file),
+                               generate_speech=bool(speak), speech_provider=speech_provider if speak else "none", pose_python=pose_python,
                                hand_recovery_calibration_file=hand_recovery_calibration_file, video_as_flat_pose=video_as_flat_pose,
                                bank_matcher_templates=bank_matcher_templates, mirror_input=bool(mirror), frame_fill=bool(fill),
                                shoulder_leveling=bool(leveling), frames_per_second=float(rate) if rate else None)

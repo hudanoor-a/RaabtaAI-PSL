@@ -9,8 +9,8 @@ Validation, test and inference never augment.
 Defaults are initial experimental hyperparameters (not tuned): scale 0.9-1.1 (p 0.5), translation <= 0.03
 shoulder widths (p 0.3), in-plane rotation <= 5 degrees (p 0.3), coordinate noise sd 0.005 shoulder widths (p 0.3),
 temporal speed 0.85-1.15 (p 0.4; never below the frames the CTC target needs), face modality dropout (p 0.15),
-short hand dropout of at most 2 frames (p 0.10). Horizontal flipping is OFF: handedness and spatial orientation
-may be linguistically meaningful.
+short hand dropout of at most 2 frames (p 0.10). Horizontal flipping is OFF by default: handedness and spatial
+orientation may be linguistically meaningful.
 
 Optional transforms (off unless configured, so older configurations give the same augmented clips):
   temporal_speed.distribution     "uniform" (default) or "log_uniform" (equal odds of slower and faster);
@@ -37,12 +37,21 @@ Optional transforms (off unless configured, so older configurations give the sam
                                   is an ESTIMATE: shoulder width is 0.40 of the frame width and signers 7, 8, 9 have the
                                   shoulders at 56-66% of the frame height, which puts the frame bottom about 1.4 to 2
                                   shoulder widths below the shoulders if the video is portrait (not measured).
+  horizontal_flip                 a left-handed signer (mirror; the stress test gave 91% WER on mirrored clips): with
+                                  `probability` (when enabled) the clip is mirrored left-right: x -> -x about the body
+                                  centre (the shoulder midpoint is the origin), left and right hands swapped (positions,
+                                  masks, hand source) and the body and compact face points swapped with their mirror
+                                  partners (landmark_schema.mirror_joint_permutation). Labels are unchanged. Applied last,
+                                  so the hand chosen by hand_segment_dropout and low_framing (mostly the left, the
+                                  resting hand of a right-handed signer) becomes the right, the resting hand of the
+                                  mirrored signer. Its random draw comes after every other transform.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
+from raabta_mvs.landmark_schema import JOINT_SELECTIONS, mirror_joint_permutation
 from raabta_mvs.pose_preprocessing import NormalizedSequence
 
 DEFAULT_AUGMENTATION = {
@@ -54,7 +63,7 @@ DEFAULT_AUGMENTATION = {
     "temporal_speed": {"probability": 0.4, "minimum": 0.85, "maximum": 1.15, "distribution": "uniform", "maximum_output_frames": None},
     "face_modality_dropout": {"probability": 0.15},
     "short_hand_dropout": {"probability": 0.10, "maximum_gap_in_frames": 2},
-    "horizontal_flip": {"enabled": False},
+    "horizontal_flip": {"enabled": False, "probability": 0.5},
     "bone_length_jitter": {"probability": 0.0, "part_scale_maximum": 0.12, "per_bone_standard_deviation": 0.03},
     "hand_segment_dropout": {"probability": 0.0, "maximum_segments": 2, "maximum_segment_fraction": 0.4, "whole_clip_probability": 0.1,
                              "left_hand_share": None},
@@ -245,14 +254,48 @@ def apply_low_framing(positions: np.ndarray, joint_mask: np.ndarray, part_mask: 
     return "low_framing_edge"
 
 
+def mirror_arrays(positions: np.ndarray, joint_mask: np.ndarray, observed_joint_mask: np.ndarray, part_mask: np.ndarray,
+                  hand_source: np.ndarray, joint_selection: str) -> tuple[np.ndarray, ...]:
+    """Left-right mirror of a normalised clip (new arrays): x -> -x about the origin (the shoulder midpoint), every joint
+    moved to its mirror partner's slot, the left and right hand columns of part_mask and hand_source swapped."""
+    permutation = mirror_joint_permutation(JOINT_SELECTIONS[joint_selection])
+    positions = positions[:, permutation].copy()
+    positions[..., 0] *= -1.0
+    return (positions, joint_mask[:, permutation].copy(), observed_joint_mask[:, permutation].copy(), part_mask[:, [0, 2, 1, 3]].copy(),
+            hand_source[:, [1, 0]].copy())
+
+
+def mirror_only_augmentation() -> dict:
+    """Augmentation settings that mirror every clip and change nothing else (evaluation of a left-handed signer:
+    scripts/colab_small_test.py scores the validation signers mirrored)."""
+    settings = {key: (dict(value) if isinstance(value, dict) else value) for key, value in DEFAULT_AUGMENTATION.items()}
+    for value in settings.values():
+        if isinstance(value, dict) and "probability" in value:
+            value["probability"] = 0.0
+    settings["horizontal_flip"] = {"enabled": True, "probability": 1.0}
+    return settings
+
+
+def mirror_sequence(sequence: NormalizedSequence) -> NormalizedSequence:
+    """The mirrored copy of a whole sequence (a left-handed signer); see mirror_arrays."""
+    positions, joint_mask, observed, part_mask, hand_source = mirror_arrays(
+        sequence.positions, sequence.joint_mask, sequence.observed_joint_mask, sequence.part_mask, sequence.hand_source,
+        sequence.joint_selection)
+    positions[~joint_mask] = 0.0
+    return NormalizedSequence(positions.astype(sequence.positions.dtype), joint_mask, observed, part_mask, hand_source,
+                              sequence.frame_times_in_seconds, sequence.source_frame_indices, sequence.normalization_reliable,
+                              sequence.joint_selection, list(sequence.notes))
+
+
 def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np.random.Generator, part_of_joint: np.ndarray,
                      minimum_frames: int, bone_edges=None) -> tuple[NormalizedSequence, list[str]]:
     """A NEW augmented sequence (the input is not modified) and the list of applied transforms.
     `bone_edges` (the joint selection's bone list) is needed only for bone_length_jitter."""
     if not settings.get("enabled", True):
         return sequence, []
-    if settings.get("horizontal_flip", {}).get("enabled"):
-        raise ValueError("horizontal_flip is not implemented: left/right hand identity and orientation may be linguistic.")
+    flip = settings.get("horizontal_flip") or {}
+    if flip.get("enabled") and not 0 <= flip.get("probability", 0.5) <= 1:
+        raise ValueError("augmentation.horizontal_flip.probability must be in [0, 1]")
     positions = sequence.positions.copy().astype(np.float64)
     joint_mask, part_mask, hand_source = sequence.joint_mask.copy(), sequence.part_mask.copy(), sequence.hand_source.copy()
     applied = []
@@ -345,9 +388,14 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
         variant = apply_low_framing(positions, joint_mask, part_mask, hand_source, part_of_joint, framing, generator)
         if variant:
             applied.append(variant)
+    observed = sequence.observed_joint_mask[indices]
+    if flip.get("enabled") and generator.random() < flip.get("probability", 0.5):
+        positions, joint_mask, observed, part_mask, hand_source = mirror_arrays(positions, joint_mask, observed, part_mask, hand_source,
+                                                                                sequence.joint_selection)
+        applied.append("horizontal_flip")
     positions[~joint_mask] = 0.0
     times = sequence.frame_times_in_seconds
-    augmented = NormalizedSequence(positions.astype(np.float32), joint_mask, sequence.observed_joint_mask[indices],
+    augmented = NormalizedSequence(positions.astype(np.float32), joint_mask, observed,
                                    part_mask, hand_source, None if times is None or "temporal_speed" in applied else times[indices],
                                    sequence.source_frame_indices[indices], sequence.normalization_reliable, sequence.joint_selection,
                                    list(sequence.notes))

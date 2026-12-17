@@ -27,7 +27,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "data": {"dataset_name": "psl", "manifest_path": None, "split_manifest_path": None, "fold_index": 0, "sentence_bank_path": None,
              "feature_schema": "mvs_core", "allowed_training_quality_tiers": ["A", "B"], "allow_mixed_extraction_versions": False,
              "exclude_unreliable_normalization": True, "pose_path_remapping": {}, "batch_size": 16, "validation_batch_size": 16, "num_workers": 2,
-             "device_batches": False,
+             "device_batches": False, "cache_evaluation_batches": False,
              "preload_prepared_sequences": False, "persistent_workers": False, "prefetch_factor": 2,
              "pin_memory": True, "length_bucketing": True, "bucket_size_multiplier": 50, "cache_folder": None,
              "maximum_invalid_alignment_fraction": 0.02, "training_wer_subset_size": 256, "clip_limit_per_partition": None,
@@ -37,7 +37,7 @@ DEFAULT_TRAINING_CONFIGURATION = {
     "augmentation": copy.deepcopy(DEFAULT_AUGMENTATION),
     "model": copy.deepcopy(DEFAULT_MODEL_CONFIGURATION),
     "ctc": {"blank_index": 0, "reduction": "mean", "zero_infinity": True},
-    "training": {"cudnn_benchmark": True, "fused_adamw": False, "compile_spatial_encoder": False,
+    "training": {"cudnn_benchmark": True, "fused_adamw": False, "compile_spatial_encoder": False, "skip_graph_padding": False,
                  "compile_eager_random": False, "sentence_accuracy_every_n_epochs": 1,
                  "maximum_epochs": 80, "learning_rate": 0.0003, "weight_decay": 0.0001, "optimizer": "adamw", "adam_betas": [0.9, 0.999],
                  "adam_epsilon": 0.00000001, "gradient_clip_norm": 1.0, "gradient_accumulation_steps": 1, "mixed_precision": "auto",
@@ -54,7 +54,11 @@ DEFAULT_TRAINING_CONFIGURATION = {
                  "test_time_speeds": [1.0], "test_time_combination": "average",
                  # bank_matcher.py: hand-shape templates of the training signers fused with the bank ranking (an extra score
                  # and, in the app, the answer). Off by default.
-                 "bank_matcher": {"enabled": False, "sampled_frames": 32, "minimum_hand_frames": 8}},
+                 "bank_matcher": {"enabled": False, "sampled_frames": 32, "minimum_hand_frames": 8,
+                                  # safety switches (null = off): the matcher may change the answer only when the model's
+                                  # top-two margin is at least minimum_model_margin and the right hand is in at least
+                                  # minimum_right_hand_coverage of the frames. Tune on validation (scripts/safe_matcher_check.py).
+                                  "minimum_model_margin": None, "minimum_right_hand_coverage": None}},
     "rejection": copy.deepcopy(DEFAULT_REJECTION),
     "checkpointing": {"save_best": True, "save_last": True, "save_every_n_epochs": 5, "keep_periodic_checkpoints": 2},
 }
@@ -95,14 +99,14 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append(f"data.{name} must be a positive integer")
     if not isinstance(data["num_workers"], int) or data["num_workers"] < 0:
         problems.append("data.num_workers must be >= 0")
-    for name in ("preload_prepared_sequences", "persistent_workers", "device_batches"):
+    for name in ("preload_prepared_sequences", "persistent_workers", "device_batches", "cache_evaluation_batches"):
         if type(data[name]) is not bool:
             problems.append(f"data.{name} must be a boolean")
     if type(data["prefetch_factor"]) is not int or data["prefetch_factor"] < 1:
         problems.append("data.prefetch_factor must be a positive integer")
     if type(data["training_wer_subset_size"]) is not int or data["training_wer_subset_size"] < 0:
         problems.append("data.training_wer_subset_size must be a non-negative integer")
-    for name in ("compile_spatial_encoder", "compile_eager_random", "fused_adamw", "cudnn_benchmark"):
+    for name in ("skip_graph_padding", "compile_spatial_encoder", "compile_eager_random", "fused_adamw", "cudnn_benchmark"):
         if type(training[name]) is not bool:
             problems.append(f"training.{name} must be a boolean")
     if training["compile_eager_random"] and not training["compile_spatial_encoder"]:
@@ -145,6 +149,16 @@ def validate_training_configuration(configuration: dict) -> list[str]:
     for name, value in configuration["model"].items():
         if name.endswith("dropout") and not 0 <= value < 1:
             problems.append(f"model.{name} must be in [0, 1)")
+    smoothing = configuration["preprocessing"]["temporal_smoothing"]
+    if type(smoothing["enabled"]) is not bool:
+        problems.append("preprocessing.temporal_smoothing.enabled must be a boolean")
+    if type(smoothing["window_frames"]) is not int or smoothing["window_frames"] < 1 or smoothing["window_frames"] % 2 == 0:
+        problems.append("preprocessing.temporal_smoothing.window_frames must be an odd positive integer")
+    flip = configuration["augmentation"]["horizontal_flip"]
+    if type(flip["enabled"]) is not bool or not isinstance(flip["probability"], (int, float)) or not 0 <= flip["probability"] <= 1:
+        problems.append("augmentation.horizontal_flip needs enabled (boolean) and probability in [0, 1]")
+    if flip["enabled"] and data["device_batches"]:
+        problems.append("augmentation.horizontal_flip runs only in the CPU loader: set data.device_batches to false")
     from raabta_mvs.feature_extraction import FEATURE_PRESETS
     if data["feature_schema"] not in FEATURE_PRESETS:
         problems.append(f"data.feature_schema must be one of {sorted(FEATURE_PRESETS)}")

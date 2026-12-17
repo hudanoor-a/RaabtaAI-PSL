@@ -127,6 +127,7 @@ class RaabtaMVSEncoder(nn.Module):
             changed = sorted(key for key, default in V3_GRAPH_KEYS.items() if configuration.get(key, default) != default)
             if changed:
                 raise ValueError(f"model {changed} need a graph spatial_encoder (ctr_gcn or ctr_gcn_stja)")
+        self.skip_graph_padding = False
         self.spatial_encoder = builder(configuration, input_dimension, feature_schema_description)
         kernels, strides = configuration["temporal_kernel_sizes"], configuration["temporal_strides"]
         if len(kernels) != len(strides):
@@ -149,9 +150,23 @@ class RaabtaMVSEncoder(nn.Module):
         return lengths
 
     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        lengths_cpu = lengths
         lengths, host_lengths, return_host_lengths = self.place_lengths(lengths, features.device)
         padding_mask = build_padding_mask(lengths, features.size(1))
-        encoded = self.spatial_encoder(features.masked_fill(padding_mask[:, :, None], 0.0), padding_mask)
+        features = features.masked_fill(padding_mask[:, :, None], 0.0)
+        indices = None
+        if (self.skip_graph_padding and self.training and return_host_lengths
+                and isinstance(self.spatial_encoder, CTRGCNSpatialEncoder)):
+            # Use host lengths to avoid a GPU synchronization for nonzero. The two
+            # extra copies per block only pay off on batches with enough padding.
+            slots = features.size(0) * features.size(1)
+            if int(lengths_cpu.sum()) * 5 <= slots * 4:
+                real = ~build_padding_mask(lengths_cpu, features.size(1))
+                indices = real.flatten().nonzero().flatten().to(features.device, non_blocking=True)
+        if indices is None:
+            encoded = self.spatial_encoder(features, padding_mask)
+        else:
+            encoded = self.spatial_encoder(features, padding_mask, indices)
         return self.run_temporal(encoded, lengths, host_lengths, return_host_lengths)
 
     def forward_from_spatial(self, encoded: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

@@ -180,11 +180,23 @@ def launch(arguments) -> int:
     arm, fold = arguments.run.split(":")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("commit first: the launcher is shipped from HEAD")
+    speed_flags = [flag for flag, enabled in (("--device-batches", arguments.device_batches),
+                                             ("--cache-evaluation-batches", arguments.cache_evaluation_batches)) if enabled]
+    if speed_flags:
+        runner = git("show", f"{arguments.code_commit}:scripts/run_full_compare_session.py")
+        for flag in speed_flags:
+            if flag not in runner:
+                raise SystemExit(f"{flag} needs a newer --code-commit")
     tag = f"{arguments.tag}-" if arguments.tag else ""
     spec = {"run": arguments.run, "arm": arm, "fold": int(fold), "code_commit": arguments.code_commit, "launcher_commit": git("rev-parse", "HEAD"),
             "account": arguments.account, "work_folder": "/content/raabta_full", "pack_dataset": PACK_DATASET, "pack_file": PACK_FILE,
             "output_dataset": f"{OWNER}/raabta-v3-handshape-{tag}{arm}-fold-{fold}-colab", "session_limit_hours": arguments.session_limit_hours,
             "seed": arguments.seed, "smoke": arguments.smoke}
+    spec["speed_flags"] = speed_flags
+    if speed_flags:
+        # A timing run must never use the production result name.
+        suffix = "gpu" if arguments.device_batches else "val"
+        spec["output_dataset"] += f"-{suffix}-" + git("rev-parse", "--short", arguments.code_commit)
     folder = Path(tempfile.mkdtemp(prefix="raabta-full-colab-"))
     script = folder / f"{arm}_fold{fold}.py"
     script.write_text(build_remote_script(spec), encoding="utf-8")
@@ -252,6 +264,7 @@ def run_remote(spec: dict, root: Path) -> int:
     arguments += ["--smoke", "--smoke-clip-limit", "48", "--num-workers", "0"] if spec.get("smoke") else ["--num-workers", "2"]
     command = ([sys.executable, "-u", "-c", SEED_WRAPPER, str(spec["seed"]), session_script, *arguments] if spec.get("seed") is not None
                else [sys.executable, "-u", session_script, *arguments])
+    command.extend(spec.get("speed_flags", []))
     # Print the child's lines from this process: on Colab only the kernel's own prints reach the client (and the client
     # gives up after --timeout seconds without output).
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
@@ -304,6 +317,8 @@ def main(arguments=None) -> int:
     start.add_argument("--run", required=True, help="<arm>:<fold>, for example a0:2")
     start.add_argument("--account", required=True, choices=sorted(ACCOUNTS))
     start.add_argument("--code-commit", required=True)
+    start.add_argument("--cache-evaluation-batches", action="store_true", help="reuse validation inputs without changing training")
+    start.add_argument("--device-batches", action="store_true", help="prepare training batches on the GPU and reuse validation inputs")
     start.add_argument("--session-limit-hours", type=float, default=11.0, help="safety stop only; the 100-epoch cap ends a run first")
     start.add_argument("--seed", type=int, help="replace experiment.seed in COMMON_OVERRIDES of the unchanged code commit (default: its own seed)")
     start.add_argument("--tag", default="", help="inserted in the output dataset name, e.g. seed2 (a new name: nothing is overwritten)")

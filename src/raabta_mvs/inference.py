@@ -154,7 +154,7 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                   hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None,
                   *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto", mirror_input: bool = False,
                   frame_fill: bool | None = None, shoulder_leveling: bool | None = None, frames_per_second: float | None = None,
-                  frame_timestamps=None) -> dict:
+                  frame_timestamps=None, _bundle=None) -> dict:
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
     bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
     and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off.
@@ -172,7 +172,7 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     fixes = resolve_input_fixes(checkpoint, frame_fill, shoulder_leveling)
     checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose = package_inference_defaults(
         checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose, fixes["shoulder_leveling"])
-    bundle = load_model_bundle(checkpoint, device)
+    bundle = _bundle if _bundle is not None else load_model_bundle(checkpoint, device)
     bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
     if not bank_entries:
         return {"status": "error", "error": "no sentence bank (the checkpoint has none; pass --sentence-bank)"}
@@ -213,3 +213,22 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
         result["speech"] = synthesise_urdu_speech(result["urdu_text"], folder / "urdu_speech.mp3", speech_provider, speech_command_template)
     result["answer"] = summarise_answer(result, model_version)
     return result
+
+
+def prepare_inference(checkpoint, sentence_bank_path=None, rejection_calibration_file=None, device="cpu",
+                      bank_matcher_templates="auto"):
+    """Reuse model weights while applying the same package and calibration rules as run_inference."""
+    from raabta_mvs.model_package import package_inference_defaults, resolve_input_fixes
+    fixes = resolve_input_fixes(checkpoint, None, None)
+    path, *_ = package_inference_defaults(checkpoint, rejection_calibration_file, bank_matcher_templates,
+                                          False, fixes["shoulder_leveling"])
+    bundle = load_model_bundle(path, device)
+    if not sentence_bank_path and not bundle.sentence_bank_entries:
+        return None
+
+    def predict(pose_file=None, video=None, **options):
+        options.setdefault("rejection_calibration_file", rejection_calibration_file)
+        options.setdefault("bank_matcher_templates", bank_matcher_templates)
+        return run_inference(checkpoint, pose_file, video, sentence_bank_path, device=device, _bundle=bundle, **options)
+
+    return predict

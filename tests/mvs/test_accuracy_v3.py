@@ -436,10 +436,10 @@ def test_v3_and_ablation_configs_load_and_each_ablation_changes_one_thing():
     RaabtaMVS(schema["dimension"], 10, model_configuration, schema)      # the v3 model builds from its config
 
 
-def test_device_batches_refuse_v3_feature_schemas():
+def test_device_batches_refuse_centered_feature_schemas():
     import types
     from raabta_mvs.device_batches import DeviceBatches
-    for preset in ("mvs_core_centered", "mvs_core_hand_shape_centered"):    # hand shape alone is supported (test_loader_speed_switches)
+    for preset in ("mvs_core_centered", "mvs_core_hand_shape_centered"):
         stand_in = types.SimpleNamespace(schema=build_feature_schema(preset), augmentation=None)
         with pytest.raises(ValueError, match="device_batches requires"):
             DeviceBatches(stand_in, None, torch.device("cpu"))

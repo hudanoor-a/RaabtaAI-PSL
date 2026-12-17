@@ -28,13 +28,13 @@ class StandInStore:
         return self.sequences[entry["clip_id"]], {"status": "ready"}
 
 
-def build_dataset(lengths, schema="mvs_core"):
+def build_dataset(lengths, preset="mvs_core"):
     entries = [{"clip_id": str(i), "signer_id": 1, "sentence_id": "1", "prepared_frames": n} for i, n in enumerate(lengths)]
     # every transform the device path covers; the v3 arm shift and low framing are refused there and stay off
     always = {key: (dict(value, probability=1.0) if isinstance(value, dict) and "probability" in value
                     and key not in ("arm_position_shift", "low_framing") else value)
               for key, value in DEFAULT_AUGMENTATION.items()}
-    return MVSDataset(entries, StandInStore(lengths), build_feature_schema(schema), None, None, always, seed=7)
+    return MVSDataset(entries, StandInStore(lengths), build_feature_schema(preset), None, None, always, seed=7)
 
 
 def epoch_features(loader, sampler, dataset, epoch):
@@ -91,14 +91,14 @@ def test_loader_switches_are_validated():
         load_training_configuration(None, ["training.compile_eager_random=true"])
 
 
-@pytest.mark.parametrize("schema", ["mvs_core", "mvs_core_hand_shape"])
 @pytest.mark.parametrize("device", ["cpu"] + (["cuda"] if torch.cuda.is_available() else []))
-def test_packed_augmentation_matches_numpy(device, schema):
+@pytest.mark.parametrize("preset", ["mvs_core", "mvs_core_hand_shape"])
+def test_packed_augmentation_matches_numpy(device, preset):
     from raabta_mvs.device_batches import DeviceBatches
     from raabta_mvs.dataset import fit_standardizer
 
     lengths = [2, 8, 20, 45, 60, 72, 79]
-    dataset = build_dataset(lengths, schema)
+    dataset = build_dataset(lengths, preset)
     left, right = dataset.schema.hand_positions()
     for number, seq in enumerate(dataset.store.sequences.values()):
         seq.joint_mask[::2, 15] = False
@@ -129,11 +129,12 @@ def test_packed_augmentation_matches_numpy(device, schema):
         assert sorted(seen) == list(map(str, range(len(lengths))))
 
 
-def test_device_batches_use_original_order_and_cache_validation():
+@pytest.mark.parametrize("preset", ["mvs_core", "mvs_core_hand_shape"])
+def test_device_batches_use_original_order_and_cache_validation(preset):
     from raabta_mvs.experiment_pipeline import build_data_loader
 
     cfg = load_training_configuration(None, ["data.device_batches=true", "data.persistent_workers=true"])
-    dataset = build_dataset([8, 13, 17, 21, 33])
+    dataset = build_dataset([8, 13, 17, 21, 33], preset)
     for shuffle in (True, False):
         if not shuffle:
             dataset.augmentation = None
@@ -174,3 +175,45 @@ def test_device_batches_respect_ctc_minimum_and_speed_cap():
     dataset.augmentation["unknown_transform"] = {"probability": 0.1}
     with pytest.raises(ValueError, match="unknown_transform"):
         DeviceBatches(dataset, sampler, torch.device("cpu"))
+
+
+def test_hand_scale_uses_complete_frames_per_clip_before_padding():
+    from raabta_mvs.device_batches import DeviceBatches
+
+    dataset = build_dataset([4, 2, 3], "mvs_core_hand_shape")
+    dataset.augmentation = None
+    left, right = dataset.schema.hand_positions()
+    for sequence in dataset.store.sequences.values():
+        sequence.positions[:] = 0
+        sequence.positions[:, left[9], 0] = [1, 3, 4, 8][:sequence.frame_count]
+        sequence.positions[:, right[9], 0] = 1e-7
+    dataset.store.sequences["0"].joint_mask[2:, left[20]] = False
+    dataset.store.sequences["2"].joint_mask[:, left[1]] = False
+    sampler = LengthBucketBatchSampler(dataset.lengths(), 3, False, 7, use_buckets=False)
+    loader = DeviceBatches(dataset, sampler, torch.device("cpu"))
+    actual = next(iter(loader))["features"]
+    expected = collate_batch([dataset[i] for i in range(3)])["features"]
+    torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-6)
+    assert actual[0, :, -2].tolist() == [1, 1, 0, 0]
+    assert actual[0, :, 271 + 16].tolist() == [-0.5, -1.5, 0, 0]
+    assert not actual[:, :, -1].any() and not actual[2, :, 271:].any()
+    assert not actual[1, 2:].any()
+
+
+def test_cache_evaluation_keeps_worker_training_and_only_reuses_fixed_inputs():
+    from raabta_mvs.experiment_pipeline import build_data_loader
+
+    cfg = load_training_configuration(None, ["data.cache_evaluation_batches=true", "data.persistent_workers=true"])
+    dataset = build_dataset([11, 14, 17], "mvs_core_hand_shape")
+    training, _ = build_data_loader(dataset, 2, True, cfg, torch.device("cpu"))
+    assert isinstance(training, torch.utils.data.DataLoader) and training.persistent_workers
+    augmented, _ = build_data_loader(dataset, 2, False, cfg, torch.device("cpu"))
+    assert isinstance(augmented, torch.utils.data.DataLoader)
+    dataset.augmentation = None
+    state = torch.get_rng_state()
+    cached, sampler = build_data_loader(dataset, 2, False, cfg, torch.device("cpu"))
+    assert isinstance(cached, list)
+    for batch, indices in zip(cached, sampler):
+        ref = collate_batch([dataset[i] for i in indices])
+        assert torch.equal(batch["features"], ref["features"])
+    assert torch.equal(torch.get_rng_state(), state)
