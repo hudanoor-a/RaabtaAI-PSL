@@ -1,0 +1,36 @@
+{
+ "description": "Choice rule for scoring-time fixes of the a2 hand-shape model, written and committed before any clip was scored with scripts/tt_screen.py. Applied by `tt_screen.py select` to the VALIDATION signers only (1, 6, 2, 8, 3, 10), all validation clips, both seeds. Test signers are scored once afterwards with the frozen choice.",
+ "measures": {
+  "wer": "greedy model words, word error rate in percent, per signer (all of that signer's clips), mean over the 6 validation signers; computed per seed",
+  "app_wrong": "percent of clips where the app shows a wrong sentence, stable no-match rule of the fold and seed (rule files rejection_calibration_stable_seed{1,2}_fold{k}.json, per-frame cutoff + hard rules, quality tier measured on the clip that is fed in), bank matcher OFF",
+  "improvement": "plain WER minus fix WER on the same stressed clips (same noise draws)"
+ },
+ "default_on": {
+  "all_must_hold_in_each_seed": true,
+  "maximum_clean_mean_wer_increase": 0.2,
+  "maximum_clean_signer_wer_increase": 0.5,
+  "minimum_targeted_stress_improvement": 1.0,
+  "maximum_app_wrong_increase": 0.1,
+  "notes": "clean mean and every one of the 6 signers checked against plain on clean clips; the improvement must reach 1.0 on EACH targeted stress condition in EACH seed; app wrong may not rise more than 0.1 point on clean clips and on each targeted stress condition, in each seed"
+ },
+ "option_off_by_default": {
+  "rule": "not default on, but every targeted stress condition improves by at least 1.0 point mean WER in each seed"
+ },
+ "targets": {
+  "s5_raw_all": ["jitter_0.03", "jitter_body_0.03"],
+  "s5_norm_all": ["jitter_0.03", "jitter_body_0.03"],
+  "s5_raw_bodyface": ["jitter_0.03", "jitter_body_0.03"],
+  "s3_raw_bodyface": ["jitter_0.03", "jitter_body_0.03"],
+  "fill": ["keep_1_of_2", "keep_1_of_3"],
+  "level_frame": ["rotate_15"],
+  "level_clip": ["rotate_15"]
+ },
+ "alternatives": {
+  "smoothing": ["s3_raw_bodyface", "s5_raw_bodyface", "s5_raw_all", "s5_norm_all"],
+  "frame_fill": ["fill"],
+  "shoulder_leveling": ["level_frame", "level_clip"]
+ },
+ "alternatives_rule": "at most one member of a group is ON: among members that pass default_on, the largest mean improvement over its targets and both seeds; a tie goes to the earlier (smaller) member in the list. Other members that pass the option rule become OFF-by-default options.",
+ "fill_on_clean": "fill only acts when frames are missing (the camera's frame rate is below the training clips'); on clean clips it changes nothing, so its clean checks equal plain by construction",
+ "level_clip_note": "level_clip (one median shoulder angle per clip) is an extra variant next to the requested per-frame leveling (level_frame)"
+}
