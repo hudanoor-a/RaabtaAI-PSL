@@ -351,7 +351,7 @@ def action_test(parsed) -> int:
         for fix in ("plain", winner):
             per_seed = []
             for seed in test.seeds:
-                both = dict(signer_wer(validation.get(seed, "clean", fix)), **signer_wer(test.get(seed, "clean", fix)))
+                both = {**signer_wer(validation.get(seed, "clean", fix)), **signer_wer(test.get(seed, "clean", fix))}
                 per_seed.append(mean(both.values()))
             overall[fix] = mean(per_seed)
         report["overall_clean_mean"] = overall
