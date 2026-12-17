@@ -268,7 +268,10 @@ def action_select(parsed) -> int:
     if len(winners) >= 2:
         combination = "+".join(sorted(winners.values(), key=lambda o: ("fill" not in o, "level" not in o, o)))
         decision["combination"] = combination
-        if records.has(records.seeds[0], "clean", combination) and records.has(records.seeds[0], "jitter_0.03", combination):
+        # scored when its own rows exist on every stress where all of its parts act (fill acts only on frame drops)
+        needed = ["clean"] + [s for s in stresses if s.startswith("keep")] if "fill" in combination else ["clean"] + stresses
+        if all((seed, stress, combination) in records.rows or (stress == "clean" and "fill" in combination)
+               for seed in records.seeds for stress in needed):
             results[combination] = evaluate(records, combination, rule, app_plain, cross_fit_app(records, combination, stresses))
             decision["combination_passes"] = results[combination]["passes"]
         else:
