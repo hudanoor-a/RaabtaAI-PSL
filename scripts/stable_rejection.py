@@ -371,6 +371,15 @@ def action_report(parsed, runs, choice: dict) -> dict:
             mine = part.subset(part.signer == signer)
             entry["test_per_signer"][int(signer)] = {k: mine.outcome(v) for k, v in rules.items()}
         out["runs"][f"seed{seed}_fold{fold}"] = entry
+        # the chosen rule in the app's calibration file format (inference.py --rejection-calibration-file)
+        calibration = {"thresholds_calibrated": True, "design": choice["design"],
+                       "minimum_best_log_probability_per_output_frame": rules["chosen"].get("frame"),
+                       "minimum_top_two_score_margin": rules["chosen"].get("margin"),
+                       "maximum_normalized_greedy_edit_distance": rules["chosen"].get("edit"),
+                       "validation_wrong_known_examples": chosen_info["wrong_examples"],
+                       "validation_unknown_sentence_examples": chosen_info.get("unknown_examples"),
+                       "provenance": {"run_folder": run["name"], "partition": "validation"}}
+        (Path(parsed.output) / f"rejection_calibration_stable_seed{seed}_fold{fold}.json").write_text(json.dumps(calibration, indent=1))
     return out
 
 
