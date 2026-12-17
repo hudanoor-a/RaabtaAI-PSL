@@ -1,0 +1,19 @@
+{
+ "name": "RaabtaAI-PSL hand-shape model",
+ "variant": "a2 hand shape (feature set mvs_core_hand_shape, 391 inputs) with the hand-shape branch",
+ "fold": 1,
+ "seed": 1,
+ "training_signers": [1, 3, 4, 6, 9, 10, 11, 12],
+ "validation_signers": [2, 8],
+ "test_signers": [5, 7],
+ "best_round": 66,
+ "rounds_run": 82,
+ "validation_word_error_rate": 0.009402,
+ "test_word_error_rate": 0.012882,
+ "test_with_stable_no_match_rule": {"clips": 1379, "correct": 1364, "wrong": 2, "no_match": 13},
+ "all_12_signers_word_error_rate": {"a2_seed1": 0.0271, "a2_seed2": 0.0275, "a0_baseline": 0.1371},
+ "training_code_commit": "4d1fddd",
+ "training_frames_per_second": "about 30 (estimated from the source videos; the pose files store no frame rate and training did not resample)",
+ "no_match_rule": "stable rule from scripts/stable_rejection.py, seed 1 fold 1: no match when the best sentence's log-probability per output frame is below -0.0614 (confidence below 0.9405)",
+ "bank_matcher": "off (the stable rule was chosen and tested without it)"
+}

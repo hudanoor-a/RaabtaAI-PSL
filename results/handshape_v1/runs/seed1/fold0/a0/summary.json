@@ -1,0 +1,266 @@
+{
+ "fold_index": 0,
+ "split_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3",
+ "signers": {
+  "train": [
+   2,
+   3,
+   4,
+   5,
+   7,
+   8,
+   10,
+   11
+  ],
+  "validation": [
+   1,
+   6
+  ],
+  "test": [
+   9,
+   12
+  ]
+ },
+ "best_epoch": 99,
+ "training_status": "completed",
+ "epochs_run": 100,
+ "checkpoint_identity": "2666cb927d9c9f13",
+ "smoke_check_clip_limit": null,
+ "test_time_speeds": [
+  1.0
+ ],
+ "test_time_combination": "average",
+ "sentence_bank_sentences": 65,
+ "validation": {
+  "clips": 1360,
+  "failed_inputs": 0,
+  "wer_greedy": 0.177815,
+  "wer_beam": 0.177443,
+  "verified_clips": 1358,
+  "verified_wer_greedy": 0.177947,
+  "verified_wer_beam": 0.177575,
+  "per_signer_wer_greedy": {
+   "1": 0.309533,
+   "6": 0.055536
+  },
+  "per_signer_wer_beam": {
+   "1": 0.309533,
+   "6": 0.054819
+  },
+  "per_signer_verified_wer_greedy": {
+   "1": 0.309533,
+   "6": 0.055615
+  },
+  "per_signer_verified_wer_beam": {
+   "1": 0.309533,
+   "6": 0.054898
+  },
+  "wer_greedy_mean_over_signers": 0.182534,
+  "verified_wer_greedy_mean_over_signers": 0.182574,
+  "bank_sentence": {
+   "wer": 0.140654,
+   "per_signer_wer": {
+    "1": 0.259359,
+    "6": 0.030455
+   },
+   "wer_mean_over_signers": 0.144907,
+   "clips": 1360
+  },
+  "bank_sentence_verified": {
+   "wer": 0.140759,
+   "per_signer_wer": {
+    "1": 0.259359,
+    "6": 0.030499
+   },
+   "wer_mean_over_signers": 0.144929,
+   "clips": 1358
+  },
+  "end_to_end_sentence_accuracy": 0.830147,
+  "top_3_sentence_accuracy": 0.911029,
+  "signer_bootstrap_wer_interval": {
+   "signers": 2,
+   "repetitions": 1000,
+   "lower_2_5": 0.055536,
+   "upper_97_5": 0.309533,
+   "unit": "signer-level bootstrap of corpus WER"
+  },
+  "bank_matcher": {
+   "bank_sentence_wer": 0.14065403195837978,
+   "bank_plus_matcher_wer": 0.1127833519137867,
+   "bank_sentence_wer_mean_over_signers": 0.1449071773817839,
+   "bank_plus_matcher_wer_mean_over_signers": 0.11614059416044929,
+   "answers_model_rule": {
+    "clips": 1360,
+    "accepted": 788,
+    "accepted_correct": 774,
+    "accepted_wrong": 14,
+    "rejected": 572,
+    "rejection_rate": 0.420588,
+    "accepted_answer_accuracy": 0.982234,
+    "correct_answers_shown_rate": 0.569118,
+    "answers_changed_by_matcher": 0
+   },
+   "answers_with_matcher": {
+    "clips": 1360,
+    "accepted": 1066,
+    "accepted_correct": 1013,
+    "accepted_wrong": 53,
+    "rejected": 294,
+    "rejection_rate": 0.216176,
+    "accepted_answer_accuracy": 0.950281,
+    "correct_answers_shown_rate": 0.744853,
+    "answers_changed_by_matcher": 196
+   },
+   "settings": {
+    "enabled": true,
+    "sampled_frames": 32,
+    "minimum_hand_frames": 8,
+    "maximum_model_margin": 16.0,
+    "candidates": 3,
+    "minimum_relative_distance_gap": 0.1792671533993744,
+    "maximum_hand_distance": 0.043778032064437866,
+    "rejection_calibrated": true
+   }
+  }
+ },
+ "test": {
+  "clips": 1450,
+  "failed_inputs": 0,
+  "wer_greedy": 0.109852,
+  "wer_beam": 0.108457,
+  "verified_clips": 1308,
+  "verified_wer_greedy": 0.111718,
+  "verified_wer_beam": 0.110158,
+  "per_signer_wer_greedy": {
+   "12": 0.033852,
+   "9": 0.171564
+  },
+  "per_signer_wer_beam": {
+   "12": 0.034241,
+   "9": 0.16872
+  },
+  "per_signer_verified_wer_greedy": {
+   "12": 0.021569,
+   "9": 0.171253
+  },
+  "per_signer_verified_wer_beam": {
+   "12": 0.022059,
+   "9": 0.168339
+  },
+  "wer_greedy_mean_over_signers": 0.102708,
+  "verified_wer_greedy_mean_over_signers": 0.096411,
+  "bank_sentence": {
+   "wer": 0.089276,
+   "per_signer_wer": {
+    "12": 0.02179,
+    "9": 0.144076
+   },
+   "wer_mean_over_signers": 0.082933,
+   "clips": 1450
+  },
+  "bank_sentence_verified": {
+   "wer": 0.090856,
+   "per_signer_wer": {
+    "12": 0.009804,
+    "9": 0.144383
+   },
+   "wer_mean_over_signers": 0.077094,
+   "clips": 1308
+  },
+  "end_to_end_sentence_accuracy": 0.669655,
+  "top_3_sentence_accuracy": 0.942759,
+  "signer_bootstrap_wer_interval": {
+   "signers": 2,
+   "repetitions": 1000,
+   "lower_2_5": 0.033852,
+   "upper_97_5": 0.171564,
+   "unit": "signer-level bootstrap of corpus WER"
+  },
+  "bank_matcher": {
+   "bank_sentence_wer": 0.0892763731473409,
+   "bank_plus_matcher_wer": 0.06416739319965127,
+   "bank_sentence_wer_mean_over_signers": 0.08293285632618437,
+   "bank_plus_matcher_wer_mean_over_signers": 0.06058636226725924,
+   "answers_model_rule": {
+    "clips": 1450,
+    "accepted": 986,
+    "accepted_correct": 971,
+    "accepted_wrong": 15,
+    "rejected": 464,
+    "rejection_rate": 0.32,
+    "accepted_answer_accuracy": 0.984787,
+    "correct_answers_shown_rate": 0.669655,
+    "answers_changed_by_matcher": 0
+   },
+   "answers_with_matcher": {
+    "clips": 1450,
+    "accepted": 1258,
+    "accepted_correct": 1208,
+    "accepted_wrong": 50,
+    "rejected": 192,
+    "rejection_rate": 0.132414,
+    "accepted_answer_accuracy": 0.960254,
+    "correct_answers_shown_rate": 0.833103,
+    "answers_changed_by_matcher": 144
+   },
+   "settings": {
+    "enabled": true,
+    "sampled_frames": 32,
+    "minimum_hand_frames": 8,
+    "maximum_model_margin": 16.0,
+    "candidates": 3,
+    "minimum_relative_distance_gap": 0.1792671533993744,
+    "maximum_hand_distance": 0.043778032064437866,
+    "rejection_calibrated": true
+   }
+  }
+ },
+ "selection_bias": {
+  "available": true,
+  "best_epoch": 99,
+  "epochs_logged": 100,
+  "plateau_epochs": [
+   89,
+   100
+  ],
+  "validation_wer_at_best_epoch": 0.177815,
+  "validation_wer_plateau_mean": 0.186161,
+  "validation_wer_plateau_standard_deviation": 0.004592,
+  "validation_selection_bias": 0.008346
+ },
+ "note": "main numbers count every clip; verified_* drop the clips on the label exclusion list",
+ "experiment_name": "PSL_V3_A0_FOLD0",
+ "wall_seconds": 7081.2,
+ "training_summary": {
+  "status": "completed",
+  "epochs_run": 100,
+  "global_step": 32085,
+  "best_epoch": 99,
+  "best_validation_wer": 0.177815,
+  "best_validation_ctc_loss": 1.2057705229956757,
+  "training_seconds": 5706.0,
+  "mixed_precision": "torch.float16",
+  "best_checkpoint": "/kaggle/working/raabta_mvs/PSL_V3_A0_FOLD0/checkpoints/best.pt",
+  "last_checkpoint": "/kaggle/working/raabta_mvs/PSL_V3_A0_FOLD0/checkpoints/last.pt"
+ },
+ "repository_commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515",
+ "configuration_file": "/kaggle/input/datasets/justletmehaveaname/raabta-psl-code-v3-handshape/configs/v3_ablations/mvs_v3_a0_baseline.yaml",
+ "overrides": [
+  "experiment.seed=20261125",
+  "experiment.deterministic=false",
+  "data.batch_size=16",
+  "training.maximum_epochs=100",
+  "training.early_stopping_patience=30",
+  "training.monitor=validation_wer",
+  "training.validation_every_n_epochs=1",
+  "training.sealed_test_monitoring=false",
+  "training.sentence_accuracy_every_n_epochs=0",
+  "training.mixed_precision=auto",
+  "data.device_batches=false",
+  "data.preload_prepared_sequences=true",
+  "data.persistent_workers=true",
+  "decoding.bank_matcher.enabled=true",
+  "data.pose_path_remapping={}",
+  "data.num_workers=2"
+ ]
+}

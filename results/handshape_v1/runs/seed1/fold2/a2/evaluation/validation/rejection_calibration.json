@@ -1,0 +1,20 @@
+{
+ "validation_inputs": 1356,
+ "positives": 1312,
+ "negatives": 44,
+ "unknown_input_examples": 0,
+ "open_set_rejection_validated": false,
+ "objective": "balanced accuracy of accept-iff-correct",
+ "thresholds_calibrated": true,
+ "minimum_best_log_probability_per_output_frame": -0.0014572052775905131,
+ "minimum_top_two_score_margin": null,
+ "balanced_accuracy": 0.907151,
+ "accepted_correct_rate": 0.859756,
+ "rejected_incorrect_or_unknown_rate": 0.954545,
+ "warning": "no unknown-input validation examples: open-set rejection has NOT been validated",
+ "provenance": {
+  "checkpoint_identity": "cd054cb8b234545c",
+  "split_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3",
+  "partition": "validation"
+ }
+}

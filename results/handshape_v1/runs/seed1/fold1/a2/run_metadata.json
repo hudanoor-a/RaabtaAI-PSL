@@ -1,0 +1,73 @@
+{
+ "experiment": "PSL_V3_A2_FOLD1",
+ "training_mode": "psl_scratch",
+ "summary": {
+  "status": "completed",
+  "epochs_run": 82,
+  "global_step": 25490,
+  "best_epoch": 66,
+  "best_validation_wer": 0.009402,
+  "best_validation_ctc_loss": 0.03752268703823108,
+  "training_seconds": 4584.5,
+  "mixed_precision": "torch.float16",
+  "best_checkpoint": "/kaggle/working/raabta_mvs/PSL_V3_A2_FOLD1/checkpoints/best.pt",
+  "last_checkpoint": "/kaggle/working/raabta_mvs/PSL_V3_A2_FOLD1/checkpoints/last.pt"
+ },
+ "phases": [
+  {
+   "name": "scratch",
+   "maximum_epochs": 100,
+   "encoder_learning_rate": 0.0003,
+   "classifier_learning_rate": 0.0003,
+   "weight_decay": 0.0001,
+   "gradient_clip_norm": 1.0,
+   "scheduler_patience": 4,
+   "early_stopping_patience": 30
+  }
+ ],
+ "transfer": null,
+ "ctc_feasibility": {
+  "checked": 4961,
+  "infeasible": 0,
+  "infeasible_fraction": 0.0,
+  "examples": []
+ },
+ "trainable_parameters": 1704616,
+ "normalization_statistics_source": "fitted on this experiment's training clips only",
+ "sentence_bank_source": "file /kaggle/input/notebooks/hudanahmad/6-psl-data-prep/raabta_mvs_data/psl/psl_sentence_bank.jsonl",
+ "provenance": {
+  "recorded_at_utc": "2026-12-16T19:42:25+00:00",
+  "git": {
+   "commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515",
+   "dirty": null,
+   "branch": null
+  },
+  "python_version": "3.13.16",
+  "package_versions": {
+   "numpy": "2.1.3",
+   "torch": "2.11.0+cu130",
+   "mediapipe": null,
+   "opencv-contrib-python": "4.14.0.94",
+   "opencv-python": "4.14.0.94",
+   "protobuf": "7.36.2",
+   "pyyaml": "6.0.3",
+   "matplotlib": "3.10.0",
+   "gradio": "6.30.0"
+  },
+  "hardware": {
+   "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+   "machine": "x86_64",
+   "processor": "x86_64",
+   "cpu_count": 4,
+   "cuda_available": true,
+   "gpu_names": [
+    "Tesla T4"
+   ]
+  },
+  "configuration_hash": "95b61df0ad05dd2f0e98a7d4072f3266439e282e1e626907e6c57077cd7a3b89"
+ },
+ "resumed_from": null,
+ "configuration_hash": "95b61df0ad05dd2f0e98a7d4072f3266439e282e1e626907e6c57077cd7a3b89",
+ "dataset_manifest_hash": "c69ef4efdd45a89719871a07a2defe943dceabe5ddf78d29dbf5b126e1a6ec6e",
+ "split_manifest_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3"
+}

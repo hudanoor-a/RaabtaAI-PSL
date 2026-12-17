@@ -1,0 +1,21 @@
+grouping,group,word_error_rate,sequences,end_to_end_sentence_accuracy
+signer,10,0.238114,647,0.786708
+signer,3,0.035602,716,0.960894
+quality_tier,A,0.137263,1192,0.88255
+quality_tier,B,0.096946,171,0.847953
+face_covered_metadata,None,0.131695,1363,0.87821
+face_coverage,"[0.9, 1]",0.131695,1363,0.87821
+left_hand_coverage,"[0, 0.3]",0.089461,176,0.852273
+left_hand_coverage,"[0.3, 0.6]",0.0,20,1.0
+left_hand_coverage,"[0.6, 0.9]",0.052632,35,1.0
+left_hand_coverage,"[0.9, 1]",0.143499,1132,0.876325
+right_hand_coverage,"[0.3, 0.6]",0.0,7,1.0
+right_hand_coverage,"[0.6, 0.9]",0.108392,259,0.861004
+right_hand_coverage,"[0.9, 1]",0.138365,1097,0.881495
+hand_slot_coverage,"[0.25, 0.5]",0.105339,155,0.832258
+hand_slot_coverage,"[0.5, 0.75]",0.0,43,1.0
+hand_slot_coverage,"[0.75, 1]",0.141231,1165,0.879828
+recovered_hand_slot_fraction,unknown,0.131695,1363,0.87821
+duration_seconds,unknown,0.131695,1363,0.87821
+extraction_pass,None,0.131695,1363,0.87821
+frame_rate_known,False,0.131695,1363,0.87821

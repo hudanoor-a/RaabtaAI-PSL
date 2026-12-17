@@ -1,0 +1,207 @@
+colab second: a2:2, code 4d1fddd90eed45feebd5b9662716d64e6c25f515, launcher b0a0b366bc04210cbdd42b4ed9c6a9ef9c6772ff, seed 20261216, smoke False, outputs justletmehaveaname/raabta-v3-handshape-seed2-a2-fold-2-colab
+
+[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)
+[colab] Run 'colab update' to update.
+[colab] To silence this check, set "enable_update_check": false in ~/.config/colab-cli/settings.json
+
+[colab] Creating session 'run-86f051'...
+[colab] Session READY (run-86f051). Executing /tmp/raabta-full-colab-jd84p788/a2_fold2.py...
+[    5.3 s] a2:2 | code 4d1fddd90eed45feebd5b9662716d64e6c25f515 | torch 2.14.1+cu130 | GPU Tesla T4 | account second | seed 20261216 | smoke False
+Dataset URL: https://www.kaggle.com/datasets/justletmehaveaname/raabta-psl-full-pose-pack
+[   23.4 s] pack 1324 MB
+[   73.9 s] restored {'clips': 8333, 'manifest_rows': 8333}
+seed override: experiment.seed=20261125 -> experiment.seed=20261216
+torch 2.14.1+cu130 | GPUs: ['Tesla T4']
+code commit: 4d1fddd90eed45feebd5b9662716d64e6c25f515
+prepared PSL inputs:
+  /content/raabta_full/input/6-psl-data-prep/raabta_mvs_data/psl/psl_previous.jsonl
+  /content/raabta_full/input/6-psl-data-prep/raabta_mvs_data/psl/psl_sentence_bank.jsonl
+pose path remapping: {'/kaggle/input/datasets/hudanahmad/raabtaai-psl-poses-by-sentence': '/content/raabta_full/input/raabtaai-psl-poses-by-sentence'}
+fold 2 signers: {'train': [1, 2, 5, 6, 7, 8, 9, 12], 'validation': [3, 10], 'test': [4, 11]} clips: {'train': 5663, 'validation': 1363, 'test': 1307}
+prepared cache b7503f3c918df56f {"source": null, "linked": 0, "clips": 8333, "matching_keys": 0}
+[a2_fold2] 2026-12-16 23:32:23,462 INFO signers (checked disjoint): {'train': [1, 2, 5, 6, 7, 8, 9, 12], 'validation': [3, 10]}
+[a2_fold2] 2026-12-16 23:32:24,443 INFO label exclusion list /content/raabta_full/code/configs/psl_label_exclusions.csv (56 rules): 120 training clips excluded {'12': 120}; flagged but kept for evaluation: {'validation': 259}
+[a2_fold2] 2026-12-16 23:35:02,288 INFO PSL_V3_A2_FOLD2: 5542 training clips, 1356 validation clips, 391 features, 134 classes, 1704616 trainable parameters, device cuda
+[a2_fold2] 2026-12-16 23:35:08,061 INFO phase scratch: epochs 1..100
+[a2_fold2] 2026-12-16 23:36:37,466 INFO epoch 1 (scratch 1): train loss 5.7053 | val loss 3.15999740063265 | val WER 0.770543 | sentence acc None | lr 3.00e-04 | 89 s
+[a2_fold2] 2026-12-16 23:36:37,466 INFO epoch 1 validation WER by signer {"10": 0.78392, "3": 0.758464} | verified-only 0.766338
+[a2_fold2] 2026-12-16 23:37:53,931 INFO epoch 2 (scratch 2): train loss 2.4198 | val loss 1.826706481894209 | val WER 0.58474 | sentence acc None | lr 3.00e-04 | 76 s
+[a2_fold2] 2026-12-16 23:37:53,931 INFO epoch 2 validation WER by signer {"10": 0.632779, "3": 0.541361} | verified-only 0.58214
+[a2_fold2] 2026-12-16 23:39:06,189 INFO epoch 3 (scratch 3): train loss 1.4127 | val loss 1.332059700580473 | val WER 0.460382 | sentence acc None | lr 3.00e-04 | 72 s
+[a2_fold2] 2026-12-16 23:39:06,189 INFO epoch 3 validation WER by signer {"10": 0.557402, "3": 0.372775} | verified-only 0.442032
+[a2_fold2] 2026-12-16 23:40:17,122 INFO epoch 4 (scratch 4): train loss 0.9581 | val loss 1.046434882116177 | val WER 0.360418 | sentence acc None | lr 3.00e-04 | 71 s
+[a2_fold2] 2026-12-16 23:40:17,122 INFO epoch 4 validation WER by signer {"10": 0.487437, "3": 0.245724} | verified-only 0.338854
+[a2_fold2] 2026-12-16 23:41:29,048 INFO epoch 5 (scratch 5): train loss 0.7203 | val loss 0.9169950460614005 | val WER 0.289802 | sentence acc None | lr 3.00e-04 | 72 s
+[a2_fold2] 2026-12-16 23:41:29,048 INFO epoch 5 validation WER by signer {"10": 0.450329, "3": 0.144852} | verified-only 0.25291
+[a2_fold2] 2026-12-16 23:42:40,126 INFO epoch 6 (scratch 6): train loss 0.6093 | val loss 0.6691623481325696 | val WER 0.207814 | sentence acc None | lr 3.00e-04 | 71 s
+[a2_fold2] 2026-12-16 23:42:40,126 INFO epoch 6 validation WER by signer {"10": 0.328179, "3": 0.099127} | verified-only 0.177932
+[a2_fold2] 2026-12-16 23:43:50,866 INFO epoch 7 (scratch 7): train loss 0.4991 | val loss 0.5852115804818527 | val WER 0.169663 | sentence acc None | lr 3.00e-04 | 71 s
+[a2_fold2] 2026-12-16 23:43:50,867 INFO epoch 7 validation WER by signer {"10": 0.282567, "3": 0.067714} | verified-only 0.133393
+[a2_fold2] 2026-12-16 23:45:00,620 INFO epoch 8 (scratch 8): train loss 0.4344 | val loss 0.46977873935548253 | val WER 0.138298 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:45:00,621 INFO epoch 8 validation WER by signer {"10": 0.231542, "3": 0.054101} | verified-only 0.106983
+[a2_fold2] 2026-12-16 23:46:10,305 INFO epoch 9 (scratch 9): train loss 0.3942 | val loss 0.5603184611220627 | val WER 0.160308 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:46:10,305 INFO epoch 9 validation WER by signer {"10": 0.287592, "3": 0.045375} | verified-only 0.12444
+[a2_fold2] 2026-12-16 23:47:19,287 INFO epoch 10 (scratch 10): train loss 0.3617 | val loss 0.5316421731339444 | val WER 0.136647 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-16 23:47:19,287 INFO epoch 10 validation WER by signer {"10": 0.243525, "3": 0.04014} | verified-only 0.098254
+[a2_fold2] 2026-12-16 23:48:28,806 INFO epoch 11 (scratch 11): train loss 0.3332 | val loss 0.5042437351910414 | val WER 0.133712 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-16 23:48:28,807 INFO epoch 11 validation WER by signer {"10": 0.255122, "3": 0.024084} | verified-only 0.087511
+[a2_fold2] 2026-12-16 23:49:37,133 INFO epoch 12 (scratch 12): train loss 0.3255 | val loss 0.7194268744779547 | val WER 0.167828 | sentence acc None | lr 3.00e-04 | 68 s
+[a2_fold2] 2026-12-16 23:49:37,133 INFO epoch 12 validation WER by signer {"10": 0.306533, "3": 0.042583} | verified-only 0.121979
+[a2_fold2] 2026-12-16 23:50:46,955 INFO epoch 13 (scratch 13): train loss 0.3176 | val loss 0.3760580364339999 | val WER 0.104732 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:50:46,955 INFO epoch 13 validation WER by signer {"10": 0.191728, "3": 0.026178} | verified-only 0.071397
+[a2_fold2] 2026-12-16 23:51:56,850 INFO epoch 14 (scratch 14): train loss 0.2807 | val loss 0.5043741946924577 | val WER 0.12931 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:51:56,850 INFO epoch 14 validation WER by signer {"10": 0.240433, "3": 0.02897} | verified-only 0.08684
+[a2_fold2] 2026-12-16 23:53:06,801 INFO epoch 15 (scratch 15): train loss 0.2865 | val loss 0.48893346545179334 | val WER 0.11482 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:53:06,801 INFO epoch 15 validation WER by signer {"10": 0.205257, "3": 0.033159} | verified-only 0.071397
+[a2_fold2] 2026-12-16 23:54:16,180 INFO epoch 16 (scratch 16): train loss 0.2834 | val loss 0.6523895356089844 | val WER 0.147469 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-16 23:54:16,180 INFO epoch 16 validation WER by signer {"10": 0.275222, "3": 0.032112} | verified-only 0.100045
+[a2_fold2] 2026-12-16 23:55:25,393 INFO epoch 17 (scratch 17): train loss 0.2681 | val loss 0.39352343618254393 | val WER 0.099413 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-16 23:55:25,394 INFO epoch 17 validation WER by signer {"10": 0.182064, "3": 0.024782} | verified-only 0.06513
+[a2_fold2] 2026-12-16 23:56:35,387 INFO epoch 18 (scratch 18): train loss 0.2432 | val loss 0.35766868926255047 | val WER 0.091343 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:56:35,387 INFO epoch 18 validation WER by signer {"10": 0.178199, "3": 0.012914} | verified-only 0.057073
+[a2_fold2] 2026-12-16 23:57:45,221 INFO epoch 19 (scratch 19): train loss 0.2461 | val loss 0.452169605786294 | val WER 0.104732 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-16 23:57:45,221 INFO epoch 19 validation WER by signer {"10": 0.202938, "3": 0.016056} | verified-only 0.06222
+[a2_fold2] 2026-12-16 23:58:55,998 INFO epoch 20 (scratch 20): train loss 0.2337 | val loss 0.4437241164917967 | val WER 0.103815 | sentence acc None | lr 3.00e-04 | 71 s
+[a2_fold2] 2026-12-16 23:58:55,998 INFO epoch 20 validation WER by signer {"10": 0.204871, "3": 0.012565} | verified-only 0.056401
+[a2_fold2] 2026-12-17 00:00:06,225 INFO epoch 21 (scratch 21): train loss 0.2337 | val loss 0.3196940450684599 | val WER 0.082722 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-17 00:00:06,225 INFO epoch 21 validation WER by signer {"10": 0.145729, "3": 0.025829} | verified-only 0.054834
+[a2_fold2] 2026-12-17 00:01:16,303 INFO epoch 22 (scratch 22): train loss 0.2318 | val loss 0.3985775669838871 | val WER 0.097395 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-17 00:01:16,303 INFO epoch 22 validation WER by signer {"10": 0.180905, "3": 0.02199} | verified-only 0.061549
+[a2_fold2] 2026-12-17 00:02:26,286 INFO epoch 23 (scratch 23): train loss 0.2295 | val loss 0.3313589795660173 | val WER 0.08584 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-17 00:02:26,286 INFO epoch 23 validation WER by signer {"10": 0.165056, "3": 0.014311} | verified-only 0.053715
+[a2_fold2] 2026-12-17 00:03:35,781 INFO epoch 24 (scratch 24): train loss 0.2129 | val loss 0.6170898522950906 | val WER 0.131145 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-17 00:03:35,781 INFO epoch 24 validation WER by signer {"10": 0.250097, "3": 0.023735} | verified-only 0.090197
+[a2_fold2] 2026-12-17 00:04:45,392 INFO epoch 25 (scratch 25): train loss 0.2025 | val loss 0.3237801564151317 | val WER 0.078503 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-17 00:04:45,392 INFO epoch 25 validation WER by signer {"10": 0.154619, "3": 0.009773} | verified-only 0.043868
+[a2_fold2] 2026-12-17 00:05:55,733 INFO epoch 26 (scratch 26): train loss 0.2093 | val loss 0.6517427826415648 | val WER 0.134446 | sentence acc None | lr 3.00e-04 | 70 s
+[a2_fold2] 2026-12-17 00:05:55,733 INFO epoch 26 validation WER by signer {"10": 0.269424, "3": 0.012565} | verified-only 0.089749
+[a2_fold2] 2026-12-17 00:07:06,948 INFO epoch 27 (scratch 27): train loss 0.2157 | val loss 0.47328856098122213 | val WER 0.113169 | sentence acc None | lr 3.00e-04 | 71 s
+[a2_fold2] 2026-12-17 00:07:06,948 INFO epoch 27 validation WER by signer {"10": 0.215307, "3": 0.020942} | verified-only 0.076097
+[a2_fold2] 2026-12-17 00:08:15,609 INFO epoch 28 (scratch 28): train loss 0.2220 | val loss 0.3732261098674045 | val WER 0.089325 | sentence acc None | lr 3.00e-04 | 69 s
+[a2_fold2] 2026-12-17 00:08:15,610 INFO epoch 28 validation WER by signer {"10": 0.176652, "3": 0.010471} | verified-only 0.054834
+[a2_fold2] 2026-12-17 00:09:23,260 INFO epoch 29 (scratch 29): train loss 0.2051 | val loss 0.3896866253203545 | val WER 0.086023 | sentence acc None | lr 3.00e-04 | 68 s
+[a2_fold2] 2026-12-17 00:09:23,260 INFO epoch 29 validation WER by signer {"10": 0.174333, "3": 0.006283} | verified-only 0.051477
+[a2_fold2] 2026-12-17 00:10:31,359 INFO epoch 30 (scratch 30): train loss 0.2212 | val loss 0.3341205650487239 | val WER 0.082172 | sentence acc None | lr 3.00e-04 | 68 s
+[a2_fold2] 2026-12-17 00:10:31,360 INFO epoch 30 validation WER by signer {"10": 0.166989, "3": 0.005585} | verified-only 0.050134
+[a2_fold2] 2026-12-17 00:11:38,966 INFO epoch 31 (scratch 31): train loss 0.1827 | val loss 0.4150777850616009 | val WER 0.09978 | sentence acc None | lr 1.50e-04 | 67 s
+[a2_fold2] 2026-12-17 00:11:38,967 INFO epoch 31 validation WER by signer {"10": 0.203324, "3": 0.006283} | verified-only 0.06513
+[a2_fold2] 2026-12-17 00:12:46,459 INFO epoch 32 (scratch 32): train loss 0.1616 | val loss 0.4433083270098135 | val WER 0.097946 | sentence acc None | lr 1.50e-04 | 67 s
+[a2_fold2] 2026-12-17 00:12:46,459 INFO epoch 32 validation WER by signer {"10": 0.202165, "3": 0.003839} | verified-only 0.064458
+[a2_fold2] 2026-12-17 00:13:52,967 INFO epoch 33 (scratch 33): train loss 0.1672 | val loss 0.3327170556883677 | val WER 0.080704 | sentence acc None | lr 1.50e-04 | 66 s
+[a2_fold2] 2026-12-17 00:13:52,970 INFO epoch 33 validation WER by signer {"10": 0.155392, "3": 0.013264} | verified-only 0.04991
+[a2_fold2] 2026-12-17 00:14:59,446 INFO epoch 34 (scratch 34): train loss 0.1495 | val loss 0.38637652974864223 | val WER 0.089875 | sentence acc None | lr 1.50e-04 | 66 s
+[a2_fold2] 2026-12-17 00:14:59,448 INFO epoch 34 validation WER by signer {"10": 0.176652, "3": 0.011518} | verified-only 0.057296
+[a2_fold2] 2026-12-17 00:16:06,915 INFO epoch 35 (scratch 35): train loss 0.1548 | val loss 0.39754968046232686 | val WER 0.090609 | sentence acc None | lr 1.50e-04 | 67 s
+[a2_fold2] 2026-12-17 00:16:06,916 INFO epoch 35 validation WER by signer {"10": 0.179745, "3": 0.010122} | verified-only 0.060206
+[a2_fold2] 2026-12-17 00:17:13,639 INFO epoch 36 (scratch 36): train loss 0.1215 | val loss 0.3276752361428174 | val WER 0.074652 | sentence acc None | lr 7.50e-05 | 67 s
+[a2_fold2] 2026-12-17 00:17:13,641 INFO epoch 36 validation WER by signer {"10": 0.148048, "3": 0.008377} | verified-only 0.047225
+[a2_fold2] 2026-12-17 00:18:20,594 INFO epoch 37 (scratch 37): train loss 0.1253 | val loss 0.29542671862452574 | val WER 0.069883 | sentence acc None | lr 7.50e-05 | 67 s
+[a2_fold2] 2026-12-17 00:18:20,595 INFO epoch 37 validation WER by signer {"10": 0.14225, "3": 0.004538} | verified-only 0.043196
+[a2_fold2] 2026-12-17 00:19:35,573 INFO epoch 38 (scratch 38): train loss 0.1230 | val loss 0.3530988774762371 | val WER 0.083822 | sentence acc None | lr 7.50e-05 | 75 s
+[a2_fold2] 2026-12-17 00:19:35,573 INFO epoch 38 validation WER by signer {"10": 0.171627, "3": 0.004538} | verified-only 0.052372
+[a2_fold2] 2026-12-17 00:20:49,365 INFO epoch 39 (scratch 39): train loss 0.1384 | val loss 0.29073779692304674 | val WER 0.067498 | sentence acc None | lr 7.50e-05 | 74 s
+[a2_fold2] 2026-12-17 00:20:49,365 INFO epoch 39 validation WER by signer {"10": 0.138384, "3": 0.00349} | verified-only 0.039391
+[a2_fold2] 2026-12-17 00:22:02,239 INFO epoch 40 (scratch 40): train loss 0.1308 | val loss 0.3510844090374483 | val WER 0.077586 | sentence acc None | lr 7.50e-05 | 73 s
+[a2_fold2] 2026-12-17 00:22:02,239 INFO epoch 40 validation WER by signer {"10": 0.152687, "3": 0.009773} | verified-only 0.044539
+[a2_fold2] 2026-12-17 00:23:15,642 INFO epoch 41 (scratch 41): train loss 0.1366 | val loss 0.3397150579688845 | val WER 0.0719 | sentence acc None | lr 7.50e-05 | 73 s
+[a2_fold2] 2026-12-17 00:23:15,642 INFO epoch 41 validation WER by signer {"10": 0.145342, "3": 0.005585} | verified-only 0.042301
+[a2_fold2] 2026-12-17 00:24:27,963 INFO epoch 42 (scratch 42): train loss 0.1227 | val loss 0.3213725628775674 | val WER 0.073368 | sentence acc None | lr 7.50e-05 | 72 s
+[a2_fold2] 2026-12-17 00:24:27,963 INFO epoch 42 validation WER by signer {"10": 0.146502, "3": 0.00733} | verified-only 0.042972
+[a2_fold2] 2026-12-17 00:25:38,067 INFO epoch 43 (scratch 43): train loss 0.1170 | val loss 0.3274207416874464 | val WER 0.072634 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:25:38,067 INFO epoch 43 validation WER by signer {"10": 0.144956, "3": 0.00733} | verified-only 0.040958
+[a2_fold2] 2026-12-17 00:26:47,121 INFO epoch 44 (scratch 44): train loss 0.1203 | val loss 0.2860454003979757 | val WER 0.067131 | sentence acc None | lr 7.50e-05 | 69 s
+[a2_fold2] 2026-12-17 00:26:47,121 INFO epoch 44 validation WER by signer {"10": 0.135678, "3": 0.005236} | verified-only 0.04051
+[a2_fold2] 2026-12-17 00:27:57,023 INFO epoch 45 (scratch 45): train loss 0.1219 | val loss 0.32570098060496416 | val WER 0.070433 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:27:57,023 INFO epoch 45 validation WER by signer {"10": 0.141863, "3": 0.005934} | verified-only 0.042972
+[a2_fold2] 2026-12-17 00:29:06,947 INFO epoch 46 (scratch 46): train loss 0.1169 | val loss 0.34311337867726993 | val WER 0.071717 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:29:06,947 INFO epoch 46 validation WER by signer {"10": 0.143409, "3": 0.006981} | verified-only 0.044091
+[a2_fold2] 2026-12-17 00:30:16,933 INFO epoch 47 (scratch 47): train loss 0.1064 | val loss 0.3254564706329531 | val WER 0.070983 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:30:16,933 INFO epoch 47 validation WER by signer {"10": 0.145342, "3": 0.003839} | verified-only 0.041629
+[a2_fold2] 2026-12-17 00:31:27,448 INFO epoch 48 (scratch 48): train loss 0.1118 | val loss 0.3184828088925478 | val WER 0.068782 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:31:27,448 INFO epoch 48 validation WER by signer {"10": 0.133746, "3": 0.010122} | verified-only 0.041406
+[a2_fold2] 2026-12-17 00:32:37,187 INFO epoch 49 (scratch 49): train loss 0.1071 | val loss 0.2683087671082879 | val WER 0.059061 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:32:37,187 INFO epoch 49 validation WER by signer {"10": 0.115191, "3": 0.008377} | verified-only 0.032453
+[a2_fold2] 2026-12-17 00:33:48,224 INFO epoch 50 (scratch 50): train loss 0.1193 | val loss 0.32642113809662 | val WER 0.075935 | sentence acc None | lr 7.50e-05 | 71 s
+[a2_fold2] 2026-12-17 00:33:48,224 INFO epoch 50 validation WER by signer {"10": 0.149981, "3": 0.009075} | verified-only 0.041629
+[a2_fold2] 2026-12-17 00:34:59,593 INFO epoch 51 (scratch 51): train loss 0.1108 | val loss 0.28902084329838595 | val WER 0.067131 | sentence acc None | lr 7.50e-05 | 71 s
+[a2_fold2] 2026-12-17 00:34:59,593 INFO epoch 51 validation WER by signer {"10": 0.136838, "3": 0.004188} | verified-only 0.033796
+[a2_fold2] 2026-12-17 00:36:09,356 INFO epoch 52 (scratch 52): train loss 0.1035 | val loss 0.2589080129189631 | val WER 0.062179 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:36:09,356 INFO epoch 52 validation WER by signer {"10": 0.125242, "3": 0.005236} | verified-only 0.03402
+[a2_fold2] 2026-12-17 00:37:19,613 INFO epoch 53 (scratch 53): train loss 0.1061 | val loss 0.248711903225136 | val WER 0.056493 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:37:19,613 INFO epoch 53 validation WER by signer {"10": 0.113645, "3": 0.004887} | verified-only 0.02932
+[a2_fold2] 2026-12-17 00:38:29,871 INFO epoch 54 (scratch 54): train loss 0.1076 | val loss 0.2563489222851689 | val WER 0.059244 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:38:29,871 INFO epoch 54 validation WER by signer {"10": 0.11983, "3": 0.004538} | verified-only 0.031334
+[a2_fold2] 2026-12-17 00:39:40,055 INFO epoch 55 (scratch 55): train loss 0.1077 | val loss 0.26039784698771823 | val WER 0.061996 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:39:40,056 INFO epoch 55 validation WER by signer {"10": 0.126788, "3": 0.00349} | verified-only 0.032901
+[a2_fold2] 2026-12-17 00:40:50,541 INFO epoch 56 (scratch 56): train loss 0.0997 | val loss 0.32461551046304565 | val WER 0.070983 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:40:50,541 INFO epoch 56 validation WER by signer {"10": 0.146502, "3": 0.002792} | verified-only 0.03581
+[a2_fold2] 2026-12-17 00:42:00,440 INFO epoch 57 (scratch 57): train loss 0.0976 | val loss 0.35840585040530204 | val WER 0.078136 | sentence acc None | lr 7.50e-05 | 70 s
+[a2_fold2] 2026-12-17 00:42:00,440 INFO epoch 57 validation WER by signer {"10": 0.160031, "3": 0.004188} | verified-only 0.04521
+[a2_fold2] 2026-12-17 00:43:11,545 INFO epoch 58 (scratch 58): train loss 0.0991 | val loss 0.28632580891840853 | val WER 0.064563 | sentence acc None | lr 7.50e-05 | 71 s
+[a2_fold2] 2026-12-17 00:43:11,546 INFO epoch 58 validation WER by signer {"10": 0.13104, "3": 0.004538} | verified-only 0.038272
+[a2_fold2] 2026-12-17 00:44:23,097 INFO epoch 59 (scratch 59): train loss 0.1057 | val loss 0.34004909194580757 | val WER 0.074652 | sentence acc None | lr 3.75e-05 | 71 s
+[a2_fold2] 2026-12-17 00:44:23,098 INFO epoch 59 validation WER by signer {"10": 0.15346, "3": 0.00349} | verified-only 0.044315
+[a2_fold2] 2026-12-17 00:45:33,765 INFO epoch 60 (scratch 60): train loss 0.1000 | val loss 0.2862070492581412 | val WER 0.063463 | sentence acc None | lr 3.75e-05 | 71 s
+[a2_fold2] 2026-12-17 00:45:33,765 INFO epoch 60 validation WER by signer {"10": 0.128721, "3": 0.004538} | verified-only 0.037153
+[a2_fold2] 2026-12-17 00:46:43,859 INFO epoch 61 (scratch 61): train loss 0.1049 | val loss 0.3060911980656437 | val WER 0.067131 | sentence acc None | lr 3.75e-05 | 70 s
+[a2_fold2] 2026-12-17 00:46:43,859 INFO epoch 61 validation WER by signer {"10": 0.135678, "3": 0.005236} | verified-only 0.040734
+[a2_fold2] 2026-12-17 00:47:53,725 INFO epoch 62 (scratch 62): train loss 0.0902 | val loss 0.2988646430527286 | val WER 0.066948 | sentence acc None | lr 3.75e-05 | 70 s
+[a2_fold2] 2026-12-17 00:47:53,725 INFO epoch 62 validation WER by signer {"10": 0.136451, "3": 0.004188} | verified-only 0.042077
+[a2_fold2] 2026-12-17 00:49:02,469 INFO epoch 63 (scratch 63): train loss 0.0911 | val loss 0.310117918981176 | val WER 0.068232 | sentence acc None | lr 3.75e-05 | 69 s
+[a2_fold2] 2026-12-17 00:49:02,469 INFO epoch 63 validation WER by signer {"10": 0.138771, "3": 0.004538} | verified-only 0.04342
+[a2_fold2] 2026-12-17 00:50:11,383 INFO epoch 64 (scratch 64): train loss 0.0852 | val loss 0.3066438642386443 | val WER 0.068232 | sentence acc None | lr 1.87e-05 | 69 s
+[a2_fold2] 2026-12-17 00:50:11,383 INFO epoch 64 validation WER by signer {"10": 0.138771, "3": 0.004538} | verified-only 0.042972
+[a2_fold2] 2026-12-17 00:51:21,615 INFO epoch 65 (scratch 65): train loss 0.0934 | val loss 0.34288953834008645 | val WER 0.074101 | sentence acc None | lr 1.87e-05 | 70 s
+[a2_fold2] 2026-12-17 00:51:21,615 INFO epoch 65 validation WER by signer {"10": 0.15114, "3": 0.004538} | verified-only 0.046329
+[a2_fold2] 2026-12-17 00:52:32,787 INFO epoch 66 (scratch 66): train loss 0.0816 | val loss 0.32708004106795635 | val WER 0.071717 | sentence acc None | lr 1.87e-05 | 71 s
+[a2_fold2] 2026-12-17 00:52:32,787 INFO epoch 66 validation WER by signer {"10": 0.146502, "3": 0.004188} | verified-only 0.043868
+[a2_fold2] 2026-12-17 00:53:43,074 INFO epoch 67 (scratch 67): train loss 0.0937 | val loss 0.31281189111186397 | val WER 0.066764 | sentence acc None | lr 1.87e-05 | 70 s
+[a2_fold2] 2026-12-17 00:53:43,075 INFO epoch 67 validation WER by signer {"10": 0.135292, "3": 0.004887} | verified-only 0.042077
+[a2_fold2] 2026-12-17 00:54:52,274 INFO epoch 68 (scratch 68): train loss 0.0875 | val loss 0.33075112669493806 | val WER 0.072267 | sentence acc None | lr 1.87e-05 | 69 s
+[a2_fold2] 2026-12-17 00:54:52,276 INFO epoch 68 validation WER by signer {"10": 0.147661, "3": 0.004188} | verified-only 0.044987
+[a2_fold2] 2026-12-17 00:56:01,345 INFO epoch 69 (scratch 69): train loss 0.0962 | val loss 0.3079982756161073 | val WER 0.069883 | sentence acc None | lr 9.37e-06 | 69 s
+[a2_fold2] 2026-12-17 00:56:01,345 INFO epoch 69 validation WER by signer {"10": 0.141477, "3": 0.005236} | verified-only 0.046329
+[a2_fold2] 2026-12-17 00:57:10,711 INFO epoch 70 (scratch 70): train loss 0.0895 | val loss 0.30253350078767016 | val WER 0.065847 | sentence acc None | lr 9.37e-06 | 69 s
+[a2_fold2] 2026-12-17 00:57:10,711 INFO epoch 70 validation WER by signer {"10": 0.133746, "3": 0.004538} | verified-only 0.042748
+[a2_fold2] 2026-12-17 00:58:19,204 INFO epoch 71 (scratch 71): train loss 0.0868 | val loss 0.3236120804746987 | val WER 0.070433 | sentence acc None | lr 9.37e-06 | 68 s
+[a2_fold2] 2026-12-17 00:58:19,205 INFO epoch 71 validation WER by signer {"10": 0.143409, "3": 0.004538} | verified-only 0.046329
+[a2_fold2] 2026-12-17 00:59:28,447 INFO epoch 72 (scratch 72): train loss 0.0765 | val loss 0.3054545960314558 | val WER 0.066948 | sentence acc None | lr 9.37e-06 | 69 s
+[a2_fold2] 2026-12-17 00:59:28,447 INFO epoch 72 validation WER by signer {"10": 0.136065, "3": 0.004538} | verified-only 0.042748
+[a2_fold2] 2026-12-17 01:00:37,562 INFO epoch 73 (scratch 73): train loss 0.0864 | val loss 0.2975660289428609 | val WER 0.064747 | sentence acc None | lr 9.37e-06 | 69 s
+[a2_fold2] 2026-12-17 01:00:37,562 INFO epoch 73 validation WER by signer {"10": 0.131813, "3": 0.004188} | verified-only 0.040958
+[a2_fold2] 2026-12-17 01:01:45,992 INFO epoch 74 (scratch 74): train loss 0.0908 | val loss 0.3022491124255657 | val WER 0.066031 | sentence acc None | lr 4.69e-06 | 68 s
+[a2_fold2] 2026-12-17 01:01:45,992 INFO epoch 74 validation WER by signer {"10": 0.134519, "3": 0.004188} | verified-only 0.041629
+[a2_fold2] 2026-12-17 01:02:54,930 INFO epoch 75 (scratch 75): train loss 0.0934 | val loss 0.3035811425911628 | val WER 0.066398 | sentence acc None | lr 4.69e-06 | 69 s
+[a2_fold2] 2026-12-17 01:02:54,930 INFO epoch 75 validation WER by signer {"10": 0.135292, "3": 0.004188} | verified-only 0.041629
+[a2_fold2] 2026-12-17 01:04:02,835 INFO epoch 76 (scratch 76): train loss 0.0845 | val loss 0.3120749378671312 | val WER 0.067131 | sentence acc None | lr 4.69e-06 | 68 s
+[a2_fold2] 2026-12-17 01:04:02,835 INFO epoch 76 validation WER by signer {"10": 0.136065, "3": 0.004887} | verified-only 0.042525
+[a2_fold2] 2026-12-17 01:05:09,586 INFO epoch 77 (scratch 77): train loss 0.0905 | val loss 0.3092097480414617 | val WER 0.066398 | sentence acc None | lr 4.69e-06 | 67 s
+[a2_fold2] 2026-12-17 01:05:09,586 INFO epoch 77 validation WER by signer {"10": 0.134519, "3": 0.004887} | verified-only 0.041629
+[a2_fold2] 2026-12-17 01:06:18,164 INFO epoch 78 (scratch 78): train loss 0.0930 | val loss 0.3054419933774668 | val WER 0.066031 | sentence acc None | lr 4.69e-06 | 69 s
+[a2_fold2] 2026-12-17 01:06:18,164 INFO epoch 78 validation WER by signer {"10": 0.134132, "3": 0.004538} | verified-only 0.041629
+[a2_fold2] 2026-12-17 01:07:25,483 INFO epoch 79 (scratch 79): train loss 0.0837 | val loss 0.304535985316643 | val WER 0.06493 | sentence acc None | lr 2.34e-06 | 67 s
+[a2_fold2] 2026-12-17 01:07:25,483 INFO epoch 79 validation WER by signer {"10": 0.131813, "3": 0.004538} | verified-only 0.040734
+[a2_fold2] 2026-12-17 01:08:33,532 INFO epoch 80 (scratch 80): train loss 0.0989 | val loss 0.3023504212798803 | val WER 0.065114 | sentence acc None | lr 2.34e-06 | 68 s
+[a2_fold2] 2026-12-17 01:08:33,532 INFO epoch 80 validation WER by signer {"10": 0.132199, "3": 0.004538} | verified-only 0.041406
+[a2_fold2] 2026-12-17 01:09:41,010 INFO epoch 81 (scratch 81): train loss 0.1019 | val loss 0.3031991276116341 | val WER 0.066031 | sentence acc None | lr 2.34e-06 | 67 s
+[a2_fold2] 2026-12-17 01:09:41,010 INFO epoch 81 validation WER by signer {"10": 0.134132, "3": 0.004538} | verified-only 0.041853
+[a2_fold2] 2026-12-17 01:10:48,725 INFO epoch 82 (scratch 82): train loss 0.0923 | val loss 0.3032353196976841 | val WER 0.06493 | sentence acc None | lr 2.34e-06 | 68 s
+[a2_fold2] 2026-12-17 01:10:48,726 INFO epoch 82 validation WER by signer {"10": 0.131813, "3": 0.004538} | verified-only 0.040734
+[a2_fold2] 2026-12-17 01:11:56,912 INFO epoch 83 (scratch 83): train loss 0.0914 | val loss 0.30397163306560043 | val WER 0.066214 | sentence acc None | lr 2.34e-06 | 68 s
+[a2_fold2] 2026-12-17 01:11:56,912 INFO epoch 83 validation WER by signer {"10": 0.134519, "3": 0.004538} | verified-only 0.042077
+[a2_fold2] 2026-12-17 01:11:56,967 INFO early stopping in phase scratch after 30 epochs without validation-WER improvement
+[a2_fold2] TRAINING {"status": "completed", "epochs_run": 83, "global_step": 28786, "best_epoch": 53, "best_validation_wer": 0.056493, "best_validation_ctc_loss": 0.248711903225136, "training_seconds": 5814.7, "mixed_precision": "torch.float16", "best_checkpoint": "/content/raabta_full/working/raabta_mvs/PSL_V3_A2_FOLD2/checkpoints/best.pt", "last_checkpoint": "/content/raabta_full/working/raabta_mvs/PSL_V3_A2_FOLD2/checkpoints/last.pt"}
+[a2_fold2] 2026-12-17 01:13:11,936 INFO bank matcher: 508 templates from 5543 training clips
+[a2_fold2] 2026-12-17 01:18:14,693 INFO fold 2: validation WER 0.056493 (verified 0.02932) | test WER 0.04086 (verified 0.025769)
+[a2_fold2] a2_fold2 validation signers [3, 10]: WER greedy 0.056493 beam 0.054842 | verified greedy 0.02932 beam 0.027753 | per signer {'10': 0.113645, '3': 0.004887} | bank sentence 0.026963 | bank + matcher 0.02586206896551724
+[a2_fold2] a2_fold2 test signers [4, 11]: WER greedy 0.04086 beam 0.040473 | verified greedy 0.025769 beam 0.025336 | per signer {'11': 0.048025, '4': 0.033695} | bank sentence 0.025174 | bank + matcher 0.0261425251742835
+[a2_fold2] RESULT {"run": "a2_fold2", "experiment": "PSL_V3_A2_FOLD2", "fold": 2, "status": "completed", "best_epoch": 53, "epochs_run": 83, "validation_wer": 0.056493, "test_wer": 0.04086, "wall_seconds": 6352.1}
+
+run        | status | best epoch / run | val WER | test WER | val per signer | test per signer | wall min
+a2_fold2   | completed | 53 / 83 | 0.056493 | 0.04086 | {'10': 0.113645, '3': 0.004887} | {'11': 0.048025, '4': 0.033695} | 106.0
+[ 6437.8 s] session script exit 0
+OUTPUT_CHECK {"run": "a2:2", "missing": [], "resolved_seed": 20261216, "seed_ok": true}
+[ 6450.1 s] outputs uploaded to the private Kaggle dataset justletmehaveaname/raabta-v3-handshape-seed2-a2-fold-2-colab
+FULL_FOLD_RESULT {"experiment_name": "PSL_V3_A2_FOLD2", "training_status": "completed", "best_epoch": 53, "epochs_run": 83, "wall_seconds": 6352.1, "repository_commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515", "validation": {"wer_greedy": 0.056493, "wer_greedy_mean_over_signers": 0.059266, "per_signer_wer_greedy": {"10": 0.113645, "3": 0.004887}, "verified_wer_greedy": 0.02932, "per_signer_verified_wer_greedy": {"10": 0.072988, "3": 0.004887}, "bank_sentence": {"wer": 0.026963, "per_signer_wer": {"10": 0.055276, "3": 0.001396}, "wer_mean_over_signers": 0.028336, "clips": 1363}}, "test": {"wer_greedy": 0.04086, "wer_greedy_mean_over_signers": 0.04086, "per_signer_wer_greedy": {"11": 0.048025, "4": 0.033695}, "verified_wer_greedy": 0.025769, "per_signer_verified_wer_greedy": {"11": 0.015717, "4": 0.033695}, "bank_sentence": {"wer": 0.025174, "per_signer_wer": {"11": 0.03873, "4": 0.011619}, "wer_mean_over_signers": 0.025175, "clips": 1307}}, "run": "a2:2", "seed": 20261216, "smoke": false, "exit_status": 0, "account": "second", "gpu": "Tesla T4", "total_seconds": 6450.1}
+[colab] Stopping session 'run-86f051'...
+[colab] Session terminated.

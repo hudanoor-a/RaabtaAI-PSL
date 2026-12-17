@@ -1,0 +1,266 @@
+{
+ "fold_index": 2,
+ "split_hash": "576190dd1f239dac5ce589effb5dc6753b16162be84ea59e487038c5bbe9a0a3",
+ "signers": {
+  "train": [
+   1,
+   2,
+   5,
+   6,
+   7,
+   8,
+   9,
+   12
+  ],
+  "validation": [
+   3,
+   10
+  ],
+  "test": [
+   4,
+   11
+  ]
+ },
+ "best_epoch": 53,
+ "training_status": "completed",
+ "epochs_run": 83,
+ "checkpoint_identity": "5e08092b4354230b",
+ "smoke_check_clip_limit": null,
+ "test_time_speeds": [
+  1.0
+ ],
+ "test_time_combination": "average",
+ "sentence_bank_sentences": 65,
+ "validation": {
+  "clips": 1363,
+  "failed_inputs": 7,
+  "wer_greedy": 0.056493,
+  "wer_beam": 0.054842,
+  "verified_clips": 1104,
+  "verified_wer_greedy": 0.02932,
+  "verified_wer_beam": 0.027753,
+  "per_signer_wer_greedy": {
+   "10": 0.113645,
+   "3": 0.004887
+  },
+  "per_signer_wer_beam": {
+   "10": 0.110939,
+   "3": 0.004188
+  },
+  "per_signer_verified_wer_greedy": {
+   "10": 0.072988,
+   "3": 0.004887
+  },
+  "per_signer_verified_wer_beam": {
+   "10": 0.069869,
+   "3": 0.004188
+  },
+  "wer_greedy_mean_over_signers": 0.059266,
+  "verified_wer_greedy_mean_over_signers": 0.038937,
+  "bank_sentence": {
+   "wer": 0.026963,
+   "per_signer_wer": {
+    "10": 0.055276,
+    "3": 0.001396
+   },
+   "wer_mean_over_signers": 0.028336,
+   "clips": 1363
+  },
+  "bank_sentence_verified": {
+   "wer": 0.013205,
+   "per_signer_wer": {
+    "10": 0.034311,
+    "3": 0.001396
+   },
+   "wer_mean_over_signers": 0.017854,
+   "clips": 1104
+  },
+  "end_to_end_sentence_accuracy": 0.965517,
+  "top_3_sentence_accuracy": 0.980191,
+  "signer_bootstrap_wer_interval": {
+   "signers": 2,
+   "repetitions": 1000,
+   "lower_2_5": 0.004887,
+   "upper_97_5": 0.113645,
+   "unit": "signer-level bootstrap of corpus WER"
+  },
+  "bank_matcher": {
+   "bank_sentence_wer": 0.026962582538517976,
+   "bank_plus_matcher_wer": 0.02586206896551724,
+   "bank_sentence_wer_mean_over_signers": 0.028336271234005984,
+   "bank_plus_matcher_wer_mean_over_signers": 0.027176626858281205,
+   "answers_model_rule": {
+    "clips": 1356,
+    "accepted": 1186,
+    "accepted_correct": 1184,
+    "accepted_wrong": 2,
+    "rejected": 170,
+    "rejection_rate": 0.125369,
+    "accepted_answer_accuracy": 0.998314,
+    "correct_answers_shown_rate": 0.873156,
+    "answers_changed_by_matcher": 0
+   },
+   "answers_with_matcher": {
+    "clips": 1356,
+    "accepted": 1190,
+    "accepted_correct": 1187,
+    "accepted_wrong": 3,
+    "rejected": 166,
+    "rejection_rate": 0.122419,
+    "accepted_answer_accuracy": 0.997479,
+    "correct_answers_shown_rate": 0.875369,
+    "answers_changed_by_matcher": 6
+   },
+   "settings": {
+    "enabled": true,
+    "sampled_frames": 32,
+    "minimum_hand_frames": 8,
+    "maximum_model_margin": 1.0,
+    "candidates": 5,
+    "minimum_relative_distance_gap": 0.023965167548934758,
+    "maximum_hand_distance": 0.038257576525211334,
+    "rejection_calibrated": true
+   }
+  }
+ },
+ "test": {
+  "clips": 1307,
+  "failed_inputs": 0,
+  "wer_greedy": 0.04086,
+  "wer_beam": 0.040473,
+  "verified_clips": 1168,
+  "verified_wer_greedy": 0.025769,
+  "verified_wer_beam": 0.025336,
+  "per_signer_wer_greedy": {
+   "11": 0.048025,
+   "4": 0.033695
+  },
+  "per_signer_wer_beam": {
+   "11": 0.04725,
+   "4": 0.033695
+  },
+  "per_signer_verified_wer_greedy": {
+   "11": 0.015717,
+   "4": 0.033695
+  },
+  "per_signer_verified_wer_beam": {
+   "11": 0.014735,
+   "4": 0.033695
+  },
+  "wer_greedy_mean_over_signers": 0.04086,
+  "verified_wer_greedy_mean_over_signers": 0.024706,
+  "bank_sentence": {
+   "wer": 0.025174,
+   "per_signer_wer": {
+    "11": 0.03873,
+    "4": 0.011619
+   },
+   "wer_mean_over_signers": 0.025175,
+   "clips": 1307
+  },
+  "bank_sentence_verified": {
+   "wer": 0.009095,
+   "per_signer_wer": {
+    "11": 0.005894,
+    "4": 0.011619
+   },
+   "wer_mean_over_signers": 0.008757,
+   "clips": 1168
+  },
+  "end_to_end_sentence_accuracy": 0.880643,
+  "top_3_sentence_accuracy": 0.977812,
+  "signer_bootstrap_wer_interval": {
+   "signers": 2,
+   "repetitions": 1000,
+   "lower_2_5": 0.033695,
+   "upper_97_5": 0.048025,
+   "unit": "signer-level bootstrap of corpus WER"
+  },
+  "bank_matcher": {
+   "bank_sentence_wer": 0.02517428350116189,
+   "bank_plus_matcher_wer": 0.0261425251742835,
+   "bank_sentence_wer_mean_over_signers": 0.02517428350116189,
+   "bank_plus_matcher_wer_mean_over_signers": 0.0261425251742835,
+   "answers_model_rule": {
+    "clips": 1307,
+    "accepted": 1159,
+    "accepted_correct": 1151,
+    "accepted_wrong": 8,
+    "rejected": 148,
+    "rejection_rate": 0.113236,
+    "accepted_answer_accuracy": 0.993097,
+    "correct_answers_shown_rate": 0.880643,
+    "answers_changed_by_matcher": 0
+   },
+   "answers_with_matcher": {
+    "clips": 1307,
+    "accepted": 1163,
+    "accepted_correct": 1151,
+    "accepted_wrong": 12,
+    "rejected": 144,
+    "rejection_rate": 0.110176,
+    "accepted_answer_accuracy": 0.989682,
+    "correct_answers_shown_rate": 0.880643,
+    "answers_changed_by_matcher": 6
+   },
+   "settings": {
+    "enabled": true,
+    "sampled_frames": 32,
+    "minimum_hand_frames": 8,
+    "maximum_model_margin": 1.0,
+    "candidates": 5,
+    "minimum_relative_distance_gap": 0.023965167548934758,
+    "maximum_hand_distance": 0.038257576525211334,
+    "rejection_calibrated": true
+   }
+  }
+ },
+ "selection_bias": {
+  "available": true,
+  "best_epoch": 53,
+  "epochs_logged": 83,
+  "plateau_epochs": [
+   43,
+   63
+  ],
+  "validation_wer_at_best_epoch": 0.056493,
+  "validation_wer_plateau_mean": 0.067516,
+  "validation_wer_plateau_standard_deviation": 0.005603,
+  "validation_selection_bias": 0.011023
+ },
+ "note": "main numbers count every clip; verified_* drop the clips on the label exclusion list",
+ "experiment_name": "PSL_V3_A2_FOLD2",
+ "wall_seconds": 6352.1,
+ "training_summary": {
+  "status": "completed",
+  "epochs_run": 83,
+  "global_step": 28786,
+  "best_epoch": 53,
+  "best_validation_wer": 0.056493,
+  "best_validation_ctc_loss": 0.248711903225136,
+  "training_seconds": 5814.7,
+  "mixed_precision": "torch.float16",
+  "best_checkpoint": "/content/raabta_full/working/raabta_mvs/PSL_V3_A2_FOLD2/checkpoints/best.pt",
+  "last_checkpoint": "/content/raabta_full/working/raabta_mvs/PSL_V3_A2_FOLD2/checkpoints/last.pt"
+ },
+ "repository_commit": "4d1fddd90eed45feebd5b9662716d64e6c25f515",
+ "configuration_file": "/content/raabta_full/code/configs/v3_ablations/mvs_v3_a2_hand_shape.yaml",
+ "overrides": [
+  "experiment.seed=20261216",
+  "experiment.deterministic=false",
+  "data.batch_size=16",
+  "training.maximum_epochs=100",
+  "training.early_stopping_patience=30",
+  "training.monitor=validation_wer",
+  "training.validation_every_n_epochs=1",
+  "training.sealed_test_monitoring=false",
+  "training.sentence_accuracy_every_n_epochs=0",
+  "training.mixed_precision=auto",
+  "data.device_batches=false",
+  "data.preload_prepared_sequences=true",
+  "data.persistent_workers=true",
+  "decoding.bank_matcher.enabled=true",
+  "data.pose_path_remapping={\"/kaggle/input/datasets/hudanahmad/raabtaai-psl-poses-by-sentence\": \"/content/raabta_full/input/raabtaai-psl-poses-by-sentence\"}",
+  "data.num_workers=2"
+ ]
+}

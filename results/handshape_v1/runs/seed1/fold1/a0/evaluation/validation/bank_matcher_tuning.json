@@ -1,0 +1,40 @@
+{
+ "settings": {
+  "enabled": true,
+  "sampled_frames": 32,
+  "minimum_hand_frames": 8,
+  "maximum_model_margin": 16.0,
+  "candidates": 5,
+  "minimum_relative_distance_gap": 0.26740183458963446,
+  "maximum_hand_distance": 0.03615171695128083,
+  "rejection_calibrated": true
+ },
+ "bank_sentence_wer": 0.09008547008547009,
+ "bank_plus_matcher_wer": 0.06564102564102564,
+ "bank_sentence_wer_mean_over_signers": 0.08868293193616501,
+ "bank_plus_matcher_wer_mean_over_signers": 0.06558234405649296,
+ "clips_without_hand_signature": 0,
+ "failed_inputs": 0,
+ "answers_model_rule": {
+  "clips": 1474,
+  "accepted": 1142,
+  "accepted_correct": 1116,
+  "accepted_wrong": 26,
+  "rejected": 332,
+  "rejection_rate": 0.225237,
+  "accepted_answer_accuracy": 0.977233,
+  "correct_answers_shown_rate": 0.757123,
+  "answers_changed_by_matcher": 0
+ },
+ "answers_with_matcher": {
+  "clips": 1474,
+  "accepted": 1244,
+  "accepted_correct": 1218,
+  "accepted_wrong": 26,
+  "rejected": 230,
+  "rejection_rate": 0.156038,
+  "accepted_answer_accuracy": 0.9791,
+  "correct_answers_shown_rate": 0.826323,
+  "answers_changed_by_matcher": 144
+ }
+}
