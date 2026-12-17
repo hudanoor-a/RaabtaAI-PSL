@@ -14,6 +14,7 @@ rejection defaults) comes from the checkpoint. This is complete-clip, offline in
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -108,6 +109,19 @@ def extract_video_with_existing_pipeline(video: Path, work_folder: Path, pose_py
     return pose_files[0]
 
 
+def resolve_bank_matcher_templates(rejection_calibration_file: str | Path | None, bank_matcher_templates: str | Path | None = "auto"):
+    """The bank matcher templates to use: None (off), "auto" or a path. A rejection rule file that says
+    "use_with_bank_matcher": false (the stable no-match rule files from scripts/stable_rejection.py) turns the AUTO matcher
+    off, because those thresholds were chosen and tested without it. "none" or None is always off; an explicit path wins."""
+    if bank_matcher_templates is None or str(bank_matcher_templates) == "none":
+        return None
+    if bank_matcher_templates == "auto" and rejection_calibration_file:
+        values = json.loads(Path(rejection_calibration_file).read_text(encoding="utf-8"))
+        if values.get("use_with_bank_matcher") is False:
+            return None
+    return bank_matcher_templates
+
+
 def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, video: str | Path | None = None,
                   sentence_bank_path: str | Path | None = None, rejection_calibration_file: str | Path | None = None, device: str = "cpu",
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
@@ -116,7 +130,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                   *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto") -> dict:
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
     bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
-    and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off."""
+    and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off.
+    A stable no-match rule file ("use_with_bank_matcher": false) turns "auto" off (resolve_bank_matcher_templates)."""
     from raabta_mvs.annotation_loading import load_sentence_bank
     from raabta_mvs.sentence_matching import load_rejection_settings
     if (pose_file is None) == (video is None):
@@ -128,6 +143,7 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     bank = SentenceBank(bank_entries, bundle.vocabulary)
     rejection = dict(bundle.rejection, **load_rejection_settings(rejection_calibration_file)) if rejection_calibration_file \
         else dict(bundle.rejection, thresholds_calibrated=False)
+    bank_matcher_templates = resolve_bank_matcher_templates(rejection_calibration_file, bank_matcher_templates)
     templates_path = find_templates_next_to(Path(checkpoint)) if bank_matcher_templates == "auto" else bank_matcher_templates
     templates = HandShapeTemplates.load(templates_path) if templates_path else None
     timing = {}
