@@ -270,8 +270,15 @@ def read_pose_clip(record: PoseClipRecord, minimum_body_joint_visibility: float 
     if record.status != "available" or not record.landmark_path:
         raise PoseDataError(f"{record.clip_id}: not available ({record.failure_reason}).")
     raw = np.load(record.landmark_path, mmap_mode="r" if memory_map else None, allow_pickle=False)
+    return build_pose_clip(record, raw, minimum_body_joint_visibility, record.landmark_path)
+
+
+def build_pose_clip(record: PoseClipRecord, raw: np.ndarray, minimum_body_joint_visibility: float = 0.5,
+                    source_name: str | None = None) -> PoseClip:
+    """A PoseClip from one (T, 1662) array: validate its shape; zero and mask non-finite values (noted). The hand
+    source and the report come from the record's sidecar paths when it has them; otherwise the hand source is inferred."""
     if raw.ndim != 2 or raw.shape[1] != RAW_VALUES_PER_FRAME or raw.shape[0] == 0:
-        raise PoseDataError(f"{record.landmark_path}: shape {raw.shape} is not (T > 0, {RAW_VALUES_PER_FRAME}); "
+        raise PoseDataError(f"{source_name or record.clip_id}: shape {raw.shape} is not (T > 0, {RAW_VALUES_PER_FRAME}); "
                             "this file is not compatible with the 1,662-value schema.")
     landmarks = np.asarray(raw, dtype=np.float32)
     notes = []
@@ -307,3 +314,45 @@ def read_pose_file(path: str | Path, frames_per_second: float | None = None, fra
         frame_width_in_pixels=report.get("frame_width_in_pixels", frame_size[0] if frame_size else None),
         frame_height_in_pixels=report.get("frame_height_in_pixels", frame_size[1] if frame_size else None))
     return read_pose_clip(record, minimum_body_joint_visibility, memory_map=False)
+
+
+def mirror_pose_clip(clip: PoseClip, minimum_body_joint_visibility: float = 0.5) -> PoseClip:
+    """The clip flipped left to right, as if filmed in a mirror (manual "mirror input" switch: a left-handed signer, or a
+    front camera that gives a mirror image). In the raw 1,662-value rows: every joint takes its mirror partner's values
+    (left and right hand blocks swapped, body pairs and the compact face pairs swapped, landmark_schema.mirror_raw_joint_index),
+    and x becomes 1 - x for detected joints (x is a fraction of the frame width). Missing joints stay all zero. The hand
+    source columns are swapped and the masks recomputed. After normalisation around the shoulder midpoint this equals
+    the mirror augmentation of helm/robust-fixes (x -> -x, partners swapped)."""
+    from raabta_mvs.landmark_schema import COMPONENTS, mirror_raw_joint_index
+    frames = clip.landmarks.shape[0]
+    joints = []
+    for component in COMPONENTS:                       # storage order; per joint, padded to 4 values
+        block = clip.landmarks[:, component.first_value:component.first_value + component.value_count]
+        block = block.reshape(frames, component.landmark_count, component.values_per_landmark)
+        joints.append(np.pad(block, ((0, 0), (0, 0), (0, 4 - component.values_per_landmark))))
+    values = np.concatenate(joints, axis=1)[:, mirror_raw_joint_index()]          # (T, 543, 4)
+    detected = np.any(values != 0, axis=2)
+    values[..., 0] = np.where(detected, 1.0 - values[..., 0], 0.0)
+    mirrored = np.empty_like(clip.landmarks)
+    for component in COMPONENTS:
+        block = values[:, component.first_joint:component.first_joint + component.landmark_count, :component.values_per_landmark]
+        mirrored[:, component.first_value:component.first_value + component.value_count] = block.reshape(frames, -1)
+    hand_source = clip.hand_source[:, [1, 0]].copy()
+    part_mask, joint_mask = compute_observation_masks(mirrored, hand_source, minimum_body_joint_visibility)
+    return PoseClip(clip.record, mirrored.astype(np.float32), hand_source, part_mask, joint_mask, clip.timestamps_in_seconds,
+                    clip.masks_inferred, clip.hand_source_inferred, clip.report, list(clip.notes) + ["mirrored left to right (mirror input switch)"])
+
+
+def pose_clip_from_array(landmarks, clip_id: str = "inference", frames_per_second: float | None = None,
+                         minimum_body_joint_visibility: float = 0.5) -> PoseClip:
+    """A PoseClip from landmarks held in memory (for example sent by an app): a (T, 1662) array or nested list in the
+    storage order of landmark_schema (body 33 x 4, left hand 21 x 3, right hand 21 x 3, face 468 x 3), all-zero blocks
+    for parts that were not detected. Read exactly like a flat .npy file (hand source inferred, no sidecars)."""
+    try:
+        raw = np.asarray(landmarks, dtype=np.float32)
+    except (TypeError, ValueError) as error:
+        raise PoseDataError(f"landmarks are not a numeric (T, {RAW_VALUES_PER_FRAME}) array: {error}") from error
+    record = PoseClipRecord(dataset_name="inference", clip_id=clip_id, signer_id=-1, sentence_id="unknown", repetition_id=None,
+                            status="available", layout=LAYOUT_FLAT_NPY, extraction_label="inference", landmark_path=None,
+                            frames_per_second=frames_per_second)
+    return build_pose_clip(record, raw, minimum_body_joint_visibility, "landmark array")
