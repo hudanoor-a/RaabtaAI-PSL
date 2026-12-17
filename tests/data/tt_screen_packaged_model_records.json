@@ -1,0 +1,889 @@
+{
+ "description": "Screen records (helm/tt-screen, ~/tt-screen/final/records_test_*_fold1.jsonl on the VM) of the packaged model, seed 1 fold 1, for a few test clips: clean clips plain and with frame fill + per-frame shoulder leveling, and a few stressed copies (frames dropped, tilted). Used by tests/mvs/test_input_fixes.py when the package and the pose files are available.",
+ "cutoff_with_fixes": -0.06098901968232044,
+ "cutoff_plain": -0.061385362014310295,
+ "rows": [
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_55_05",
+   "signer_id": 5,
+   "reference_sentence_id": "55",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 220,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 110,
+   "predicted_glosses": [
+    "میں",
+    "پہلے",
+    "اسکول",
+    "جا",
+    "سماعت",
+    "بچہ"
+   ],
+   "best_sentence_id": "55",
+   "per_frame": -3.496225584637035e-05,
+   "top5": [
+    "55",
+    "36",
+    "15",
+    "22",
+    "21"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_55_05",
+   "signer_id": 5,
+   "reference_sentence_id": "55",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 220,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 110,
+   "predicted_glosses": [
+    "میں",
+    "پہلے",
+    "اسکول",
+    "جا",
+    "سماعت",
+    "بچہ"
+   ],
+   "best_sentence_id": "55",
+   "per_frame": -3.292370926250111e-05,
+   "top5": [
+    "55",
+    "36",
+    "15",
+    "22",
+    "21"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_01_06",
+   "signer_id": 7,
+   "reference_sentence_id": "1",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 104,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 41,
+   "predicted_glosses": [
+    "آپ",
+    "بھوک"
+   ],
+   "best_sentence_id": "1",
+   "per_frame": -0.06335326520408072,
+   "top5": [
+    "1",
+    "11",
+    "18",
+    "10",
+    "4"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_01_06",
+   "signer_id": 7,
+   "reference_sentence_id": "1",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 104,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 41,
+   "predicted_glosses": [
+    "آپ",
+    "بھوک"
+   ],
+   "best_sentence_id": "1",
+   "per_frame": -0.05030059814453125,
+   "top5": [
+    "1",
+    "11",
+    "18",
+    "10",
+    "4"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_24_01",
+   "signer_id": 7,
+   "reference_sentence_id": "24",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 155,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 73,
+   "predicted_glosses": [
+    "یہاں",
+    "دور",
+    "ہو"
+   ],
+   "best_sentence_id": "24",
+   "per_frame": -0.04281331741646545,
+   "top5": [
+    "24",
+    "12",
+    "23",
+    "14",
+    "38"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_24_01",
+   "signer_id": 7,
+   "reference_sentence_id": "24",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 155,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 72,
+   "predicted_glosses": [
+    "یہاں",
+    "دور",
+    "ہو"
+   ],
+   "best_sentence_id": "24",
+   "per_frame": -0.07797266377343072,
+   "top5": [
+    "24",
+    "12",
+    "23",
+    "14",
+    "38"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_24_08",
+   "signer_id": 7,
+   "reference_sentence_id": "24",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 154,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 62,
+   "predicted_glosses": [
+    "آپ",
+    "تیار"
+   ],
+   "best_sentence_id": "24",
+   "per_frame": -0.04904607419044741,
+   "top5": [
+    "24",
+    "12",
+    "18",
+    "10",
+    "33"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_24_08",
+   "signer_id": 7,
+   "reference_sentence_id": "24",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 154,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 62,
+   "predicted_glosses": [
+    "آپ",
+    "تیار"
+   ],
+   "best_sentence_id": "12",
+   "per_frame": -0.04288118116317257,
+   "top5": [
+    "12",
+    "24",
+    "18",
+    "10",
+    "33"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_42_07",
+   "signer_id": 7,
+   "reference_sentence_id": "42",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 23,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 12,
+   "predicted_glosses": [
+    "میں",
+    "بیمار",
+    "بہت_زیادہ",
+    "بلاک"
+   ],
+   "best_sentence_id": "30",
+   "per_frame": -0.847240686416626,
+   "top5": [
+    "30",
+    "59",
+    "37",
+    "44",
+    "40"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_42_07",
+   "signer_id": 7,
+   "reference_sentence_id": "42",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 23,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 12,
+   "predicted_glosses": [
+    "میں",
+    "بیمار",
+    "دو",
+    "بلاک"
+   ],
+   "best_sentence_id": "30",
+   "per_frame": -0.6934862931569418,
+   "top5": [
+    "30",
+    "44",
+    "59",
+    "21",
+    "6"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_46_06",
+   "signer_id": 7,
+   "reference_sentence_id": "46",
+   "stress": "clean",
+   "fix": "plain",
+   "raw_frames": 162,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 78,
+   "predicted_glosses": [
+    "ریاضی",
+    "مضمون",
+    "مشکل",
+    "میں"
+   ],
+   "best_sentence_id": "46",
+   "per_frame": -2.98607091491039e-05,
+   "top5": [
+    "46",
+    "40",
+    "57",
+    "7",
+    "14"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_46_06",
+   "signer_id": 7,
+   "reference_sentence_id": "46",
+   "stress": "clean",
+   "fix": "fill+level_frame",
+   "raw_frames": 162,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 78,
+   "predicted_glosses": [
+    "ریاضی",
+    "مضمون",
+    "مشکل",
+    "میں"
+   ],
+   "best_sentence_id": "46",
+   "per_frame": -2.8622330715640997e-05,
+   "top5": [
+    "46",
+    "40",
+    "57",
+    "7",
+    "14"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_49_10",
+   "signer_id": 5,
+   "reference_sentence_id": "49",
+   "stress": "keep_1_of_2",
+   "fix": "plain",
+   "raw_frames": 87,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 44,
+   "predicted_glosses": [
+    "آپ",
+    "اسکول",
+    "بچہ",
+    "سوالیہ"
+   ],
+   "best_sentence_id": "49",
+   "per_frame": -0.018077983097596603,
+   "top5": [
+    "49",
+    "15",
+    "11",
+    "1",
+    "35"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_49_10",
+   "signer_id": 5,
+   "reference_sentence_id": "49",
+   "stress": "keep_1_of_2",
+   "fix": "fill+level_frame",
+   "raw_frames": 173,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 87,
+   "predicted_glosses": [
+    "آپ",
+    "کتنا",
+    "بچہ",
+    "سوالیہ"
+   ],
+   "best_sentence_id": "49",
+   "per_frame": -0.006308021901667803,
+   "top5": [
+    "49",
+    "15",
+    "11",
+    "35",
+    "53"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_51_07",
+   "signer_id": 7,
+   "reference_sentence_id": "51",
+   "stress": "keep_1_of_2",
+   "fix": "plain",
+   "raw_frames": 94,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 47,
+   "predicted_glosses": [
+    "آپ",
+    "میل",
+    "ایڈریس",
+    "کیا"
+   ],
+   "best_sentence_id": "51",
+   "per_frame": -0.0010844121905083351,
+   "top5": [
+    "51",
+    "33",
+    "65",
+    "12",
+    "9"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_51_07",
+   "signer_id": 7,
+   "reference_sentence_id": "51",
+   "stress": "keep_1_of_2",
+   "fix": "fill+level_frame",
+   "raw_frames": 187,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 92,
+   "predicted_glosses": [
+    "آپ",
+    "میل",
+    "ایڈریس",
+    "کیا"
+   ],
+   "best_sentence_id": "51",
+   "per_frame": -2.1744939579587914e-05,
+   "top5": [
+    "51",
+    "33",
+    "9",
+    "28",
+    "12"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_48_01",
+   "signer_id": 5,
+   "reference_sentence_id": "48",
+   "stress": "keep_1_of_3",
+   "fix": "plain",
+   "raw_frames": 54,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 27,
+   "predicted_glosses": [
+    "میرا",
+    "اشارہ_زبان",
+    "بہتر",
+    "ہو_گیا"
+   ],
+   "best_sentence_id": "48",
+   "per_frame": -8.477656929581253e-05,
+   "top5": [
+    "48",
+    "6",
+    "30",
+    "38",
+    "14"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_48_01",
+   "signer_id": 5,
+   "reference_sentence_id": "48",
+   "stress": "keep_1_of_3",
+   "fix": "fill+level_frame",
+   "raw_frames": 160,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 80,
+   "predicted_glosses": [
+    "میرا",
+    "اشارہ_زبان",
+    "بہتر",
+    "ہو_گیا"
+   ],
+   "best_sentence_id": "48",
+   "per_frame": -1.8386681040283294e-05,
+   "top5": [
+    "48",
+    "6",
+    "30",
+    "38",
+    "29"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_57_11",
+   "signer_id": 7,
+   "reference_sentence_id": "57",
+   "stress": "keep_1_of_3",
+   "fix": "plain",
+   "raw_frames": 40,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 19,
+   "predicted_glosses": [
+    "مرد",
+    "بہن_بھائی",
+    "میرا",
+    "چھوٹا"
+   ],
+   "best_sentence_id": "57",
+   "per_frame": -0.002023888261694657,
+   "top5": [
+    "57",
+    "40",
+    "63",
+    "30",
+    "13"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_57_11",
+   "signer_id": 7,
+   "reference_sentence_id": "57",
+   "stress": "keep_1_of_3",
+   "fix": "fill+level_frame",
+   "raw_frames": 118,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 52,
+   "predicted_glosses": [
+    "مرد",
+    "بہن_بھائی",
+    "میرا",
+    "چھوٹا"
+   ],
+   "best_sentence_id": "57",
+   "per_frame": -4.4972922366399034e-05,
+   "top5": [
+    "57",
+    "46",
+    "40",
+    "63",
+    "13"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_25_02",
+   "signer_id": 5,
+   "reference_sentence_id": "25",
+   "stress": "rotate_15",
+   "fix": "plain",
+   "raw_frames": 140,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 70,
+   "predicted_glosses": [
+    "تھا",
+    "صبح",
+    "سردی"
+   ],
+   "best_sentence_id": "25",
+   "per_frame": -0.011655265092849731,
+   "top5": [
+    "25",
+    "7",
+    "14",
+    "18",
+    "26"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_25_02",
+   "signer_id": 5,
+   "reference_sentence_id": "25",
+   "stress": "rotate_15",
+   "fix": "fill+level_frame",
+   "raw_frames": 140,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 70,
+   "predicted_glosses": [
+    "تھا",
+    "صبح",
+    "سردی"
+   ],
+   "best_sentence_id": "25",
+   "per_frame": -3.7418408153046454e-06,
+   "top5": [
+    "25",
+    "7",
+    "24",
+    "26",
+    "14"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_48_04",
+   "signer_id": 5,
+   "reference_sentence_id": "48",
+   "stress": "rotate_15",
+   "fix": "plain",
+   "raw_frames": 181,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 91,
+   "predicted_glosses": [
+    "میرا",
+    "اشارہ_زبان",
+    "بہتر",
+    "ہو_گیا"
+   ],
+   "best_sentence_id": "48",
+   "per_frame": -4.923226987267588e-05,
+   "top5": [
+    "48",
+    "6",
+    "30",
+    "38",
+    "14"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "05_48_04",
+   "signer_id": 5,
+   "reference_sentence_id": "48",
+   "stress": "rotate_15",
+   "fix": "fill+level_frame",
+   "raw_frames": 181,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 91,
+   "predicted_glosses": [
+    "میرا",
+    "اشارہ_زبان",
+    "بہتر",
+    "ہو_گیا"
+   ],
+   "best_sentence_id": "48",
+   "per_frame": -4.2740130223906956e-05,
+   "top5": [
+    "48",
+    "6",
+    "30",
+    "42",
+    "29"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_13_10",
+   "signer_id": 7,
+   "reference_sentence_id": "13",
+   "stress": "rotate_-10",
+   "fix": "plain",
+   "raw_frames": 151,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 60,
+   "predicted_glosses": [
+    "ٹوائلٹ",
+    "میں",
+    "جا",
+    "سوالیہ"
+   ],
+   "best_sentence_id": "13",
+   "per_frame": -0.0016787578662236533,
+   "top5": [
+    "13",
+    "15",
+    "53",
+    "2",
+    "1"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_13_10",
+   "signer_id": 7,
+   "reference_sentence_id": "13",
+   "stress": "rotate_-10",
+   "fix": "fill+level_frame",
+   "raw_frames": 151,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 60,
+   "predicted_glosses": [
+    "ٹوائلٹ",
+    "میں",
+    "جا",
+    "سوالیہ"
+   ],
+   "best_sentence_id": "13",
+   "per_frame": -0.00012182715969781081,
+   "top5": [
+    "13",
+    "15",
+    "53",
+    "1",
+    "11"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_50_03",
+   "signer_id": 7,
+   "reference_sentence_id": "50",
+   "stress": "rotate_-10",
+   "fix": "plain",
+   "raw_frames": 168,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 80,
+   "predicted_glosses": [
+    "خون_دباؤ",
+    "زیادہ",
+    "یا",
+    "کم"
+   ],
+   "best_sentence_id": "50",
+   "per_frame": -2.8562144143506886e-05,
+   "top5": [
+    "50",
+    "59",
+    "30",
+    "24",
+    "10"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_50_03",
+   "signer_id": 7,
+   "reference_sentence_id": "50",
+   "stress": "rotate_-10",
+   "fix": "fill+level_frame",
+   "raw_frames": 168,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 80,
+   "predicted_glosses": [
+    "خون_دباؤ",
+    "زیادہ",
+    "یا",
+    "کم"
+   ],
+   "best_sentence_id": "50",
+   "per_frame": -1.4245789498090743e-05,
+   "top5": [
+    "50",
+    "59",
+    "61",
+    "62",
+    "30"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_59_08",
+   "signer_id": 7,
+   "reference_sentence_id": "59",
+   "stress": "keep_1_of_3",
+   "fix": "plain",
+   "raw_frames": 61,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 31,
+   "predicted_glosses": [
+    "آج",
+    "سوال"
+   ],
+   "best_sentence_id": "10",
+   "per_frame": -0.042144829227078344,
+   "top5": [
+    "10",
+    "59",
+    "38",
+    "14",
+    "18"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_59_08",
+   "signer_id": 7,
+   "reference_sentence_id": "59",
+   "stress": "keep_1_of_3",
+   "fix": "fill+level_frame",
+   "raw_frames": 181,
+   "failed": null,
+   "tier": "A",
+   "normalization_reliable": true,
+   "output_length": 86,
+   "predicted_glosses": [
+    "استاد",
+    "سوال",
+    "بہت_زیادہ"
+   ],
+   "best_sentence_id": "59",
+   "per_frame": -0.00013056845772405003,
+   "top5": [
+    "59",
+    "10",
+    "38",
+    "14",
+    "24"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_20_08",
+   "signer_id": 7,
+   "reference_sentence_id": "20",
+   "stress": "rotate_15",
+   "fix": "plain",
+   "raw_frames": 161,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 68,
+   "predicted_glosses": [
+    "اس",
+    "ٹوٹ"
+   ],
+   "best_sentence_id": "23",
+   "per_frame": -0.09149548586677103,
+   "top5": [
+    "23",
+    "20",
+    "41",
+    "18",
+    "12"
+   ]
+  },
+  {
+   "run": "seed1_fold1",
+   "clip_id": "07_20_08",
+   "signer_id": 7,
+   "reference_sentence_id": "20",
+   "stress": "rotate_15",
+   "fix": "fill+level_frame",
+   "raw_frames": 161,
+   "failed": null,
+   "tier": "B",
+   "normalization_reliable": true,
+   "output_length": 73,
+   "predicted_glosses": [
+    "اس",
+    "قیمت",
+    "کتنا"
+   ],
+   "best_sentence_id": "20",
+   "per_frame": -0.12845482238351483,
+   "top5": [
+    "20",
+    "23",
+    "12",
+    "30",
+    "18"
+   ]
+  }
+ ]
+}

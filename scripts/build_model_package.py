@@ -10,6 +10,10 @@ Example (the hand-shape model, fold 1, seed 1):
       --rejection-calibration-file rejection_calibration_stable_seed1_fold1.json --model-version handshape-v1 \\
       --expected-frames-per-second 30 --readme package_README.md --output-folder RaabtaAI-PSL-handshape-model \\
       --zip RaabtaAI-PSL-handshape-model.zip --description-json description.json
+
+handshape-v1.1 adds the two input fixes, on by default, with the no-match rule fitted with them on:
+  ... --model-version handshape-v1.1 --input-fixes-on \
+      --rejection-calibration-file-with-fixes rejection_calibration_stable_fixes_seed1_fold1.json
 """
 
 import argparse
@@ -29,6 +33,9 @@ def main(arguments=None) -> int:
     parser.add_argument("--output-folder", required=True, help="New or empty folder; its name becomes the folder name inside the zip")
     parser.add_argument("--model-version", required=True, help="e.g. handshape-v1")
     parser.add_argument("--rejection-calibration-file", help="The stable no-match rule (scripts/stable_rejection.py); must say use_with_bank_matcher: false")
+    parser.add_argument("--rejection-calibration-file-with-fixes",
+                        help="The no-match rule fitted with frame fill and shoulder leveling on (configs/tt_screen_choice.json)")
+    parser.add_argument("--input-fixes-on", action="store_true", help="Frame fill and shoulder leveling on by default in this package")
     parser.add_argument("--resolved-config", help="The run's resolved_config.yaml (default: written from the checkpoint)")
     parser.add_argument("--expected-frames-per-second", type=float, help="Frame rate of the training videos, if known")
     parser.add_argument("--readme", help="A README.md to include")
@@ -38,7 +45,8 @@ def main(arguments=None) -> int:
     description = json.loads(Path(parsed.description_json).read_text(encoding="utf-8")) if parsed.description_json else None
     readme = Path(parsed.readme).read_text(encoding="utf-8") if parsed.readme else None
     folder = build_model_package(parsed.checkpoint, parsed.output_folder, parsed.model_version, parsed.rejection_calibration_file,
-                                 parsed.resolved_config, parsed.expected_frames_per_second, description, readme)
+                                 parsed.resolved_config, parsed.expected_frames_per_second, description, readme,
+                                 parsed.rejection_calibration_file_with_fixes, parsed.input_fixes_on)
     package = load_model_package(folder)
     report = {"folder": str(folder), "files": package.manifest["files"], "defaults": package.manifest["defaults"]}
     if parsed.zip:

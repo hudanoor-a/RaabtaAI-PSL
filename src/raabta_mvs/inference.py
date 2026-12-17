@@ -14,6 +14,10 @@ rejection defaults) comes from the checkpoint. This is complete-clip, offline in
 used unless another is given, the bank matcher is off unless a templates path is given, and video extraction
 sidecars are ignored (the clip is read like the flat training poses). Every result also carries "answer", the
 small summary apps use (model_package.summarise_answer).
+Input fixes (input_fixes.py): frame fill and shoulder leveling run on the raw clip before everything else. A package
+that turns them on (handshape-v1.1) uses them by default, with its no-match rule fitted with them on; older packages
+and plain checkpoints keep them off unless asked. Frame fill needs the video timing (frames_per_second or
+frame_timestamps; for video input the video's own frame rate from the extraction report) and does nothing without it.
 """
 
 from __future__ import annotations
@@ -30,8 +34,9 @@ import torch
 
 from raabta_mvs.bank_matcher import HARD_REJECTION_REASONS, HandShapeTemplates, describe_clip, find_templates_next_to
 from raabta_mvs.evaluation import ModelBundle, load_model_bundle, run_model_on_sequence
+from raabta_mvs.input_fixes import apply_input_fixes
 from raabta_mvs.pose_extraction_comparison import assign_quality_tier, measure_clip_metrics
-from raabta_mvs.pose_loading import PoseClip, PoseDataError, mirror_pose_clip, read_pose_file
+from raabta_mvs.pose_loading import REPORT_FILE_NAME, PoseClip, PoseDataError, mirror_pose_clip, read_pose_file
 from raabta_mvs.pose_preprocessing import normalise_pose_clip
 from raabta_mvs.sentence_matching import SentenceBank, URDU_REJECTION_MESSAGE, match_sentence
 from raabta_mvs.speech_synthesis import synthesise_urdu_speech
@@ -130,26 +135,43 @@ def resolve_bank_matcher_templates(rejection_calibration_file: str | Path | None
     return bank_matcher_templates
 
 
+def video_frame_rate(pose_file: Path) -> float | None:
+    """The source video's frame rate from the extraction report next to an extracted pose file (None if unknown)."""
+    report = Path(pose_file).parent / REPORT_FILE_NAME
+    if Path(pose_file).parent.name != Path(pose_file).stem or not report.is_file():
+        return None
+    try:
+        value = json.loads(report.read_text(encoding="utf-8")).get("frames_per_second")
+    except (OSError, ValueError):
+        return None
+    return float(value) if value else None
+
+
 def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, video: str | Path | None = None,
                   sentence_bank_path: str | Path | None = None, rejection_calibration_file: str | Path | None = None, device: str = "cpu",
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
                   pose_python: str | None = None, extraction_configuration: str | Path | None = None,
                   hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None,
-                  *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto", mirror_input: bool = False) -> dict:
+                  *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto", mirror_input: bool = False,
+                  frame_fill: bool | None = None, shoulder_leveling: bool | None = None, frames_per_second: float | None = None,
+                  frame_timestamps=None) -> dict:
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
     bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
     and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off.
     A stable no-match rule file ("use_with_bank_matcher": false) turns "auto" off (resolve_bank_matcher_templates).
     A model package (folder or zip) as `checkpoint` brings its own defaults (model_package.package_inference_defaults).
-    mirror_input: flip the clip left to right before features are made (off by default; never automatic)."""
+    mirror_input: flip the clip left to right before features are made (off by default; never automatic).
+    frame_fill / shoulder_leveling: the input fixes (None = the package default; off for plain checkpoints).
+    frames_per_second / frame_timestamps (seconds, one per frame): the video timing, used only by frame fill."""
     from raabta_mvs.annotation_loading import load_sentence_bank
-    from raabta_mvs.model_package import is_model_package, load_model_package, package_inference_defaults, summarise_answer
+    from raabta_mvs.model_package import is_model_package, load_model_package, package_inference_defaults, resolve_input_fixes, summarise_answer
     from raabta_mvs.sentence_matching import load_rejection_settings
     if (pose_file is None) == (video is None):
         return {"status": "error", "error": "give exactly one of --pose-file or --video"}
     model_version = load_model_package(checkpoint).manifest.get("model_version") if is_model_package(checkpoint) else None
+    fixes = resolve_input_fixes(checkpoint, frame_fill, shoulder_leveling)
     checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose = package_inference_defaults(
-        checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose)
+        checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose, fixes["shoulder_leveling"])
     bundle = load_model_bundle(checkpoint, device)
     bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
     if not bank_entries:
@@ -160,7 +182,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     bank_matcher_templates = resolve_bank_matcher_templates(rejection_calibration_file, bank_matcher_templates)
     templates_path = find_templates_next_to(Path(checkpoint)) if bank_matcher_templates == "auto" else bank_matcher_templates
     templates = HandShapeTemplates.load(templates_path) if templates_path else None
-    timing = {}
+    timing, fix_notes = {}, []
+    fix_information = {"frame_fill": fixes["frame_fill"], "frame_fill_applied": False, "shoulder_leveling": fixes["shoulder_leveling"]}
     try:
         if video is not None:
             started = time.perf_counter()
@@ -171,10 +194,18 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
             timing["extraction_seconds"] = round(time.perf_counter() - started, 3)
         clip = read_pose_file(pose_file, minimum_body_joint_visibility=bundle.preprocessing["minimum_body_joint_visibility"],
                               use_sidecars=not (video is not None and video_as_flat_pose))
+        if fixes["frame_fill"] or fixes["shoulder_leveling"]:
+            rate = frames_per_second or clip.record.frames_per_second or (video_frame_rate(Path(pose_file)) if video is not None else None)
+            clip, fix_information, fix_notes = apply_input_fixes(
+                clip, bundle.preprocessing["minimum_body_joint_visibility"], frame_fill=fixes["frame_fill"],
+                shoulder_leveling=fixes["shoulder_leveling"], training_frames_per_second=fixes["training_frames_per_second"],
+                frames_per_second=rate, frame_timestamps=frame_timestamps)
         result = infer_pose_clip(clip, bundle, bank, rejection, templates, mirror_input)
     except (PoseDataError, OSError, ValueError) as error:
         result = rejected_result("invalid_input", [f"{type(error).__name__}: {error}"])
     result.setdefault("timing_in_seconds", {}).update(timing)
+    result["input_fixes"] = fix_information
+    result["quality_warnings"] = fix_notes + list(result.get("quality_warnings") or [])
     result["input"] = {"pose_file": str(pose_file) if pose_file else None, "video": str(video) if video else None}
     if generate_speech and result["status"] == "accepted":
         folder = Path(output_folder or tempfile.mkdtemp(prefix="raabta_speech_"))
