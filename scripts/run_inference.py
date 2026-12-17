@@ -5,7 +5,12 @@ Closed-set: the output is always a sentence from the verified bank, or a rejecti
 --hand-recovery-calibration-file is the extraction's hand-recovery calibration, used only for --video.
 For --video the existing extraction CLI runs in --pose-python (the Python 3.12 MediaPipe environment).
 
+A model package (folder or zip from scripts/build_model_package.py) can replace --checkpoint: --model-package. It
+brings its own "no match" rule file and keeps the bank matcher off; --calibration-file and --bank-matcher-templates
+still override it.
+
 Examples:
+  python scripts/run_inference.py --pose-file clip/01_01.npy --model-package RaabtaAI-PSL-handshape-model
   python scripts/run_inference.py --pose-file clip/01_01.npy --checkpoint best.pt --output-json result.json
   python scripts/run_inference.py --video sign.mp4 --checkpoint best.pt --pose-python /tmp/pose_env/bin/python \\
       --hand-recovery-calibration-file hand_recovery_calibration.json --calibration-file rejection_calibration.json
@@ -27,13 +32,15 @@ def main(arguments=None) -> int:
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--video")
     inputs.add_argument("--pose-file")
-    parser.add_argument("--checkpoint", required=True)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument("--checkpoint", help="best.pt (a model package folder or zip also works here)")
+    models.add_argument("--model-package", help="A model package folder or zip (scripts/build_model_package.py)")
     parser.add_argument("--sentence-bank", help="Override the sentence bank stored in the checkpoint.")
     parser.add_argument("--calibration-file", help="Rejection-threshold calibration (rejection_calibration.json).")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--bank-matcher-templates", default="auto",
                         help="auto = checkpoints/bank_matcher_templates.npz next to the checkpoint if present (off with a stable "
-                             "no-match rule file, see scripts/stable_rejection.py); a path; or none")
+                             "no-match rule file, see scripts/stable_rejection.py, and off for a model package); a path; or none")
     parser.add_argument("--output-json")
     parser.add_argument("--generate-speech", action="store_true")
     parser.add_argument("--speech-provider", default="gtts", choices=("none", "gtts", "command"), help="gtts needs internet access.")
@@ -41,15 +48,18 @@ def main(arguments=None) -> int:
     parser.add_argument("--pose-python", help="Python of the MediaPipe environment (video input).")
     parser.add_argument("--extraction-config", help="Extraction configuration (default configs/pose_extraction.yaml).")
     parser.add_argument("--hand-recovery-calibration-file")
+    parser.add_argument("--mirror-input", action="store_true",
+                        help="Flip the clip left to right first: a left-handed signer or a mirrored camera image (never automatic).")
     parser.add_argument("--video-as-flat-pose", action="store_true",
                         help="Ignore extracted pose sidecars to match flat PSL training poses.")
     parsed = parser.parse_args(arguments)
-    result = run_inference(parsed.checkpoint, parsed.pose_file, parsed.video, parsed.sentence_bank, parsed.calibration_file, parsed.device,
+    result = run_inference(parsed.model_package or parsed.checkpoint, parsed.pose_file, parsed.video, parsed.sentence_bank, parsed.calibration_file, parsed.device,
                            parsed.generate_speech, parsed.speech_provider if parsed.generate_speech else "none", parsed.speech_command_template,
                            parsed.pose_python, parsed.extraction_config, parsed.hand_recovery_calibration_file,
                            Path(parsed.output_json).parent if parsed.output_json else None,
                            video_as_flat_pose=parsed.video_as_flat_pose,
-                           bank_matcher_templates=None if parsed.bank_matcher_templates == "none" else parsed.bank_matcher_templates)
+                           bank_matcher_templates=None if parsed.bank_matcher_templates == "none" else parsed.bank_matcher_templates,
+                           mirror_input=parsed.mirror_input)
     text = json.dumps(result, indent=1, ensure_ascii=False, default=str)
     if parsed.output_json:
         Path(parsed.output_json).write_text(text, encoding="utf-8")

@@ -10,6 +10,10 @@ Pipeline position: scripts/run_inference.py, notebooks/inference/inference_demo.
                 extraction should be passed so recovery matches training.
 Everything the model needs (preprocessing, feature schema, normalisation statistics, vocabulary, sentence bank,
 rejection defaults) comes from the checkpoint. This is complete-clip, offline inference, not streaming.
+`checkpoint` may also be a model package folder or zip (model_package.py): then the package's no-match rule file is
+used unless another is given, the bank matcher is off unless a templates path is given, and video extraction
+sidecars are ignored (the clip is read like the flat training poses). Every result also carries "answer", the
+small summary apps use (model_package.summarise_answer).
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ import torch
 from raabta_mvs.bank_matcher import HARD_REJECTION_REASONS, HandShapeTemplates, describe_clip, find_templates_next_to
 from raabta_mvs.evaluation import ModelBundle, load_model_bundle, run_model_on_sequence
 from raabta_mvs.pose_extraction_comparison import assign_quality_tier, measure_clip_metrics
-from raabta_mvs.pose_loading import PoseClip, PoseDataError, read_pose_file
+from raabta_mvs.pose_loading import PoseClip, PoseDataError, mirror_pose_clip, read_pose_file
 from raabta_mvs.pose_preprocessing import normalise_pose_clip
 from raabta_mvs.sentence_matching import SentenceBank, URDU_REJECTION_MESSAGE, match_sentence
 from raabta_mvs.speech_synthesis import synthesise_urdu_speech
@@ -64,8 +68,12 @@ def apply_bank_matcher(result: dict, clip: PoseClip, templates: HandShapeTemplat
 
 
 def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank, rejection: dict,
-                    templates: HandShapeTemplates | None = None) -> dict:
+                    templates: HandShapeTemplates | None = None, mirror_input: bool = False) -> dict:
+    """mirror_input: flip the clip left to right first (pose_loading.mirror_pose_clip). A manual switch for a left-handed
+    signer or a mirrored camera image; it is never switched on automatically."""
     started = time.perf_counter()
+    if mirror_input:
+        clip = mirror_pose_clip(clip, bundle.preprocessing["minimum_body_joint_visibility"])
     metrics = measure_clip_metrics(clip)
     tier = assign_quality_tier(metrics)
     preprocessing = bundle.preprocessing
@@ -82,7 +90,7 @@ def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: Sentence
     result = match_sentence(sentence_bank, log_probabilities, output_length, rejection, tier["tier"], warnings, sequence.normalization_reliable)
     if templates is not None and templates.settings.get("enabled"):
         result = apply_bank_matcher(result, clip, templates, sentence_bank)
-    result.update(quality_tier=tier["tier"], time_base=time_base,
+    result.update(quality_tier=tier["tier"], time_base=time_base, mirror_input=bool(mirror_input),
                   timing_in_seconds={"model_seconds": round(model_seconds, 5), "sentence_matching_seconds": round(time.perf_counter() - matching_started, 5),
                                      "pose_to_result_seconds": round(time.perf_counter() - started, 5)},
                   checkpoint_identity=bundle.checkpoint_identity)
@@ -127,15 +135,21 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
                   generate_speech: bool = False, speech_provider: str = "none", speech_command_template: str | None = None,
                   pose_python: str | None = None, extraction_configuration: str | Path | None = None,
                   hand_recovery_calibration_file: str | Path | None = None, output_folder: str | Path | None = None,
-                  *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto") -> dict:
+                  *, video_as_flat_pose: bool = False, bank_matcher_templates: str | Path | None = "auto", mirror_input: bool = False) -> dict:
     """Exactly one of pose_file / video. Returns a structured result; errors become structured rejections.
     bank_matcher_templates: "auto" uses checkpoints/bank_matcher_templates.npz next to the checkpoint when it exists (built
     and tuned on the fold's training and validation signers by fold_evaluation); a path uses that file; None turns it off.
-    A stable no-match rule file ("use_with_bank_matcher": false) turns "auto" off (resolve_bank_matcher_templates)."""
+    A stable no-match rule file ("use_with_bank_matcher": false) turns "auto" off (resolve_bank_matcher_templates).
+    A model package (folder or zip) as `checkpoint` brings its own defaults (model_package.package_inference_defaults).
+    mirror_input: flip the clip left to right before features are made (off by default; never automatic)."""
     from raabta_mvs.annotation_loading import load_sentence_bank
+    from raabta_mvs.model_package import is_model_package, load_model_package, package_inference_defaults, summarise_answer
     from raabta_mvs.sentence_matching import load_rejection_settings
     if (pose_file is None) == (video is None):
         return {"status": "error", "error": "give exactly one of --pose-file or --video"}
+    model_version = load_model_package(checkpoint).manifest.get("model_version") if is_model_package(checkpoint) else None
+    checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose = package_inference_defaults(
+        checkpoint, rejection_calibration_file, bank_matcher_templates, video_as_flat_pose)
     bundle = load_model_bundle(checkpoint, device)
     bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
     if not bank_entries:
@@ -157,7 +171,7 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
             timing["extraction_seconds"] = round(time.perf_counter() - started, 3)
         clip = read_pose_file(pose_file, minimum_body_joint_visibility=bundle.preprocessing["minimum_body_joint_visibility"],
                               use_sidecars=not (video is not None and video_as_flat_pose))
-        result = infer_pose_clip(clip, bundle, bank, rejection, templates)
+        result = infer_pose_clip(clip, bundle, bank, rejection, templates, mirror_input)
     except (PoseDataError, OSError, ValueError) as error:
         result = rejected_result("invalid_input", [f"{type(error).__name__}: {error}"])
     result.setdefault("timing_in_seconds", {}).update(timing)
@@ -166,4 +180,5 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
         folder = Path(output_folder or tempfile.mkdtemp(prefix="raabta_speech_"))
         folder.mkdir(parents=True, exist_ok=True)
         result["speech"] = synthesise_urdu_speech(result["urdu_text"], folder / "urdu_speech.mp3", speech_provider, speech_command_template)
+    result["answer"] = summarise_answer(result, model_version)
     return result
