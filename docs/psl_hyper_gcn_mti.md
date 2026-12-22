@@ -12,6 +12,28 @@ The encoder keeps the same 89 physical joint slots through the embedding, two Hy
 
 Earlier Hyper-GCN–MTI checkpoints used edge-center top-k, where each center selected its contributing joints. Inference and evaluation select that earlier behavior when the checkpoint lacks an incidence setting. To resume one of those exact runs, add `--override model.hyper_gcn_incidence=edge_center_topk_v1`. Start fresh for `vertex_topk_v2` benchmark runs.
 
+## Kaggle notebook workflow
+
+Import the local notebooks from [`notebooks/psl_hyper_gcn_mti/`](../notebooks/psl_hyper_gcn_mti/) in the order below. Keep each notebook private and enable Internet in Kaggle Settings. Each notebook clones `hudanoor-a/RaabtaAI-PSL` from `codex/psl-hyper-gcn-mti-cslr`. For an authenticated clone, enable the same `github_token1` Kaggle Secret used by the old PSL notebooks. If the repo is readable anonymously, set `GITHUB_TOKEN_SECRET_NAME = None`. Pin the printed `REPOSITORY_COMMIT` in the stage-02 and stage-03 settings and reuse it for the benchmark runs and any resumes.
+
+| Stage | Kaggle inputs | Run and save |
+| --- | --- | --- |
+| [01 · Prepare six folds](../notebooks/psl_hyper_gcn_mti/01_data/01_prepare_psl_six_folds.ipynb) | Saved **old PSL prep output** containing `raabta_mvs_data/psl/psl_previous.jsonl` and the matching **PSL pose package** | CPU. Run all cells, review the printed signer roles and counts, then save `psl_hyper_gcn_mti/01_folds/`. It contains the verified inventory and `psl_six_fold.json`. |
+| [02 · Train one fold](../notebooks/psl_hyper_gcn_mti/02_training/02_train_psl_hyper_gcn_mti_fold.ipynb) | Saved **stage 01** output and the same **PSL pose package** | GPU. Start with `FOLD = 0`; run preflight and train. Save `psl_hyper_gcn_mti/02_training/fold_0/`. Make separate runs with `FOLD = 1` through `5`, using the same inputs and training settings. |
+| [03 · Evaluate and pool folds](../notebooks/psl_hyper_gcn_mti/03_evaluation/03_evaluate_psl_hyper_gcn_mti_six_folds.ipynb) | Saved **stage 01**, same **PSL pose package**, and **six completed stage-02 outputs** | Run with `FOLDS = list(range(6))`. It reads each validation-selected `best.pt`, scores that fold's test signers, and saves `psl_hyper_gcn_mti/03_evaluation/out_of_fold_metrics.json` and per-fold predictions. |
+
+Use **Save Version → Save & Run All** to make outputs available to later stages. Attach them via **Add Input → Notebook Output**, or publish a private dataset version from the output. If the attached pose mount moved, use the `POSE_PATH_REMAPPING` settings. Keep the same pose and annotation versions across all folds. A prior CTR-GCN–STJA checkpoint, its old split, and its sentence-bank file are outside the new training inputs.
+
+### Where the original inputs came from
+
+1. **Verified clip and gloss manifest.** The old [`prepare_psl_training_data.ipynb`](../notebooks/validation_before_mvs/prepare_psl_training_data.ipynb) produced `raabta_mvs_data/psl/psl_previous.jsonl`. Reuse the saved output used by the old PSL training notebooks. If that output is missing, rerun the old prep notebook with the two inputs below and save its output. The new stage 01 freezes assignments separately.
+2. **Raw pose package.** Use the saved MSKA **mska-psl-dataset-restructuring** output or the matching published dataset. Look for `psl_pose_release/psl/` and `pose_sources.csv`, or the published `psl.zip`. The repo counterpart is [`restructure_psl_pose_dataset.ipynb`](../notebooks/pose_extraction/restructure_psl_pose_dataset.ipynb). Its upstream original pose attachment came from [`combine_psl_pose_datasets.ipynb`](../notebooks/pose_extraction/combine_psl_pose_datasets.ipynb), which published `quratulainazhar2003/raabtaai-psl-poses-original`.
+3. **Reviewed take/gloss CSV, only to regenerate the old manifest.** The old prep documented the CoSign **cosign_psl_01_input_audit** output containing `cosign_psl_inputs/psl_manifest.csv`. The [old Kaggle guide](kaggle_workflow.md#data-preparation-and-psl-qualification) also records compatible Conformer/MSLR manifest names. Use one reviewed manifest matching the pose release.
+
+### Resume a fold
+
+If stage 02 prints `stopped_for_session_deadline`, attach that saved fold output to another stage-02 notebook alongside the same pose and stage-01 inputs. Set `RESUME_RUN_FOLDER` to the attached `fold_N` directory containing `checkpoints/last.pt`, `checkpoints/best.pt` and `logs/`. Keep `FOLD`, the commit and the epoch cap. The notebook copies the run into writable storage and resumes from `last.pt`.
+
 ## Train and score folds 0–5
 
 On Kaggle, enable a GPU, attach the verified PSL poses and annotations or the existing PSL preparation output, and check out the implementation branch in the notebook's repository setup. Run the following cells from the repository root. Set the paths to match the attached data. The same cells work in a local Python notebook with PyTorch and `requirements-training.txt` installed. Use `device = "cpu"` for a local smoke run.

@@ -853,7 +853,233 @@ if LAUNCH_GRADIO:
     ])
 
 
+HYPER_SETTINGS = MAIN_REPOSITORY_SETTINGS.replace(
+    'REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "codex/psl-hyper-gcn-mti-cslr"'
+)
+HYPER_BOOTSTRAP = BOOTSTRAP.replace(
+    '    repository = Path("/tmp/RaabtaAI-PSL")',
+    '    from tempfile import mkdtemp\n    repository = Path(mkdtemp(prefix="raabta-hyper-psl-")) / "repo"',
+).replace(
+    'RAABTA_GIT_TOKEN=read_kaggle_secret(GITHUB_TOKEN_SECRET_NAME)',
+    'RAABTA_GIT_TOKEN=read_kaggle_secret(GITHUB_TOKEN_SECRET_NAME) if GITHUB_TOKEN_SECRET_NAME else ""',
+) + '''
+
+INPUT = Path("/kaggle/input")
+WORK = Path("/kaggle/working/psl_hyper_gcn_mti")
+CACHE = Path("/kaggle/temp/psl_hyper_gcn_mti_cache")
+
+def run(script, *arguments):
+    subprocess.run([sys.executable, str(REPOSITORY / "scripts" / (script + ".py")), *map(str, arguments)],
+                   cwd=REPOSITORY, check=True)
+
+def choose_file(explicit, candidates, description):
+    matches = [Path(explicit)] if explicit is not None else sorted(set(candidates))
+    if len(matches) != 1 or not matches[0].is_file():
+        raise ValueError(f"Expected one {description}, found {matches}. Check attachments or set its exact path.")
+    return matches[0]
+
+from psl_baseline_inputs import restore_psl_archive_if_needed
+from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
+
+def checked_inventory(manifest, remapping):
+    restore_psl_archive_if_needed(manifest)
+    entries = remap_pose_paths([row for row in load_manifest(manifest) if row["dataset_name"] == "psl"], remapping)
+    missing = [row["clip_id"] for row in entries if row["status"] == "available" and
+               (not row.get("landmark_path") or any(not Path(row[key]).is_file() for key in
+                ("landmark_path", "hand_source_path", "report_path") if row.get(key)))]
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} available clips have missing files. Examples: {missing[:8]}. "
+                                "Attach the same pose version and check POSE_PATH_REMAPPING.")
+    return entries
+'''
+
+HYPER_INPUTS = '''
+manifest = choose_file(Path(PREPARED_FOLDER) / "psl_previous.jsonl" if PREPARED_FOLDER else None,
+                       (path.with_name("psl_previous.jsonl") for path in INPUT.rglob("psl_six_fold.json")
+                        if path.parent.name == "01_folds"), "stage 01 manifest")
+split_path = manifest.with_name("psl_six_fold.json")
+from raabta_mvs.dataset_splitting import PSL_SIX_FOLD, load_split_manifest
+split = load_split_manifest(split_path, load_manifest(manifest))
+if split["protocol"] != PSL_SIX_FOLD:
+    raise ValueError("Attach stage 01's psl_six_fold.json.")
+print("Frozen split hash:", split["split_hash"])
+'''
+
+
+def build_hyper_psl_prepare() -> dict:
+    return notebook([
+        markdown("""# 01 · Freeze the six PSL signer folds
+Use a private Kaggle CPU notebook with Internet on. The setup cell clones Raabta using the existing
+`github_token1` secret. For unauthenticated access set `GITHUB_TOKEN_SECRET_NAME = None`.
+
+Attach the saved output of **validation_before_mvs/prepare_psl_training_data.ipynb**, which provides
+`raabta_mvs_data/psl/psl_previous.jsonl`, and **the same PSL pose package**. To regenerate the old manifest,
+use that old notebook with the MSKA **mska-psl-dataset-restructuring** output (`psl_pose_release/psl/` and
+`pose_sources.csv`) and the CoSign **cosign_psl_01_input_audit** output (`cosign_psl_inputs/psl_manifest.csv`).
+The repo's **pose_extraction/restructure_psl_pose_dataset.ipynb** is the matching local packaging notebook.
+
+Run all cells and save a version. Attach its `01_folds` output in stages 02 and 03. The verified glosses travel
+in the copied manifest. This notebook generates new signer assignments and uses only the manifest from the old prep output."""),
+        code(HYPER_SETTINGS + '''
+SOURCE_MANIFEST = None   # optional exact path to old psl_previous.jsonl
+POSE_PATH_REMAPPING = {}  # old absolute pose prefix -> new mount prefix, when mounts differ
+'''),
+        code(HYPER_BOOTSTRAP),
+        code('''
+source = choose_file(SOURCE_MANIFEST, INPUT.rglob("psl_previous.jsonl"), "old prepared PSL manifest")
+entries = checked_inventory(source, POSE_PATH_REMAPPING)
+unverified = [row for row in entries if row["annotation_status"] != "verified" or not row.get("gloss_sequence")]
+if any(row["status"] == "available" for row in unverified):
+    raise ValueError("Available clips lack verified glosses. Review the old prep inventory.")
+if unverified:
+    print(f"{len(unverified)} failed clips lack verified references. They stay in the coverage inventory.")
+output = WORK / "01_folds"
+output.mkdir(parents=True, exist_ok=True)
+manifest = output / "psl_previous.jsonl"
+manifest.write_bytes(source.read_bytes())
+run("create_dataset_splits", "--manifest", manifest, "--dataset-name", "psl",
+    "--protocol", "psl_six_fold", "--output", output / "psl_six_fold.json")
+(output / "input_provenance.json").write_text(json.dumps({
+    "repository_commit": COMMIT, "source_manifest": str(source), "pose_path_remapping": POSE_PATH_REMAPPING,
+    "available_clips": sum(row["status"] == "available" for row in entries), "intended_clips": len(entries),
+    "unverified_clip_ids": [row["clip_id"] for row in unverified]
+}, indent=2))
+print("Save and attach:", output)
+'''),
+    ])
+
+
+def build_hyper_psl_train() -> dict:
+    return notebook([
+        markdown("""# 02 · Preflight and train one Hyper-GCN–MTI PSL fold
+Use a private Kaggle GPU notebook with Internet on and the GitHub secret enabled as in stage 01.
+Attach the saved `01_folds` output and the same PSL pose package. Start with `FOLD = 0`; save a separate run
+for each fold 0–5. New runs start from scratch and run preflight before training. Greedy validation WER selects `best.pt`.
+
+To continue after a deadline stop, attach that fold's latest saved training output and set `RESUME_RUN_FOLDER`
+to the `fold_N` directory that contains `checkpoints/last.pt`, `checkpoints/best.pt`, and `logs/`. Keep the same
+fold, code revision, and data settings. Save the completed runs for stage 03."""),
+        code(HYPER_SETTINGS + '''
+PREPARED_FOLDER = None  # optional exact /kaggle/input/.../01_folds folder
+POSE_PATH_REMAPPING = {}  # repeat the mapping from stage 01 if needed
+FOLD = 0
+MAX_EPOCHS = 80
+BATCH_SIZE = 16
+GRADIENT_ACCUMULATION = 1
+SESSION_DEADLINE_MINUTES = 660
+RESUME_RUN_FOLDER = None
+'''),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code('''
+import shutil
+import torch
+
+if not torch.cuda.is_available():
+    raise RuntimeError("Select a GPU accelerator in Kaggle Settings.")
+if type(FOLD) is not int or FOLD not in range(6):
+    raise ValueError("FOLD must be an integer from 0 through 5.")
+checked_inventory(manifest, POSE_PATH_REMAPPING)
+name = f"fold_{FOLD}"
+runs = WORK / "02_training"
+folder = runs / name
+options = {
+    "data.manifest_path": str(manifest), "data.split_manifest_path": str(split_path),
+    "data.pose_path_remapping": POSE_PATH_REMAPPING, "data.cache_folder": str(CACHE),
+    "data.fold_index": FOLD, "data.batch_size": BATCH_SIZE,
+    "training.gradient_accumulation_steps": GRADIENT_ACCUMULATION, "training.maximum_epochs": MAX_EPOCHS,
+    "training.device": "cuda", "experiment.output_root": str(runs), "experiment.name": name,
+}
+args = ["--config", REPOSITORY / "configs/psl_hyper_gcn_mti.yaml"]
+for key, value in options.items():
+    args.extend(("--override", f"{key}={json.dumps(value)}"))
+print("Fold signers:", split["folds"][FOLD]["signers"])
+
+resume = []
+if RESUME_RUN_FOLDER:
+    source = Path(RESUME_RUN_FOLDER)
+    if source.name != name or not all((source / path).exists() for path in
+                                      ("checkpoints/last.pt", "checkpoints/best.pt", "logs")):
+        raise ValueError("Select the saved folder for this fold with last.pt, best.pt and logs.")
+    if source.resolve() != folder.resolve():
+        shutil.copytree(source, folder)
+    resume = ["--resume-checkpoint", folder / "checkpoints/last.pt"]
+else:
+    if (folder / "checkpoints").exists():
+        raise FileExistsError(f"{folder} already has checkpoints. Set RESUME_RUN_FOLDER or use a fresh session.")
+    run("prepare_mvs_features", *args)
+    run("preflight_training", *args, "--output-folder", WORK / "preflight" / name)
+run("train_mvs", *args, *resume, "--session-deadline-minutes", SESSION_DEADLINE_MINUTES)
+status = json.loads((folder / "run_metadata.json").read_text(encoding="utf-8"))["summary"]["status"]
+print("Run status:", status)
+print("Save this version with:", folder)
+'''),
+    ])
+
+
+def build_hyper_psl_evaluate() -> dict:
+    return notebook([
+        markdown("""# 03 · Evaluate held-out PSL signers and pool the six folds
+Attach stage 01, the same PSL pose package, and the six **completed** stage-02 runs. The notebook evaluates each
+fold's validation-selected `best.pt` on its two test signers and pools the edit counts. Set `FOLDS` to a subset for
+a single-fold check. Pooled metrics require all six folds in one evaluation. Keep Internet on for the clone.
+A GPU is recommended. For CPU evaluation set `DEVICE = "cpu"`."""),
+        code(HYPER_SETTINGS + '''
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = {}  # leave empty to reuse the checkpoint's mapping
+FOLDS = list(range(6))
+RUN_FOLDERS = {}  # optional exact folders, e.g. {0: "/kaggle/input/.../02_training/fold_0"}
+DEVICE = "cuda"
+'''),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code('''
+from raabta_mvs.checkpointing import load_checkpoint
+from raabta_mvs.evaluation import evaluate_partition
+
+if not FOLDS or any(type(fold) is not int or fold not in range(6) for fold in FOLDS) or len(set(FOLDS)) != len(FOLDS):
+    raise ValueError("FOLDS must contain distinct integers from 0 through 5.")
+output = WORK / "03_evaluation"
+checkpoints = list(INPUT.rglob("best.pt"))
+predictions = {}
+benchmark_settings = set()
+for fold in sorted(FOLDS):
+    name = f"fold_{fold}"
+    folder = RUN_FOLDERS.get(fold)
+    best = choose_file(Path(folder) / "checkpoints/best.pt" if folder else None,
+                       (path for path in checkpoints if path.parent.parent.name == name), f"{name} best.pt")
+    report = json.loads((best.parent.parent / "run_metadata.json").read_text(encoding="utf-8"))
+    if report["summary"]["status"] != "completed":
+        raise ValueError(f"{name} needs a completed training run.")
+    meta = load_checkpoint(best)["metadata"]
+    settings = meta["training_configuration"]
+    if (meta["fold_index"] != fold or meta.get("model_family") != "hyper_gcn_mti"
+            or meta["model_configuration"].get("hyper_gcn_incidence") != "vertex_topk_v2"
+            or meta["split_manifest_hash"] != split["split_hash"]):
+        raise ValueError(f"{best} is not the corrected Hyper-GCN–MTI checkpoint for this fold and split.")
+    benchmark_settings.add(json.dumps([settings["model"], settings["decoding"]], sort_keys=True))
+    if len(benchmark_settings) > 1:
+        raise ValueError("The attached runs use different model or decoding settings.")
+    remapping = POSE_PATH_REMAPPING or settings["data"]["pose_path_remapping"]
+    checked_inventory(manifest, remapping)
+    metrics = evaluate_partition(best, manifest, split_path, "test", output / name, device=DEVICE,
+                                 cache_folder=CACHE, pose_path_remapping=remapping)
+    predictions[fold] = output / name / "test/predictions.jsonl"
+    print(name, metrics["recognition_greedy"])
+if set(predictions) == set(range(6)):
+    pooled = output / "out_of_fold_metrics.json"
+    run("aggregate_psl_folds", "--manifest", manifest, "--split-manifest", split_path,
+        "--predictions", *(predictions[fold] for fold in range(6)), "--output", pooled)
+    print("Pooled results:", pooled)
+print("Save test results:", output)
+'''),
+    ])
+
+
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/01_data/01_prepare_psl_six_folds.ipynb": build_hyper_psl_prepare,
+    "psl_hyper_gcn_mti/02_training/02_train_psl_hyper_gcn_mti_fold.ipynb": build_hyper_psl_train,
+    "psl_hyper_gcn_mti/03_evaluation/03_evaluate_psl_hyper_gcn_mti_six_folds.ipynb": build_hyper_psl_evaluate,
     "pose_extraction/validate_pose_extraction.ipynb": build_validate_pose_extraction,
     "validation_before_mvs/validate_isharah_before_mvs.ipynb": build_validate_data_before_mvs,
     "validation_before_mvs/validate_training_pipeline_on_isharah.ipynb": build_validate_training,
@@ -926,7 +1152,11 @@ def main(arguments=None) -> int:
     parsed = parser.parse_args(arguments)
     different = []
     for name, builder in NOTEBOOKS.items():
-        text = json.dumps(builder(), indent=1, ensure_ascii=False) + "\n"
+        contents = builder()
+        if name.startswith("psl_hyper_gcn_mti/"):
+            for index, cell in enumerate(contents["cells"], start=1):
+                cell["id"] = f"cell-{index}"
+        text = json.dumps(contents, indent=1, ensure_ascii=False) + "\n"
         path = NOTEBOOK_FOLDER / name
         if parsed.check:
             if not path.exists() or path.read_text(encoding="utf-8") != text:
