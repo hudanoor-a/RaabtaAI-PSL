@@ -37,7 +37,7 @@ from raabta_mvs.dataset import MVSDataset, PreparedSequenceStore, fit_standardiz
 from raabta_mvs.dataset_manifest import check_extraction_version_consistency, compute_manifest_hash, load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import PSL_SIX_FOLD, load_split_manifest, select_fold
 from raabta_mvs.feature_extraction import FeatureStandardizer, build_feature_schema
-from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, architecture_description
+from raabta_mvs.hyper_gcn_mti import EDGE_CENTER_TOPK, HYPER_GCN_MTI, architecture_description
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
 from raabta_mvs.run_provenance import collect_run_provenance, compute_json_hash
 from raabta_mvs.sentence_matching import SentenceBank
@@ -243,11 +243,15 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         saved = resume["metadata"]
         if saved["model_configuration"].get("family", "mvs") != configuration["model"].get("family", "mvs"):
             raise ExperimentDataError("resume requires the checkpoint's model family.")
-        if cslr and (saved["dataset_manifest_hash"] != data.manifest_hash
-                     or saved["preprocessing_configuration"] != data.store.configuration
-                     or saved["model_configuration"] != configuration["model"]
-                     or saved["training_configuration"]["standardization"] != configuration["standardization"]):
-            raise ExperimentDataError("resume requires the same PSL data, preprocessing, standardization and model settings.")
+        if cslr:
+            saved_model = {"hyper_gcn_incidence": EDGE_CENTER_TOPK, **saved["model_configuration"]}
+            if saved_model["hyper_gcn_incidence"] != configuration["model"]["hyper_gcn_incidence"]:
+                raise ExperimentDataError("resume requires the checkpoint's model.hyper_gcn_incidence setting.")
+            if (saved["dataset_manifest_hash"] != data.manifest_hash
+                    or saved["preprocessing_configuration"] != data.store.configuration
+                    or saved_model != configuration["model"]
+                    or saved["training_configuration"]["standardization"] != configuration["standardization"]):
+                raise ExperimentDataError("resume requires the same PSL data, preprocessing, standardization and model settings.")
         if (resume["metadata"]["split_manifest_hash"], resume["metadata"]["fold_index"]) != (
                 data.split_manifest["split_hash"], data_configuration["fold_index"]):
             raise ExperimentDataError("resume requires the checkpoint's frozen split and fold.")
@@ -259,7 +263,7 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     if source:
         check_transfer_source(source["metadata"], schema_description)
     if resume is not None:
-        model_configuration = resume["metadata"]["model_configuration"]
+        model_configuration = saved_model if cslr else resume["metadata"]["model_configuration"]
     minimum = MinimumInputFrames.from_model_configuration(model_configuration)
     training_entries, feasibility = check_ctc_feasibility(data.training_entries, vocabulary, minimum,
                                                           data_configuration["maximum_invalid_alignment_fraction"])
@@ -336,7 +340,7 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         "trainable_parameters": count_trainable_parameters(model), "provenance": collect_run_provenance(configuration),
     }
     if cslr:
-        metadata.update(model_family=HYPER_GCN_MTI, architecture=architecture_description(),
+        metadata.update(model_family=HYPER_GCN_MTI, architecture=architecture_description(model_configuration["hyper_gcn_incidence"]),
                         decoding=configuration["decoding"], validation_wer_units="edits per reference gloss")
     if resume is not None:
         metadata["resumed_from"] = {"path": resume_checkpoint_path, "identity": compute_checkpoint_identity(resume_checkpoint_path),

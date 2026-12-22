@@ -112,7 +112,7 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         if name.endswith("dropout") and not 0 <= value < 1:
             problems.append(f"model.{name} must be in [0, 1)")
     from raabta_mvs.feature_extraction import FEATURE_PRESETS, HYPER_GCN_FEATURE_SCHEMA
-    from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
+    from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, INCIDENCE_MODES
 
     if data["feature_schema"] not in FEATURE_PRESETS:
         problems.append(f"data.feature_schema must be one of {sorted(FEATURE_PRESETS)}")
@@ -129,6 +129,8 @@ def validate_training_configuration(configuration: dict) -> list[str]:
             problems.append("Hyper-GCN–MTI requires PSL scratch training and fold index 0–5")
         if type(model["hyper_gcn_frame_chunk_size"]) is not int or model["hyper_gcn_frame_chunk_size"] < 1:
             problems.append("model.hyper_gcn_frame_chunk_size must be a positive integer")
+        if model["hyper_gcn_incidence"] not in INCIDENCE_MODES:
+            problems.append(f"model.hyper_gcn_incidence must be one of {INCIDENCE_MODES}")
     return problems
 
 

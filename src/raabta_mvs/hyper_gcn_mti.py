@@ -9,6 +9,9 @@ from raabta_mvs.graph_encoder import build_compact_adjacency
 from raabta_mvs.landmark_schema import PART_NAMES
 
 HYPER_GCN_MTI = "hyper_gcn_mti"
+EDGE_CENTER_TOPK = "edge_center_topk_v1"
+VERTEX_TOPK = "vertex_topk_v2"
+INCIDENCE_MODES = (EDGE_CENTER_TOPK, VERTEX_TOPK)
 WIDTH = 64
 HEADS = 4
 VIRTUAL_JOINTS = 4
@@ -22,16 +25,40 @@ OBSERVED_CHANNEL = JOINT_CHANNELS.index("observed")
 USABLE_CHANNEL = JOINT_CHANNELS.index("usable")
 
 
-def architecture_description() -> dict:
+def architecture_description(incidence_mode: str) -> dict:
     return {"joint_embedding_dimension": WIDTH, "spatial_blocks": SPATIAL_DEPTH, "heads": HEADS,
             "virtual_joints": VIRTUAL_JOINTS, "nearest_neighbors": NEIGHBORS, "topology": "compact_89_v1",
+            "incidence": incidence_mode,
             "temporal_blocks": TEMPORAL_DEPTH, "cycle_widths": list(CYCLE_WIDTHS),
             "fusion_dimension": FUSION_WIDTH, "region_order": list(PART_NAMES), "block_dropout": BLOCK_DROPOUT}
 
 
+def nearest_memberships(relations: torch.Tensor, eligible: torch.Tensor, self_edges: torch.Tensor,
+                        neighbors: int) -> torch.Tensor:
+    """Per-vertex soft assignments to eligible edge centers, including the vertex itself."""
+    squared_norm = relations.square().sum(dim=-1, keepdim=True)
+    distance_squared = squared_norm + squared_norm.transpose(-1, -2) - 2 * (relations @ relations.transpose(-1, -2))
+    # Give self the unique zero score so that ties between identical embeddings retain self.
+    scores = -(distance_squared.clamp_min(1e-8).sqrt())
+    scores = scores.masked_fill(self_edges, 0).masked_fill(~eligible[:, None, None, :], -torch.inf)
+    scores, indices = scores.topk(min(neighbors, scores.size(-1)), dim=-1)
+    valid_links = torch.isfinite(scores) & eligible[:, None, :, None]
+    weights = scores.masked_fill(~valid_links, torch.finfo(scores.dtype).min).softmax(dim=-1)
+    return torch.zeros_like(distance_squared).scatter(-1, indices, weights.masked_fill(~valid_links, 0))
+
+
+def mean_hypergraph_messages(incidence: torch.Tensor, values: torch.Tensor) -> torch.Tensor:
+    """Apply Dv^-1 H De^-1 H^T to values using vertex-by-edge incidence and unit edge weights."""
+    edge_degree = incidence.sum(dim=-2).unsqueeze(-1)
+    edge_values = (incidence.transpose(-1, -2) @ values) / edge_degree.clamp_min(1e-8)
+    vertex_degree = incidence.sum(dim=-1, keepdim=True)
+    return (incidence @ edge_values) / vertex_degree.clamp_min(1e-8)
+
+
 class HyperGCNBlock(nn.Module):
-    def __init__(self, adjacency: torch.Tensor):
+    def __init__(self, adjacency: torch.Tensor, incidence_mode: str):
         super().__init__()
+        self.incidence_mode = incidence_mode
         self.virtual = nn.Parameter(torch.empty(VIRTUAL_JOINTS, WIDTH))
         nn.init.normal_(self.virtual, std=0.02)
         self.relations = nn.Linear(WIDTH, WIDTH)
@@ -54,22 +81,15 @@ class HyperGCNBlock(nn.Module):
         values = self.values(nodes).unflatten(-1, (HEADS, -1)).transpose(1, 2)
         values = values.masked_fill(~eligible[:, None, :, None], 0)
 
-        # Rows are edge centers. Include the center even when learned distances tie.
         with torch.autocast(device_type=joints.device.type, enabled=False):
-            relations = relations.float()
-            squared_norm = relations.square().sum(dim=-1, keepdim=True)
-            distance_squared = squared_norm + squared_norm.transpose(-1, -2) - 2 * (relations @ relations.transpose(-1, -2))
-            scores = -(distance_squared.clamp_min(1e-8).sqrt())
-            scores = scores.masked_fill(self.self_edges, 0).masked_fill(~eligible[:, None, None, :], -torch.inf)
-            scores, neighbors = scores.topk(NEIGHBORS, dim=-1)
-            valid_links = torch.isfinite(scores) & eligible[:, None, :, None]
-            weights = scores.masked_fill(~valid_links, torch.finfo(scores.dtype).min).softmax(dim=-1)
-            weights = weights.masked_fill(~valid_links, 0)
-            membership = torch.zeros_like(distance_squared).scatter(-1, neighbors, weights)
-            # Edge averages followed by vertex averages, using the same memberships in both passes.
-            edge_values = membership @ values.float()
-            incidence = membership.transpose(-1, -2)
-            adaptive = (incidence @ edge_values) / incidence.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+            membership = nearest_memberships(relations.float(), eligible, self.self_edges, NEIGHBORS)
+            if self.incidence_mode == EDGE_CENTER_TOPK:
+                # Preserve the original operation order so earlier checkpoints reproduce their outputs.
+                edge_values = membership @ values.float()
+                incidence = membership.transpose(-1, -2)
+                adaptive = (incidence @ edge_values) / incidence.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+            else:
+                adaptive = mean_hypergraph_messages(membership, values.float())
             degree = eligible.float() @ self.topology.T
             physical = (self.topology @ values.float()) / degree[:, None, :, None].clamp_min(1)
             mixing = self.mixing.sigmoid()
@@ -112,13 +132,15 @@ class MTIBlock(nn.Module):
 class HyperGCNMTIEncoder(nn.Module):
     output_dimension = FUSION_WIDTH
 
-    def __init__(self, input_dimension: int, description: dict | None, frame_chunk_size: int):
+    def __init__(self, input_dimension: int, description: dict | None, frame_chunk_size: int, incidence_mode: str):
         super().__init__()
         schema = build_feature_schema(HYPER_GCN_FEATURE_SCHEMA)
         if not description or description["identity"] != schema.identity or input_dimension != schema.dimension:
             raise ValueError(f"{HYPER_GCN_MTI} requires {HYPER_GCN_FEATURE_SCHEMA}")
         if type(frame_chunk_size) is not int or frame_chunk_size < 1:
             raise ValueError("model.hyper_gcn_frame_chunk_size must be a positive integer")
+        if incidence_mode not in INCIDENCE_MODES:
+            raise ValueError(f"model.hyper_gcn_incidence must be one of {INCIDENCE_MODES}")
         self.frame_chunk_size = frame_chunk_size
         selection = schema.selection
         self.joint_ids = nn.Parameter(torch.empty(selection.joint_count, WIDTH))
@@ -126,7 +148,7 @@ class HyperGCNMTIEncoder(nn.Module):
         self.embed = nn.Linear(len(JOINT_CHANNELS), WIDTH)
         self.norm = nn.LayerNorm(WIDTH)
         adjacency = build_compact_adjacency(selection)
-        self.spatial = nn.ModuleList(HyperGCNBlock(adjacency) for _ in range(SPATIAL_DEPTH))
+        self.spatial = nn.ModuleList(HyperGCNBlock(adjacency, incidence_mode) for _ in range(SPATIAL_DEPTH))
         self.temporal = nn.ModuleList(MTIBlock() for _ in range(TEMPORAL_DEPTH))
         self.region_sizes = [len(selection.positions_of_part(part)) for part in PART_NAMES]
         self.fuse = nn.Sequential(nn.Linear(len(PART_NAMES) * (WIDTH + 1), self.output_dimension),

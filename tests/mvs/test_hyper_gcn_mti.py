@@ -11,7 +11,9 @@ from raabta_mvs.dataset_splitting import (PARTITIONS, PSL_SIGNER_FOLDS, PSL_SIX_
                                           compute_split_hash, create_split_manifest, load_split_manifest, write_split_manifest)
 from raabta_mvs.experiment_pipeline import MinimumInputFrames
 from raabta_mvs.feature_extraction import (HYPER_GCN_FEATURE_SCHEMA, FeatureStandardizer, build_feature_schema, extract_features)
-from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, WIDTH, CycleFC
+from raabta_mvs.graph_encoder import build_compact_adjacency
+from raabta_mvs.hyper_gcn_mti import (HYPER_GCN_MTI, VERTEX_TOPK, WIDTH, CycleFC, HyperGCNBlock,
+                                      mean_hypergraph_messages, nearest_memberships)
 from raabta_mvs.model import RaabtaMVS
 from raabta_mvs.pose_loading import read_pose_file
 from raabta_mvs.pose_preprocessing import normalise_pose_clip
@@ -66,6 +68,48 @@ def test_structured_feature_masks_and_training_only_statistics(tmp_path):
     np.testing.assert_array_equal(standardized[:, schema.binary_columns()], features[:, schema.binary_columns()])
 
 
+def test_incidence_uses_vertex_choices_and_both_degree_normalizers():
+    relations = torch.tensor([[[[0.0], [1.0], [3.0], [3.1]]]])
+    eligible = torch.tensor([[True, True, True, False]])
+    incidence = nearest_memberships(relations, eligible, torch.eye(4, dtype=torch.bool), neighbors=2)[0, 0]
+    weights = torch.softmax(torch.tensor([0.0, -1.0]), dim=0)
+    far_weights = torch.softmax(torch.tensor([0.0, -2.0]), dim=0)
+    expected = torch.tensor([[weights[0], weights[1], 0, 0],
+                             [weights[1], weights[0], 0, 0],
+                             [0, far_weights[1], far_weights[0], 0],
+                             [0, 0, 0, 0]])
+    torch.testing.assert_close(incidence, expected)
+    assert not torch.equal(incidence, incidence.T)
+
+    values = torch.tensor([[2.0], [4.0], [10.0], [1000.0]])
+    valid = expected[:3, :3]
+    reference = torch.linalg.inv(torch.diag(valid.sum(1))) @ valid @ torch.linalg.inv(torch.diag(valid.sum(0))) @ valid.T
+    messages = mean_hypergraph_messages(incidence, values)
+    torch.testing.assert_close(messages[:3], reference @ values[:3])
+    assert messages[3].item() == 0
+
+
+def test_spatial_block_wrist_bridges_and_virtual_connections():
+    selection = build_feature_schema(HYPER_GCN_FEATURE_SCHEMA).selection
+    adjacency = build_compact_adjacency(selection)
+    index = selection.joint_indices.index
+    assert adjacency[index(15), index(33)] == adjacency[index(16), index(54)] == 1
+    assert adjacency[index(15), index(54)] == adjacency[index(16), index(33)] == 0
+    block = HyperGCNBlock(adjacency, VERTEX_TOPK).eval()
+    assert not block.topology[89:, :89].any()
+    torch.testing.assert_close(block.topology[89:, 89:], torch.eye(4))
+    with torch.no_grad():
+        block.relations.weight.zero_()
+        block.relations.bias.zero_()
+    inputs = torch.zeros(2, 89, WIDTH)
+    usable = torch.zeros(2, 89, dtype=torch.bool)
+    usable[0, index(15)] = True  # the only physical vertex attends to itself and the four eligible virtual vertices
+    output = block(inputs, usable)
+    assert output.shape == inputs.shape and not output[~usable].any()
+    output[0, index(15), 0].backward()
+    assert block.virtual.grad.abs().sum() > 0
+
+
 def test_cycle_fc_centered_offsets_do_not_wrap_or_use_masked_sources():
     cycle = CycleFC(5)
     with torch.no_grad():
@@ -74,16 +118,18 @@ def test_cycle_fc_centered_offsets_do_not_wrap_or_use_masked_sources():
     values = torch.arange(1, 5, dtype=torch.float32).view(1, 4, 1, 1).expand(1, 4, 2, WIDTH)
     usable = torch.ones(1, 4, 2, dtype=torch.bool)
     usable[0, 1, 0] = False
+    values = values.clone()
+    values[:, :, 1] += 100
     shifted = cycle(values, usable)
     assert shifted[0, 0, 0, :5].tolist() == [0, 0, 1, 0, 3]
-    assert shifted[0, 0, 1, :5].tolist() == [0, 0, 1, 2, 3]
-    assert shifted[0, -1, 1, :5].tolist() == [2, 3, 4, 0, 0]
+    assert shifted[0, 0, 1, :5].tolist() == [0, 0, 101, 102, 103]
+    assert shifted[0, -1, 1, :5].tolist() == [102, 103, 104, 0, 0]
 
 
 def test_model_time_padding_empty_frame_and_ctc_backward():
     torch.manual_seed(3)
     schema = build_feature_schema(HYPER_GCN_FEATURE_SCHEMA)
-    cfg = {"family": HYPER_GCN_MTI, "hyper_gcn_frame_chunk_size": 4}
+    cfg = {"family": HYPER_GCN_MTI, "hyper_gcn_frame_chunk_size": 4, "hyper_gcn_incidence": VERTEX_TOPK}
     model = RaabtaMVS(schema.dimension, 3, cfg, schema.describe()).eval()
     features = torch.randn(3, 6, 89, 10)
     features[..., 6:8] = 1  # padded frames deliberately have apparent observations

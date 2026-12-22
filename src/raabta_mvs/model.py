@@ -23,11 +23,12 @@ from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from raabta_mvs.graph_encoder import CTRGCNSpatialEncoder
-from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, HyperGCNMTIEncoder
+from raabta_mvs.hyper_gcn_mti import EDGE_CENTER_TOPK, HYPER_GCN_MTI, HyperGCNMTIEncoder
 
 DEFAULT_MODEL_CONFIGURATION = {
     "family": "mvs",
     "hyper_gcn_frame_chunk_size": 32,
+    "hyper_gcn_incidence": EDGE_CENTER_TOPK,
     "spatial_encoder": "linear_projection",
     "graph_topology": "compact_89_v1",
     "graph_channels": [64, 128],
@@ -163,7 +164,8 @@ class RaabtaMVS(nn.Module):
         family = self.configuration["family"]
         if family == HYPER_GCN_MTI:
             self.encoder = HyperGCNMTIEncoder(input_dimension, feature_schema_description,
-                                              self.configuration["hyper_gcn_frame_chunk_size"])
+                                              self.configuration["hyper_gcn_frame_chunk_size"],
+                                              self.configuration["hyper_gcn_incidence"])
         elif family == "mvs":
             self.encoder = RaabtaMVSEncoder(input_dimension, self.configuration, feature_schema_description)
         else:

@@ -58,6 +58,7 @@ augmentation:
 model:
   family: hyper_gcn_mti
   hyper_gcn_frame_chunk_size: 32
+  hyper_gcn_incidence: vertex_topk_v2
   classifier_dropout: 0.20
 
 ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
