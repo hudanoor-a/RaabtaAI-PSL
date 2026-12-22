@@ -111,7 +111,7 @@ Isharah exercises the real GPU pipeline while PSL is being prepared. Task 8 requ
 
 ## One-time setup
 
-1. **Push the branch** `mvs-baseline` to GitHub (the notebooks clone it); record the full commit SHA.
+1. Legacy MVS notebooks pin commit `8d5b0e3f4f9f34305b8fad0b011872436e341187` from GitHub `main`. Use `codex/psl-ctr-gcn-stja-baseline` for the preserved PSL STJA runs.
 2. Secret `github_token1` (read access to `hudanoor-a/RaabtaAI-PSL`) under Add-ons → Secrets in every notebook that clones.
    Alternative: upload the repository as a private Kaggle dataset and set `REPOSITORY_SOURCE = "attached"`.
 3. Keep signer data private: pose datasets, annotations and outputs are private Kaggle datasets. Never publish signer

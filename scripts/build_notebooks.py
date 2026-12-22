@@ -19,8 +19,8 @@ NOTEBOOK_FOLDER = Path(__file__).resolve().parents[1] / "notebooks"
 REPOSITORY_SETTINGS = '''# ---- repository (same in every notebook) ----
 REPOSITORY_SOURCE = "git"                 # "git": clone the private repository with a Kaggle secret | "attached": repository uploaded as a dataset
 GITHUB_REPOSITORY = "hudanoor-a/RaabtaAI-PSL"
-REPOSITORY_BRANCH = "mvs-baseline"        # used only when REPOSITORY_COMMIT is None
-REPOSITORY_COMMIT = None                  # full 40-character SHA for a reproducible run (printed below; record it in EXPERIMENTS.md)
+REPOSITORY_BRANCH = "main"        # used only when REPOSITORY_COMMIT is None
+REPOSITORY_COMMIT = "8d5b0e3f4f9f34305b8fad0b011872436e341187"  # archived MVS baseline on main
 GITHUB_TOKEN_SECRET_NAME = "github_token1"   # Add-ons -> Secrets (read access to the repository)
 ATTACHED_REPOSITORY_PATH = None           # for REPOSITORY_SOURCE = "attached", e.g. "/kaggle/input/raabtaai-psl-code"
 '''
@@ -80,7 +80,10 @@ for item in describe_attached_inputs():
     print(f"  {item['folder']}: {item['files']}")
 '''
 
-MAIN_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace('"mvs-baseline"', '"main"')
+MAIN_REPOSITORY_SETTINGS = REPOSITORY_SETTINGS.replace(
+    'REPOSITORY_COMMIT = "8d5b0e3f4f9f34305b8fad0b011872436e341187"  # archived MVS baseline on main',
+    'REPOSITORY_COMMIT = None  # pin the full commit SHA for a reproducible run',
+)
 PSL_LATEST_SETTINGS = '\n'.join(line for line in MAIN_REPOSITORY_SETTINGS.splitlines()
                                 if not line.startswith("REPOSITORY_COMMIT")).replace(
     '        # used only when REPOSITORY_COMMIT is None', ''
@@ -646,7 +649,7 @@ def build_evaluate_psl_baseline(stja: bool = False) -> dict:
     best_epoch = 69 if stja else 79
     experiment = "MVS-1_PSL_STJA" if stja else "MVS-1_PSL_SCRATCH"
     output_name = "raabta_mvs_psl_stja_evaluation" if stja else "raabta_mvs_psl_baseline_evaluation"
-    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "psl-ablation-stja"')
+    settings = (PSL_LATEST_SETTINGS.replace('REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "codex/psl-ctr-gcn-stja-baseline"')
                 if stja else PSL_LATEST_SETTINGS)
     return notebook([
         markdown(f"""# Evaluate the frozen {model_name} on test
@@ -854,7 +857,7 @@ if LAUNCH_GRADIO:
 
 
 HYPER_SETTINGS = MAIN_REPOSITORY_SETTINGS.replace(
-    'REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "codex/psl-hyper-gcn-mti-cslr"'
+    'REPOSITORY_BRANCH = "main"', 'REPOSITORY_BRANCH = "psl-hyper-gcn-mti-cslr"'
 )
 HYPER_BOOTSTRAP = BOOTSTRAP.replace(
     '    repository = Path("/tmp/RaabtaAI-PSL")',
@@ -1104,20 +1107,20 @@ NOTEBOOKS = {
         "Start from scratch at a 20-epoch cap. Compare the saved validation metrics with the baseline at matching training budgets. "
         "This notebook evaluates validation only.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
-        psl_only=True, repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
+        psl_only=True, repository_branch="codex/psl-ctr-gcn-stja-baseline", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_stja_epochs_21_to_60.ipynb": lambda: build_training_notebook(
         "Continue the PSL joint-and-frame attention ablation through epoch 60",
         "Resume the saved PSL STJA run from its epoch-20 checkpoint. This notebook evaluates validation only.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
         psl_only=True, psl_epoch_cap=60, psl_resume_epoch=20,
-        repository_branch="psl-ablation-stja", spatial_encoder="ctr_gcn_stja"),
+        repository_branch="codex/psl-ctr-gcn-stja-baseline", spatial_encoder="ctr_gcn_stja"),
     "training/resume_psl_stja_epochs_61_to_100.ipynb": lambda: build_training_notebook(
         "Continue the PSL joint-and-frame attention ablation through epoch 100",
         "Resume the saved PSL STJA run from epoch 60. Validation early stopping is disabled for this run. "
         "The learning-rate scheduler and best-checkpoint selection still use validation WER. "
         "The training log reports validation metrics for each epoch, including epoch 100.",
         "psl_scratch", "MVS-1_PSL_STJA", "configs/mvs_training.yaml", "leave empty for PSL scratch training",
-        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="psl-ablation-stja",
+        psl_only=True, psl_epoch_cap=100, psl_resume_epoch=60, repository_branch="codex/psl-ctr-gcn-stja-baseline",
         spatial_encoder="ctr_gcn_stja", disable_early_stopping=True),
     "training/resume_psl_epochs_21_to_50.ipynb": lambda: build_training_notebook(
         "Continue RaabtaAI PSL training through epoch 50", "Resume the saved PSL scratch run from its epoch-20 checkpoint.",

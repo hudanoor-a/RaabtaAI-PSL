@@ -14,7 +14,7 @@ Earlier Hyper-GCN–MTI checkpoints used edge-center top-k, where each center se
 
 ## Kaggle notebook workflow
 
-Import the local notebooks from [`notebooks/psl_hyper_gcn_mti/`](../notebooks/psl_hyper_gcn_mti/) in the order below. Keep each notebook private and enable Internet in Kaggle Settings. Each notebook clones `hudanoor-a/RaabtaAI-PSL` from `codex/psl-hyper-gcn-mti-cslr`. For an authenticated clone, enable the same `github_token1` Kaggle Secret used by the old PSL notebooks. If the repo is readable anonymously, set `GITHUB_TOKEN_SECRET_NAME = None`. Pin the printed `REPOSITORY_COMMIT` in the stage-02 and stage-03 settings and reuse it for the benchmark runs and any resumes.
+Import the local notebooks from [`notebooks/psl_hyper_gcn_mti/`](../notebooks/psl_hyper_gcn_mti/) in the order below. Keep each notebook private and enable Internet in Kaggle Settings. Each notebook clones `hudanoor-a/RaabtaAI-PSL` from `psl-hyper-gcn-mti-cslr`. For an authenticated clone, enable the same `github_token1` Kaggle Secret used by the old PSL notebooks. If the repo is readable anonymously, set `GITHUB_TOKEN_SECRET_NAME = None`. Pin the printed `REPOSITORY_COMMIT` in the stage-02 and stage-03 settings and reuse it for the benchmark runs and any resumes.
 
 | Stage | Kaggle inputs | Run and save |
 | --- | --- | --- |
