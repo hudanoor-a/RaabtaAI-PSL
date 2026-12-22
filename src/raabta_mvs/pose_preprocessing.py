@@ -48,6 +48,7 @@ DEFAULT_PREPROCESSING = {
     "coordinate_dimensions": 2,
     "minimum_body_joint_visibility": 0.5,
     "use_recovered_hands": True,
+    "strict_hand_frame_bounds": False,
     "normalization": {"origin": "shoulder_midpoint", "scale": "median_valid_shoulder_width", "minimum_shoulder_visibility": 0.5,
                       "minimum_valid_shoulder_frames": 5, "epsilon": 0.000001, "maximum_origin_fill_gap_in_frames": 15},
     "interpolation": {"enabled": False, "maximum_gap_in_frames": 2, "maximum_gap_in_seconds": 0.10,
@@ -157,7 +158,14 @@ def normalise_pose_clip(clip: PoseClip, configuration: dict | None = None) -> No
             hand_source[recovered, slot] = 0
     origin, scale, reliable, reference_notes = compute_reference_frames(clip, scale_xy, configuration["normalization"])
     notes.extend(reference_notes)
-    joints = read_xyz_joints(clip.landmarks)[:, list(selection.joint_indices), :dimensions].astype(np.float64)
+    raw_xyz = read_xyz_joints(clip.landmarks)
+    if configuration["strict_hand_frame_bounds"]:
+        for part_index, hand in enumerate(COMPONENTS[1:3], 1):
+            xy = raw_xyz[:, hand.joint_slice, :2]
+            valid = joint_mask_all[:, hand.joint_slice]
+            valid &= ((xy >= 0) & (xy <= 1)).all(axis=-1)
+            part_mask[:, part_index] = valid.any(axis=-1)
+    joints = raw_xyz[:, list(selection.joint_indices), :dimensions].astype(np.float64)
     joints[:, :, :2] = (joints[:, :, :2] * scale_xy - origin[:, None, :]) / scale
     if dimensions == 3:
         joints[:, :, 2] = joints[:, :, 2] * scale_xy[0] / scale

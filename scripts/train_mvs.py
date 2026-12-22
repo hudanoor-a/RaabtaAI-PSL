@@ -51,7 +51,10 @@ def main(arguments=None) -> int:
         device = str(select_device(configuration["training"]["device"]))
         metrics = evaluate_partition(best, configuration["data"]["manifest_path"], configuration["data"]["split_manifest_path"], "validation",
                                      folder / "evaluation", configuration["data"]["sentence_bank_path"], device=device,
-                                     calibrate_rejection=not result["sentence_bank_source"].startswith("none"),
+                                     calibrate_rejection=result["sentence_bank_source"] not in ("gloss recognition", "none (no Urdu text in the annotations)"),
+                                     use_beam_search=configuration["decoding"]["beam_search"]["enabled"],
+                                     beam_width=configuration["decoding"]["beam_search"]["beam_width"],
+                                     token_pruning_top_k=configuration["decoding"]["beam_search"]["token_pruning_top_k"],
                                      cache_folder=configuration["data"]["cache_folder"],
                                      pose_path_remapping=configuration["data"]["pose_path_remapping"])
         print(json.dumps({"validation_wer_greedy": metrics["recognition_greedy"]["word_error_rate"],

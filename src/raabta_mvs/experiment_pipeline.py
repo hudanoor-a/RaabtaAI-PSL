@@ -35,8 +35,9 @@ from raabta_mvs.configuration import save_configuration
 from raabta_mvs.ctc_decoding import count_required_ctc_frames
 from raabta_mvs.dataset import MVSDataset, PreparedSequenceStore, fit_standardizer
 from raabta_mvs.dataset_manifest import check_extraction_version_consistency, compute_manifest_hash, load_manifest, remap_pose_paths
-from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
+from raabta_mvs.dataset_splitting import PSL_SIX_FOLD, load_split_manifest, select_fold
 from raabta_mvs.feature_extraction import FeatureStandardizer, build_feature_schema
+from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, architecture_description
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
 from raabta_mvs.run_provenance import collect_run_provenance, compute_json_hash
 from raabta_mvs.sentence_matching import SentenceBank
@@ -56,6 +57,12 @@ class MinimumInputFrames:
 
     def __init__(self, kernel_sizes: list[int], strides: list[int]):
         self.kernel_sizes, self.strides = list(kernel_sizes), list(strides)
+
+    @classmethod
+    def from_model_configuration(cls, model: dict) -> "MinimumInputFrames":
+        if model.get("family") == HYPER_GCN_MTI:
+            return cls([], [])
+        return cls(model["temporal_kernel_sizes"], model["temporal_strides"])
 
     def output_length(self, length: int) -> int:
         for kernel, stride in zip(self.kernel_sizes, self.strides):
@@ -90,13 +97,17 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
         raise ExperimentDataError("data.manifest_path and data.split_manifest_path are required (scripts/build_dataset_manifest.py, "
                                   "scripts/create_dataset_splits.py).")
     all_entries = load_manifest(data["manifest_path"])
-    entries = remap_pose_paths([entry for entry in all_entries if entry["dataset_name"] == data["dataset_name"]], data["pose_path_remapping"])
+    inventory = [entry for entry in all_entries if entry["dataset_name"] == data["dataset_name"]]
+    entries = remap_pose_paths(inventory, data["pose_path_remapping"])
     if not entries:
         raise ExperimentDataError(f"the manifest has no {data['dataset_name']} clips.")
     check_extraction_version_consistency(entries, data["allow_mixed_extraction_versions"])
     split = load_split_manifest(data["split_manifest_path"], entries)
     if split["dataset_name"] != data["dataset_name"]:
         raise ExperimentDataError(f"split manifest is for {split['dataset_name']}, not {data['dataset_name']}.")
+    cslr = configuration["model"].get("family") == HYPER_GCN_MTI
+    if cslr and split["protocol"] != PSL_SIX_FOLD:
+        raise ExperimentDataError("Hyper-GCN–MTI requires --protocol psl_six_fold.")
     fold = select_fold(split, data["fold_index"])
     by_id = {entry["clip_id"]: entry for entry in entries}
     partitions = {name: [dict(by_id[clip]) for clip in fold["clips"][name]] for name in partitions_needed}
@@ -114,7 +125,12 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
             if sequence is None:
                 reasons[name][f"not_ready:{information['status']}"] += 1
                 continue
+            if cslr and not sequence.joint_mask.any():
+                reasons[name]["not_ready:fully_unusable_pose"] += 1
+                continue
             entry["prepared_frames"] = sequence.frame_count
+            if cslr:
+                entry["prepared_hand_coverage"] = sequence.part_mask[:, 1:3].mean(axis=0).tolist()
             entry["normalization_reliable"] = sequence.normalization_reliable
             time_bases[information.get("time_base", "unknown").split(";")[0]] += 1
             ready[name].append(entry)
@@ -133,7 +149,7 @@ def prepare_experiment_data(configuration: dict, partitions_needed: tuple = ("tr
     if not training_entries:
         raise ExperimentDataError(f"no usable training clips: {dict(reasons['train'])}")
     summary = {"dataset_name": data["dataset_name"], "fold_index": data["fold_index"], "split_protocol": split["protocol"],
-               "split_hash": split["split_hash"], "manifest_hash": compute_manifest_hash(entries),
+               "split_hash": split["split_hash"], "manifest_hash": compute_manifest_hash(inventory if cslr else entries),
                "intended_clips": {name: len(values) for name, values in partitions.items()},
                "ready_clips": {name: len(values) for name, values in ready.items()},
                "training_clips": len(training_entries), "validation_clips": len(validation_entries),
@@ -152,7 +168,7 @@ def check_ctc_feasibility(entries: list[dict], vocabulary: GlossVocabulary, mini
     feasible, infeasible = [], []
     for entry in entries:
         targets = vocabulary.encode(entry["gloss_sequence"])
-        if minimum.output_length(entry["prepared_frames"]) >= count_required_ctc_frames(targets):
+        if targets and minimum.output_length(entry["prepared_frames"]) >= count_required_ctc_frames(targets):
             feasible.append(entry)
         else:
             infeasible.append({"clip_id": entry["clip_id"], "frames": entry["prepared_frames"], "glosses": len(targets),
@@ -177,6 +193,8 @@ def build_data_loader(dataset: MVSDataset, batch_size: int, shuffle: bool, confi
 
 
 def build_sentence_bank(configuration: dict, data: ExperimentData, vocabulary: GlossVocabulary) -> tuple[SentenceBank | None, list[dict], str]:
+    if configuration["model"].get("family") == HYPER_GCN_MTI:
+        return None, [], "gloss recognition"
     path = configuration["data"]["sentence_bank_path"]
     if path:
         entries = load_sentence_bank(path)
@@ -218,9 +236,18 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     source = None
     if mode in ("psl_transfer", "isharah_intermediate") and resume is None:
         source = load_checkpoint(configuration["transfer"]["source_checkpoint_path"], "cpu")
-    data = prepare_experiment_data(configuration, ("train", "validation"))
+    cslr = configuration["model"].get("family") == HYPER_GCN_MTI
+    data = prepare_experiment_data(configuration, ("train", "validation", "test") if cslr else ("train", "validation"))
     schema_description = data.schema.describe()
     if resume is not None:
+        saved = resume["metadata"]
+        if saved["model_configuration"].get("family", "mvs") != configuration["model"].get("family", "mvs"):
+            raise ExperimentDataError("resume requires the checkpoint's model family.")
+        if cslr and (saved["dataset_manifest_hash"] != data.manifest_hash
+                     or saved["preprocessing_configuration"] != data.store.configuration
+                     or saved["model_configuration"] != configuration["model"]
+                     or saved["training_configuration"]["standardization"] != configuration["standardization"]):
+            raise ExperimentDataError("resume requires the same PSL data, preprocessing, standardization and model settings.")
         if (resume["metadata"]["split_manifest_hash"], resume["metadata"]["fold_index"]) != (
                 data.split_manifest["split_hash"], data_configuration["fold_index"]):
             raise ExperimentDataError("resume requires the checkpoint's frozen split and fold.")
@@ -233,7 +260,7 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         check_transfer_source(source["metadata"], schema_description)
     if resume is not None:
         model_configuration = resume["metadata"]["model_configuration"]
-    minimum = MinimumInputFrames(model_configuration["temporal_kernel_sizes"], model_configuration["temporal_strides"])
+    minimum = MinimumInputFrames.from_model_configuration(model_configuration)
     training_entries, feasibility = check_ctc_feasibility(data.training_entries, vocabulary, minimum,
                                                           data_configuration["maximum_invalid_alignment_fraction"])
     if resume is not None:
@@ -270,9 +297,32 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
     validation_loader, _ = build_data_loader(validation_dataset, data_configuration["validation_batch_size"], False, configuration, device)
     training_wer_loader = build_data_loader(training_wer_dataset, data_configuration["validation_batch_size"], False, configuration, device)[0] \
         if training_wer_dataset else None
+    if not training_entries:
+        raise ExperimentDataError("no CTC-feasible training clips.")
     if not data.validation_entries:
         raise ExperimentDataError("no validation clips: checkpoint selection on validation WER is impossible.")
     sentence_bank, bank_entries, bank_source = build_sentence_bank(configuration, data, vocabulary)
+    failed_validation_references = []
+    if cslr:
+        ready_validation_ids = {entry["clip_id"] for entry in data.validation_entries}
+        failed_validation_references = [entry["gloss_sequence"] for entry in data.partitions["validation"]
+                                        if entry["annotation_status"] == "verified" and entry["clip_id"] not in ready_validation_ids]
+        data.summary["failed_annotated_validation_clips"] = len(failed_validation_references)
+        data.summary["partition_audit"] = {}
+        for partition, entries in data.partitions.items():
+            ready = data.ready[partition]
+            glosses = [entry["gloss_sequence"] for entry in entries if entry["annotation_status"] == "verified"]
+            hand_coverage = [entry["prepared_hand_coverage"] for entry in ready]
+            data.summary["partition_audit"][partition] = {
+                "signers": data.fold["signers"][partition],
+                "clips_by_signer": dict(Counter(entry["signer_id"] for entry in entries)),
+                "unique_verified_gloss_sequences": len({tuple(sequence) for sequence in glosses}),
+                "vocabulary_coverage": measure_out_of_vocabulary(vocabulary, glosses),
+                "prepared_frame_counts": {entry["clip_id"]: entry["prepared_frames"] for entry in ready},
+                "source_duration_seconds": {entry["clip_id"]: (entry.get("quality") or {}).get("duration_seconds")
+                                            for entry in entries},
+                "mean_left_right_hand_frame_coverage": np.mean(hand_coverage, axis=0).tolist() if hand_coverage else None,
+            }
     write_experiment_files(output_folder, configuration, data, vocabulary, standardizer, bank_entries, feasibility, statistics_source)
     metadata = {
         "experiment_name": experiment["name"], "training_mode": mode, "model_configuration": model_configuration,
@@ -285,6 +335,9 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         "rejection": configuration["rejection"], "transfer": transfer_report, "training_data_summary": data.summary,
         "trainable_parameters": count_trainable_parameters(model), "provenance": collect_run_provenance(configuration),
     }
+    if cslr:
+        metadata.update(model_family=HYPER_GCN_MTI, architecture=architecture_description(),
+                        decoding=configuration["decoding"], validation_wer_units="edits per reference gloss")
     if resume is not None:
         metadata["resumed_from"] = {"path": resume_checkpoint_path, "identity": compute_checkpoint_identity(resume_checkpoint_path),
                                     "configuration_changes": describe_configuration_changes(resume["metadata"]["training_configuration"], configuration)}
@@ -296,7 +349,8 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
                 experiment["name"], len(training_entries), len(data.validation_entries), data.schema.dimension, vocabulary.size_including_blank,
                 metadata["trainable_parameters"], device)
     context = TrainingContext(model, train_loader, train_dataset, train_sampler, validation_loader, training_wer_loader, vocabulary,
-                              sentence_bank, configuration, output_folder, device, metadata, deadline)
+                              sentence_bank, configuration, output_folder, device, metadata, deadline,
+                              failed_validation_references=failed_validation_references)
     summary = run_training(context, phases, resume)
     run_metadata = {"experiment": experiment["name"], "training_mode": mode, "summary": summary, "phases": [phase.__dict__ for phase in phases],
                     "transfer": transfer_report, "ctc_feasibility": feasibility, "trainable_parameters": metadata["trainable_parameters"],

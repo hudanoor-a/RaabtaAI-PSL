@@ -17,7 +17,7 @@ import sys
 from script_setup import configure_logging
 
 from raabta_mvs.dataset_manifest import load_manifest
-from raabta_mvs.dataset_splitting import create_split_manifest, write_split_manifest
+from raabta_mvs.dataset_splitting import PSL_SIX_FOLD, create_split_manifest, write_split_manifest
 
 
 def main(arguments=None) -> int:
@@ -26,7 +26,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--dataset-name", required=True)
     parser.add_argument("--protocol", default="signer_independent",
-                        choices=("signer_independent", "grouped_cross_validation", "unseen_sentence", "unseen_signer_and_sentence"))
+                        choices=(PSL_SIX_FOLD, "signer_independent", "grouped_cross_validation", "unseen_sentence", "unseen_signer_and_sentence"))
     parser.add_argument("--seed", type=int, default=20261125)
     parser.add_argument("--folds", type=int, default=4)
     parser.add_argument("--validation-signers", type=int)

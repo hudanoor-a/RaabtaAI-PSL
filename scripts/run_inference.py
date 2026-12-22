@@ -1,6 +1,6 @@
-"""Translate ONE complete PSL clip (video or pre-extracted pose file) into a verified Urdu sentence, or reject it.
+"""Recognize one complete PSL clip (video or pre-extracted pose). Hyper-GCN–MTI returns an ordered gloss transcript.
 
-Closed-set: the output is always a sentence from the verified bank, or a rejection. Exactly one of --video / --pose-file.
+Legacy checkpoints can retrieve verified Urdu sentences. Give exactly one of --video / --pose-file.
 --calibration-file is the REJECTION threshold calibration (rejection_calibration.json from validation);
 --hand-recovery-calibration-file is the extraction's hand-recovery calibration, used only for --video.
 For --video the existing extraction CLI runs in --pose-python (the Python 3.12 MediaPipe environment).
@@ -50,7 +50,7 @@ def main(arguments=None) -> int:
     if parsed.output_json:
         Path(parsed.output_json).write_text(text, encoding="utf-8")
     sys.stdout.buffer.write((text + "\n").encode("utf-8"))
-    return 0 if result["status"] in ("accepted", "rejected") else 1
+    return 0 if result["status"] in ("recognized", "accepted", "rejected") else 1
 
 
 if __name__ == "__main__":

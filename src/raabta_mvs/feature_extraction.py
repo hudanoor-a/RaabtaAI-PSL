@@ -40,11 +40,16 @@ from raabta_mvs.landmark_schema import HAND_MIDDLE_FINGER_MCP, HAND_WRIST, JOINT
 from raabta_mvs.pose_preprocessing import NormalizedSequence
 from raabta_mvs.run_provenance import compute_json_hash
 
-FEATURE_GROUPS = ("global_coordinates", "joint_validity", "part_validity", "hand_local_coordinates", "hand_local_validity",
+HYPER_GCN_FEATURE_SCHEMA = "hyper_gcn_mti_89x10_v1"
+JOINT_CHANNELS = ("global_x", "global_y", "wrist_relative_x", "wrist_relative_y",
+                  "displacement_x", "displacement_y", "observed", "usable", "relative_valid", "displacement_valid")
+FEATURE_GROUPS = ("structured_joint_features", "global_coordinates", "joint_validity", "part_validity", "hand_local_coordinates", "hand_local_validity",
                   "motion", "motion_validity", "bone_vectors", "bone_validity")
 FEATURE_SCHEMA_VERSION = "mvs_feature_schema_v1"
 CORE_GROUPS = ("global_coordinates", "joint_validity", "part_validity")
 FEATURE_PRESETS = {
+    HYPER_GCN_FEATURE_SCHEMA: {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2,
+                               "groups": ("structured_joint_features",)},
     "r1": {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2, "groups": ("global_coordinates",)},
     "mvs_core": {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2, "groups": CORE_GROUPS},
     "r3": {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2,
@@ -94,7 +99,7 @@ class FeatureSchema:
     def group_widths(self) -> dict:
         joints, dimensions, edges = self.selection.joint_count, self.coordinate_dimensions, len(self.selection.bone_edges)
         hand_joints = sum(len(positions) for positions in self.hand_positions())
-        widths = {"global_coordinates": joints * dimensions, "joint_validity": joints, "part_validity": len(PART_NAMES),
+        widths = {"structured_joint_features": joints * len(JOINT_CHANNELS), "global_coordinates": joints * dimensions, "joint_validity": joints, "part_validity": len(PART_NAMES),
                   "hand_local_coordinates": hand_joints * 2, "hand_local_validity": hand_joints, "motion": joints * dimensions,
                   "motion_validity": joints, "bone_vectors": edges * dimensions, "bone_validity": edges}
         return {group: widths[group] for group in self.groups}
@@ -104,6 +109,8 @@ class FeatureSchema:
         return int(sum(self.group_widths().values()))
 
     def binary_columns(self) -> np.ndarray:
+        if self.name == HYPER_GCN_FEATURE_SCHEMA:
+            return np.tile([False] * 6 + [True] * 4, self.selection.joint_count)
         flags = []
         for group, width in self.group_widths().items():
             flags.extend([group in BINARY_GROUPS] * width)
@@ -122,6 +129,10 @@ class FeatureSchema:
         description["identity"] = compute_json_hash({key: description[key] for key in ("name", "coordinate_dimensions", "groups",
                                                                                          "use_recovered_hands")}
                                                     | {"joints": list(self.selection.joint_indices)})[:16]
+        if self.name == HYPER_GCN_FEATURE_SCHEMA:
+            description.update(format_version=HYPER_GCN_FEATURE_SCHEMA, joint_channels=list(JOINT_CHANNELS),
+                               region_order=list(PART_NAMES), global_coordinate_layout="joint-major: joint * 10 + channel")
+            description["identity"] = compute_json_hash(description)[:16]
         return description
 
     @property
@@ -170,8 +181,32 @@ def compute_hand_local_coordinates(sequence: NormalizedSequence, schema: Feature
     return np.concatenate(values, axis=1), np.concatenate(valid, axis=1)
 
 
+def extract_structured_joint_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tuple[np.ndarray, np.ndarray]:
+    positions = sequence.positions[..., :2]
+    usable = sequence.joint_mask
+    observed = sequence.observed_joint_mask
+    relative = np.zeros_like(positions)
+    relative_valid = np.zeros_like(usable)
+    for hand in schema.hand_positions():
+        wrist = hand[HAND_WRIST]
+        relative[:, hand] = positions[:, hand] - positions[:, wrist:wrist + 1]
+        relative_valid[:, hand] = usable[:, hand] & usable[:, wrist:wrist + 1] & observed[:, wrist:wrist + 1]
+    displacement = np.zeros_like(positions)
+    displacement[1:] = positions[1:] - positions[:-1]
+    displacement_valid = np.zeros_like(usable)
+    displacement_valid[1:] = usable[1:] & usable[:-1]
+    features = np.concatenate((positions, relative, displacement, observed[..., None], usable[..., None],
+                               relative_valid[..., None], displacement_valid[..., None]), axis=-1)
+    valid = np.concatenate((np.repeat(np.stack((usable, relative_valid, displacement_valid), axis=-1), 2, axis=-1),
+                            np.ones((*usable.shape, 4), dtype=bool)), axis=-1)
+    return (np.where(valid, features, 0).reshape(sequence.frame_count, schema.dimension).astype(np.float32),
+            valid.reshape(sequence.frame_count, schema.dimension))
+
+
 def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tuple[np.ndarray, np.ndarray]:
     """(features (T, D) float32, value_valid (T, D) bool). Binary columns are always 'valid'."""
+    if schema.name == HYPER_GCN_FEATURE_SCHEMA:
+        return extract_structured_joint_features(sequence, schema)
     frames = sequence.frame_count
     dimensions = schema.coordinate_dimensions
     positions = sequence.positions[:, :, :dimensions].astype(np.float64)
@@ -230,6 +265,7 @@ class FeatureStandardizer:
     def __init__(self, schema: FeatureSchema, minimum_standard_deviation: float = 1e-4, clipping_standard_deviations: float = 5.0,
                  enabled: bool = True):
         self.schema_identity = schema.identity
+        self.minimum_variance_samples = 1 if schema.name == HYPER_GCN_FEATURE_SCHEMA else 2
         self.binary = schema.binary_columns()
         self.minimum_standard_deviation = minimum_standard_deviation
         self.clipping_standard_deviations = clipping_standard_deviations
@@ -252,7 +288,7 @@ class FeatureStandardizer:
     def finalise(self, fitted_on: dict) -> None:
         with np.errstate(invalid="ignore", divide="ignore"):
             mean = np.where(self.count > 0, self.total / np.maximum(self.count, 1), 0.0)
-            variance = np.where(self.count > 1, self.total_squares / np.maximum(self.count, 1) - mean ** 2, 1.0)
+            variance = np.where(self.count >= self.minimum_variance_samples, self.total_squares / np.maximum(self.count, 1) - mean ** 2, 1.0)
         deviation = np.sqrt(np.clip(variance, 0, None))
         self.mean = np.where(self.binary, 0.0, mean).astype(np.float32)
         self.standard_deviation = np.where(self.binary, 1.0, np.maximum(deviation, self.minimum_standard_deviation)).astype(np.float32)

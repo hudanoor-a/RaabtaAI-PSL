@@ -111,9 +111,24 @@ def validate_training_configuration(configuration: dict) -> list[str]:
     for name, value in configuration["model"].items():
         if name.endswith("dropout") and not 0 <= value < 1:
             problems.append(f"model.{name} must be in [0, 1)")
-    from raabta_mvs.feature_extraction import FEATURE_PRESETS
+    from raabta_mvs.feature_extraction import FEATURE_PRESETS, HYPER_GCN_FEATURE_SCHEMA
+    from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
+
     if data["feature_schema"] not in FEATURE_PRESETS:
         problems.append(f"data.feature_schema must be one of {sorted(FEATURE_PRESETS)}")
+    model = configuration["model"]
+    for key in sorted(set(model) - set(DEFAULT_MODEL_CONFIGURATION)):
+        problems.append(f"unknown key model.{key}")
+    if model["family"] not in ("mvs", HYPER_GCN_MTI):
+        problems.append(f"model.family must be mvs or {HYPER_GCN_MTI}")
+    if (model["family"] == HYPER_GCN_MTI) != (data["feature_schema"] == HYPER_GCN_FEATURE_SCHEMA):
+        problems.append(f"model.family={HYPER_GCN_MTI} and data.feature_schema={HYPER_GCN_FEATURE_SCHEMA} must be used together")
+    if model["family"] == HYPER_GCN_MTI:
+        if (experiment["training_mode"] != "psl_scratch" or type(data["fold_index"]) is not int
+                or data["fold_index"] not in range(6)):
+            problems.append("Hyper-GCN–MTI requires PSL scratch training and fold index 0–5")
+        if type(model["hyper_gcn_frame_chunk_size"]) is not int or model["hyper_gcn_frame_chunk_size"] < 1:
+            problems.append("model.hyper_gcn_frame_chunk_size must be a positive integer")
     return problems
 
 

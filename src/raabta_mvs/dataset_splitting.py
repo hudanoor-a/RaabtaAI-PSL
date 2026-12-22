@@ -27,6 +27,16 @@ from raabta_mvs.run_provenance import compute_json_hash
 SPLIT_FORMAT_VERSION = "mvs_split_manifest_v1"
 PARTITIONS = ("train", "validation", "test")
 CANDIDATE_ASSIGNMENTS = 256
+PSL_SIX_FOLD = "psl_six_fold"
+PSL_SIGNER_FOLDS = (
+    ((2, 3, 4, 5, 7, 8, 10, 11), (1, 6), (9, 12)),
+    ((1, 3, 4, 6, 9, 10, 11, 12), (2, 8), (5, 7)),
+    ((1, 2, 5, 6, 7, 8, 9, 12), (3, 10), (4, 11)),
+    ((2, 3, 4, 6, 7, 9, 10, 12), (5, 11), (1, 8)),
+    ((1, 2, 5, 7, 8, 9, 10, 11), (4, 12), (3, 6)),
+    ((1, 3, 4, 5, 6, 8, 11, 12), (7, 9), (2, 10)),
+)
+
 
 
 class SplitError(ValueError):
@@ -137,6 +147,9 @@ def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str,
                 or set().union(*signer_partitions.values()) != {entry["signer_id"] for entry in entries}):
             raise SplitError("Explicit signer partitions must assign every signer to a nonempty train, validation or test split.")
         partitions = [{name: sorted(signers) for name, signers in signer_partitions.items()} | {"fold_index": 0}]
+    elif protocol == PSL_SIX_FOLD:
+        partitions = [dict(zip(PARTITIONS, map(list, roles)), fold_index=index)
+                      for index, roles in enumerate(PSL_SIGNER_FOLDS)]
     elif protocol == "grouped_cross_validation":
         partitions = build_cross_validation_folds(entries, seed, fold_count, validation_signers or 2)
     elif protocol == "unseen_sentence":
@@ -163,8 +176,35 @@ def create_split_manifest(entries: list[dict], dataset_name: str, protocol: str,
         folds.append(fold)
     manifest = {"format_version": SPLIT_FORMAT_VERSION, "dataset_name": dataset_name, "protocol": protocol, "seed": seed,
                 "folds": folds, "manifest_clip_inventory_hash": compute_json_hash(sorted(e["clip_id"] for e in entries))}
+    if protocol == PSL_SIX_FOLD:
+        validate_psl_six_fold(manifest, entries)
     manifest["split_hash"] = compute_split_hash(manifest)
     return manifest
+
+
+def validate_psl_six_fold(manifest: dict, entries: list[dict]) -> None:
+    entries = [entry for entry in entries if entry["dataset_name"] == "psl"]
+    signers = set(range(1, 13))
+    if manifest["dataset_name"] != "psl" or manifest["protocol"] != PSL_SIX_FOLD:
+        raise SplitError("Hyper-GCN–MTI requires a PSL manifest created with --protocol psl_six_fold.")
+    if {entry["signer_id"] for entry in entries} != signers:
+        raise SplitError("The six-fold protocol requires PSL signer IDs 1–12 in the clip inventory.")
+    if len({entry["clip_id"] for entry in entries}) != len(entries):
+        raise SplitError("The PSL inventory contains duplicate clip IDs.")
+    folds = manifest["folds"]
+    if [fold["fold_index"] for fold in folds] != list(range(6)):
+        raise SplitError("The six-fold protocol requires folds 0–5 in order.")
+    for fold, roles in zip(folds, PSL_SIGNER_FOLDS):
+        expected = dict(zip(PARTITIONS, map(list, roles)))
+        if fold["signers"] != expected or set().union(*map(set, roles)) != signers or tuple(map(len, roles)) != (8, 2, 2):
+            raise SplitError(f"Fold {fold['fold_index']} does not match the fixed signer roles.")
+        clips = assign_clips(entries, expected)
+        if fold["clips"] != clips or fold["clip_counts"] != {name: len(ids) for name, ids in clips.items()}:
+            raise SplitError(f"Fold {fold['fold_index']} clips do not match the signer assignments and inventory.")
+        check_split_leakage(fold, entries, PSL_SIX_FOLD)
+    for role in ("validation", "test"):
+        if sorted(signer for fold in folds for signer in fold["signers"][role]) != sorted(signers):
+            raise SplitError(f"Every signer must have exactly one {role} fold.")
 
 
 def compute_split_hash(manifest: dict) -> str:
@@ -208,6 +248,9 @@ def load_split_manifest(path: Path, entries: list[dict] | None = None) -> dict:
         raise SplitError(f"{path}: unsupported split format {manifest.get('format_version')}.")
     if manifest["split_hash"] != compute_split_hash(manifest):
         raise SplitError(f"{path}: split_hash does not match its contents (edited by hand?).")
+    if entries is not None and manifest["protocol"] == PSL_SIX_FOLD:
+        validate_psl_six_fold(manifest, entries)
+        return manifest
     if entries is not None:
         known = {entry["clip_id"] for entry in entries if entry["dataset_name"] == manifest["dataset_name"]}
         for fold in manifest["folds"]:

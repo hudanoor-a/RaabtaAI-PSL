@@ -19,10 +19,14 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import torch
 from pathlib import Path
 
 import torch
 
+from raabta_mvs.ctc_decoding import greedy_decode
+from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
 from raabta_mvs.evaluation import ModelBundle, load_model_bundle, run_model_on_sequence
 from raabta_mvs.pose_extraction_comparison import assign_quality_tier, measure_clip_metrics
 from raabta_mvs.pose_loading import PoseClip, PoseDataError, read_pose_file
@@ -39,18 +43,27 @@ def rejected_result(reason: str, warnings: list[str] | None = None) -> dict:
             "quality_warnings": warnings or [], "user_message_urdu": URDU_REJECTION_MESSAGE, "possible_matches": []}
 
 
-def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank, rejection: dict) -> dict:
+def infer_pose_clip(clip: PoseClip, bundle: ModelBundle, sentence_bank: SentenceBank | None, rejection: dict) -> dict:
     started = time.perf_counter()
-    metrics = measure_clip_metrics(clip)
-    tier = assign_quality_tier(metrics)
+    cslr = bundle.model.configuration["family"] == HYPER_GCN_MTI
     preprocessing = bundle.preprocessing
     sequence = normalise_pose_clip(clip, preprocessing)
     sequence, time_base = resample_to_frame_rate(sequence, clip.record.frames_per_second, preprocessing["temporal"])
     try:
         sequence, _ = apply_sequence_length_policy(sequence, preprocessing["sequence_length"])
     except SequenceLengthError as error:
+        if cslr:
+            return {"status": "rejected", "predicted_glosses": [], "rejection_reason": str(error)}
+        tier = assign_quality_tier(measure_clip_metrics(clip))
         return dict(rejected_result("unsupported_sequence_length", [str(error)]), quality_tier=tier["tier"])
+    if cslr:
+        if not sequence.joint_mask.any():
+            return {"status": "rejected", "predicted_glosses": [], "rejection_reason": "fully_unusable_pose"}
+        probabilities, length, _ = run_model_on_sequence(bundle, sequence)
+        tokens = greedy_decode(probabilities[:, None, :], torch.tensor([length]))[0]
+        return {"status": "recognized", "predicted_glosses": bundle.vocabulary.decode(tokens)}
     log_probabilities, output_length, model_seconds = run_model_on_sequence(bundle, sequence)
+    tier = assign_quality_tier(measure_clip_metrics(clip))
     warnings = list(sequence.notes) + [f"quality tier {tier['tier']}: {reason}" for reason in tier["reasons"]]
     matching_started = time.perf_counter()
     result = match_sentence(sentence_bank, log_probabilities, output_length, rejection, tier["tier"], warnings, sequence.normalization_reliable)
@@ -93,10 +106,11 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
     if (pose_file is None) == (video is None):
         return {"status": "error", "error": "give exactly one of --pose-file or --video"}
     bundle = load_model_bundle(checkpoint, device)
-    bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
-    if not bank_entries:
+    cslr = bundle.model.configuration["family"] == HYPER_GCN_MTI
+    bank_entries = [] if cslr else (load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries)
+    if not bank_entries and not cslr:
         return {"status": "error", "error": "no sentence bank (the checkpoint has none; pass --sentence-bank)"}
-    bank = SentenceBank(bank_entries, bundle.vocabulary)
+    bank = SentenceBank(bank_entries, bundle.vocabulary) if bank_entries else None
     rejection = dict(bundle.rejection, **load_rejection_settings(rejection_calibration_file)) if rejection_calibration_file \
         else dict(bundle.rejection, thresholds_calibrated=False)
     timing = {}
@@ -113,6 +127,8 @@ def run_inference(checkpoint: str | Path, pose_file: str | Path | None = None, v
         result = infer_pose_clip(clip, bundle, bank, rejection)
     except (PoseDataError, OSError, ValueError) as error:
         result = rejected_result("invalid_input", [f"{type(error).__name__}: {error}"])
+    if cslr:
+        return {key: result[key] for key in ("status", "predicted_glosses", "rejection_reason") if key in result}
     result.setdefault("timing_in_seconds", {}).update(timing)
     result["input"] = {"pose_file": str(pose_file) if pose_file else None, "video": str(video) if video else None}
     if generate_speech and result["status"] == "accepted":

@@ -28,10 +28,12 @@ import torch
 from raabta_mvs.checkpointing import compute_checkpoint_identity, load_checkpoint
 from raabta_mvs.ctc_decoding import greedy_decode, prefix_beam_search
 from raabta_mvs.dataset import PreparedSequenceStore
-from raabta_mvs.dataset_manifest import load_manifest, remap_pose_paths
+from raabta_mvs.dataset_manifest import compute_manifest_hash, load_manifest, remap_pose_paths
 from raabta_mvs.dataset_splitting import load_split_manifest, select_fold
 from raabta_mvs.feature_extraction import FeatureSchema, FeatureStandardizer, extract_features
+from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
 from raabta_mvs.metrics import (
+    align_sequences,
     bootstrap_signer_word_error_rate,
     build_confusion_matrix,
     compute_corpus_word_error_rate,
@@ -107,21 +109,38 @@ def bin_value(value, edges: tuple) -> str:
 
 def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, split_manifest_path: str | Path, partition: str,
                        output_folder: str | Path, sentence_bank_path: str | Path | None = None, rejection_settings: dict | None = None,
-                       device: str = "cpu", use_beam_search: bool = True, beam_width: int = 10, token_pruning_top_k: int = 20,
+                       device: str = "cpu", use_beam_search: bool | None = None, beam_width: int | None = None, token_pruning_top_k: int | None = None,
                        calibrate_rejection: bool = False, latency_warmup_runs: int = 3, cache_folder: str | None = None,
                        pose_path_remapping: dict | None = None) -> dict:
     from raabta_mvs.annotation_loading import load_sentence_bank
     bundle = load_model_bundle(checkpoint_path, device)
     metadata = bundle.metadata
-    entries = remap_pose_paths([e for e in load_manifest(manifest_path) if e["dataset_name"] == metadata["vocabulary"]["dataset_name"]],
-                               pose_path_remapping)
+    cslr = bundle.model.configuration["family"] == HYPER_GCN_MTI
+    inventory = [e for e in load_manifest(manifest_path) if e["dataset_name"] == metadata["vocabulary"]["dataset_name"]]
+    if cslr:
+        if compute_manifest_hash(inventory) != metadata["dataset_manifest_hash"]:
+            raise ValueError("evaluation requires the checkpoint's PSL clip manifest.")
+        if calibrate_rejection:
+            raise ValueError("sentence rejection calibration is unavailable for Hyper-GCN–MTI gloss recognition.")
+        if pose_path_remapping is None:
+            pose_path_remapping = metadata["training_configuration"]["data"]["pose_path_remapping"]
+    beam_settings = metadata.get("decoding", {}).get("beam_search", {}) if cslr else {}
+    if use_beam_search is None:
+        use_beam_search = beam_settings.get("enabled", True)
+    if beam_width is None:
+        beam_width = beam_settings.get("beam_width", 10)
+    if token_pruning_top_k is None:
+        token_pruning_top_k = beam_settings.get("token_pruning_top_k", 20)
+    entries = remap_pose_paths(inventory, pose_path_remapping)
     split = load_split_manifest(split_manifest_path, entries)
     if split["split_hash"] != metadata["split_manifest_hash"]:
+        if cslr:
+            raise ValueError("evaluation requires the checkpoint's frozen PSL split.")
         LOGGER.warning("split manifest differs from the one the checkpoint was trained with (%s vs %s)", split["split_hash"], metadata["split_manifest_hash"])
     fold = select_fold(split, metadata["fold_index"])
     by_id = {entry["clip_id"]: entry for entry in entries}
     intended = [by_id[clip] for clip in fold["clips"][partition]]
-    bank_entries = load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries
+    bank_entries = [] if cslr else (load_sentence_bank(sentence_bank_path) if sentence_bank_path else bundle.sentence_bank_entries)
     bank = SentenceBank(bank_entries, bundle.vocabulary) if bank_entries else None
     rejection = dict(bundle.rejection, **(rejection_settings or {}))
     store = PreparedSequenceStore(bundle.preprocessing, cache_folder, bundle.schema.use_recovered_hands)
@@ -131,6 +150,8 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
     for entry in intended:
         started = time.perf_counter()
         sequence, information = store.prepare(entry) if entry["status"] == "available" else (None, {"status": entry["status"], "reason": entry.get("failure_reason")})
+        if cslr and sequence is not None and not sequence.joint_mask.any():
+            sequence, information = None, {"status": "fully_unusable_pose"}
         quality = entry.get("quality") or {}
         row = {"clip_id": entry["clip_id"], "signer_id": entry["signer_id"], "reference_sentence_id": entry["sentence_id"],
                "reference_glosses": entry.get("gloss_sequence") or [], "reference_urdu_text": entry.get("urdu_text") or "",
@@ -140,9 +161,18 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                "left_hand_coverage": quality.get("left_hand_coverage"), "right_hand_coverage": quality.get("right_hand_coverage"),
                "hand_slot_coverage": quality.get("hand_slot_coverage"), "recovered_hand_slot_fraction": quality.get("recovered_hand_slot_fraction"),
                "duration_seconds": quality.get("duration_seconds"), "frame_count": entry.get("frame_count")}
+        if cslr:
+            row.update(fold_index=metadata["fold_index"], split_hash=split["split_hash"],
+                       input_length=None, output_length=None, failure_reason=None,
+                       time_base=information.get("time_base"),
+                       normalization_reliable=sequence.normalization_reliable if sequence is not None else None)
+            if sequence is not None:
+                for part_index, part in enumerate(("left_hand", "right_hand"), start=1):
+                    row[f"{part}_coverage"] = float(sequence.part_mask[:, part_index].mean())
         if sequence is None:
             row.update(status="failed_input", failure_reason=f"{information.get('status')}: {information.get('reason')}", predicted_glosses=[],
-                       beam_glosses=[], predicted_sentence_id=None, predicted_urdu_text="", ranked_sentence_ids=[])
+                       beam_glosses=[] if use_beam_search or not cslr else None, predicted_sentence_id=None,
+                       predicted_urdu_text="", ranked_sentence_ids=[])
             rows.append(row)
             continue
         log_probabilities, output_length, seconds = run_model_on_sequence(bundle, sequence)
@@ -154,6 +184,8 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
         beam = (bundle.vocabulary.decode(prefix_beam_search(log_probabilities[:output_length].numpy(), beam_width, token_pruning_top_k)[0][0])
                 if use_beam_search else None)
         row.update(predicted_glosses=greedy, beam_glosses=beam)
+        if cslr:
+            row.update(input_length=sequence.frame_count, output_length=output_length)
         if bank is not None:
             matching_started = time.perf_counter()
             result = match_sentence(bank, log_probabilities, output_length, rejection, entry.get("quality_tier"), sequence.notes,
@@ -163,17 +195,23 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
                        ranked_sentence_ids=result["ranked_sentence_ids"], rejection_reason=result["rejection_reason"], signals=result["signals"],
                        best_candidate_sentence_id=result["best_candidate_sentence_id"])
         else:
-            row.update(status="no_sentence_bank", predicted_sentence_id=None, predicted_urdu_text="", ranked_sentence_ids=[])
+            row.update(status="recognized" if cslr else "no_sentence_bank", predicted_sentence_id=None, predicted_urdu_text="", ranked_sentence_ids=[])
         end_to_end_seconds.append(time.perf_counter() - started)
         rows.append(row)
     annotated = [row for row in rows if row["annotated"]]
+    if cslr:
+        for row in rows:
+            for key in ("reference_urdu_text", "predicted_urdu_text", "predicted_sentence_id", "ranked_sentence_ids"):
+                row.pop(key, None)
+            row["edit_counts"] = align_sequences(row["reference_glosses"], row["predicted_glosses"]) if row["annotated"] else None
     known_sentences = {entry["sentence_id"] for entry in bank_entries}
     for row in rows:
         row["is_known_sentence"] = row["reference_sentence_id"] in known_sentences
     recognition = compute_corpus_word_error_rate([r["reference_glosses"] for r in annotated], [r["predicted_glosses"] for r in annotated])
     in_vocabulary = [r for r in annotated if all(bundle.vocabulary.contains(g) for g in r["reference_glosses"])]
     metrics = {
-        "scope": "vocabulary-constrained continuous recognition + closed-set Urdu sentence retrieval (not open translation)",
+        "scope": ("continuous PSL gloss recognition" if cslr else
+                  "vocabulary-constrained continuous recognition + closed-set Urdu sentence retrieval (not open translation)"),
         "checkpoint": str(checkpoint_path), "checkpoint_identity": bundle.checkpoint_identity, "partition": partition,
         "fold_index": metadata["fold_index"], "split_hash": split["split_hash"], "intended_clips": len(rows),
         "failed_inputs": sum(r["status"] == "failed_input" for r in rows), "annotated_clips": len(annotated),
@@ -198,7 +236,11 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
             writer = csv.writer(handle)
             writer.writerow(["reference \\ predicted"] + columns)
             writer.writerows(matrix)
-    metrics["robustness"] = compute_robustness(annotated)
+    metrics["robustness"] = compute_robustness(annotated, include_sentence_accuracy=not cslr)
+    if cslr:
+        metrics["coverage"] = (len(rows) - metrics["failed_inputs"]) / len(rows) if rows else None
+        metrics["decoder"] = {"primary": "greedy", "beam_width": beam_width if use_beam_search else None,
+                              "token_pruning_top_k": token_pruning_top_k if use_beam_search else None}
     metrics["computation"] = {
         "trainable_parameters": count_trainable_parameters(bundle.model), "device": str(bundle.device),
         "model_latency_seconds_median": round(float(np.median(model_seconds)), 5) if model_seconds else None,
@@ -220,7 +262,7 @@ def evaluate_partition(checkpoint_path: str | Path, manifest_path: str | Path, s
     return metrics
 
 
-def compute_robustness(rows: list[dict]) -> dict:
+def compute_robustness(rows: list[dict], include_sentence_accuracy: bool = True) -> dict:
     groups = {"signer": lambda r: r["signer_id"], "quality_tier": lambda r: r["quality_tier"],
               "face_covered_metadata": lambda r: r["face_covered"], "face_coverage": lambda r: bin_value(r["face_coverage"], (0, 0.2, 0.9, 1)),
               "left_hand_coverage": lambda r: bin_value(r["left_hand_coverage"], (0, 0.3, 0.6, 0.9, 1)),
@@ -234,6 +276,8 @@ def compute_robustness(rows: list[dict]) -> dict:
         for row in rows:
             row[f"group_{name}"] = str(key(row))
         result[name] = compute_grouped_word_error_rate(rows, f"group_{name}")
+        if not include_sentence_accuracy:
+            continue
         for group, values in result[name].items():
             subset = [r for r in rows if r[f"group_{name}"] == group and r["status"] != "no_sentence_bank"]
             if subset:

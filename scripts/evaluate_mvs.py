@@ -33,12 +33,14 @@ def main(arguments=None) -> int:
     parser.add_argument("--calibrate-rejection", action="store_true")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--no-beam-search", action="store_true")
-    parser.add_argument("--beam-width", type=int, default=10)
+    parser.add_argument("--beam-width", type=int)
+    parser.add_argument("--token-pruning-top-k", type=int)
     parser.add_argument("--cache-folder")
     parsed = parser.parse_args(arguments)
     rejection = load_rejection_settings(parsed.rejection_calibration_file) if parsed.rejection_calibration_file else None
     metrics = evaluate_partition(parsed.checkpoint, parsed.manifest, parsed.split_manifest, parsed.partition, parsed.output_folder,
-                                 parsed.sentence_bank, rejection, parsed.device, not parsed.no_beam_search, parsed.beam_width,
+                                 parsed.sentence_bank, rejection, parsed.device, False if parsed.no_beam_search else None,
+                                 parsed.beam_width, parsed.token_pruning_top_k,
                                  calibrate_rejection=parsed.calibrate_rejection, cache_folder=parsed.cache_folder)
     summary = {"partition": parsed.partition, "intended_clips": metrics["intended_clips"], "failed_inputs": metrics["failed_inputs"],
                "wer_greedy": metrics["recognition_greedy"]["word_error_rate"],

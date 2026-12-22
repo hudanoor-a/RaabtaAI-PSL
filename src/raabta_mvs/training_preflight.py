@@ -31,6 +31,7 @@ from raabta_mvs.ctc_decoding import greedy_decode
 from raabta_mvs.dataset import MVSDataset, fit_standardizer
 from raabta_mvs.experiment_pipeline import (MinimumInputFrames, build_data_loader, build_sentence_bank, check_ctc_feasibility,
                                             prepare_experiment_data, set_seeds)
+from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
 from raabta_mvs.training import TrainingPhase, build_optimizer, compute_ctc_loss, select_device, select_mixed_precision
 from raabta_mvs.vocabulary import BLANK_INDEX, build_vocabulary, measure_out_of_vocabulary
@@ -97,7 +98,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
     if vocabulary is None:
         return finish(report, output_folder)
     model_configuration = configuration["model"]
-    minimum = MinimumInputFrames(model_configuration["temporal_kernel_sizes"], model_configuration["temporal_strides"])
+    minimum = MinimumInputFrames.from_model_configuration(model_configuration)
 
     def feasibility():
         feasible, details = check_ctc_feasibility(data.training_entries, vocabulary, minimum, configuration["data"]["maximum_invalid_alignment_fraction"])
@@ -130,7 +131,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         return RaabtaMVS(data.schema.dimension, vocabulary.size_including_blank, model_configuration, data.schema.describe()).to(device)
 
     model = run_check(report, "model configuration and feature schema", lambda: (
-        "PASS", {"spatial_encoder": model_configuration["spatial_encoder"]}, build_model()))
+        "PASS", {"model_family": model_configuration.get("family", "mvs")}, build_model()))
     autocast_dtype, use_scaler = select_mixed_precision(configuration["training"]["mixed_precision"], device)
     if batch is None or model is None:
         return finish(report, output_folder)
@@ -247,7 +248,8 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         status = "WARN" if description["indistinguishable_gloss_sequences"] or description["candidates_with_out_of_vocabulary_glosses"] else "PASS"
         return status, dict(description, source=source), None
 
-    run_check(report, "sentence bank", sentence_bank_check)
+    if model_configuration.get("family") != HYPER_GCN_MTI:
+        run_check(report, "sentence bank", sentence_bank_check)
     return finish(report, output_folder)
 
 

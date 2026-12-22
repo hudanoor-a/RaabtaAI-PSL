@@ -1,0 +1,161 @@
+"""Frame-wise adaptive hypergraph convolution and joint-wise Cycle-FC for pose CSLR."""
+
+import torch
+from torch import nn
+from torch.utils.checkpoint import checkpoint
+
+from raabta_mvs.feature_extraction import HYPER_GCN_FEATURE_SCHEMA, JOINT_CHANNELS, build_feature_schema
+from raabta_mvs.graph_encoder import build_compact_adjacency
+from raabta_mvs.landmark_schema import PART_NAMES
+
+HYPER_GCN_MTI = "hyper_gcn_mti"
+WIDTH = 64
+HEADS = 4
+VIRTUAL_JOINTS = 4
+NEIGHBORS = 5
+SPATIAL_DEPTH = 2
+TEMPORAL_DEPTH = 2
+CYCLE_WIDTHS = (1, 3, 5)
+FUSION_WIDTH = 128
+BLOCK_DROPOUT = 0.10
+OBSERVED_CHANNEL = JOINT_CHANNELS.index("observed")
+USABLE_CHANNEL = JOINT_CHANNELS.index("usable")
+
+
+def architecture_description() -> dict:
+    return {"joint_embedding_dimension": WIDTH, "spatial_blocks": SPATIAL_DEPTH, "heads": HEADS,
+            "virtual_joints": VIRTUAL_JOINTS, "nearest_neighbors": NEIGHBORS, "topology": "compact_89_v1",
+            "temporal_blocks": TEMPORAL_DEPTH, "cycle_widths": list(CYCLE_WIDTHS),
+            "fusion_dimension": FUSION_WIDTH, "region_order": list(PART_NAMES), "block_dropout": BLOCK_DROPOUT}
+
+
+class HyperGCNBlock(nn.Module):
+    def __init__(self, adjacency: torch.Tensor):
+        super().__init__()
+        self.virtual = nn.Parameter(torch.empty(VIRTUAL_JOINTS, WIDTH))
+        nn.init.normal_(self.virtual, std=0.02)
+        self.relations = nn.Linear(WIDTH, WIDTH)
+        self.values = nn.Linear(WIDTH, WIDTH)
+        self.mixing = nn.Parameter(torch.zeros(HEADS, 1, 1))
+        self.project = nn.Linear(WIDTH, WIDTH)
+        self.norm = nn.LayerNorm(WIDTH)
+        self.dropout = nn.Dropout(BLOCK_DROPOUT)
+        topology = torch.eye(adjacency.size(0) + VIRTUAL_JOINTS)
+        topology[:adjacency.size(0), :adjacency.size(0)] = adjacency
+        self.register_buffer("topology", topology, persistent=False)
+        self.register_buffer("self_edges", torch.eye(topology.size(0), dtype=torch.bool), persistent=False)
+
+    def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
+        """Process independent frames shaped [frames, joints, channels]."""
+        virtual = self.virtual.to(joints.dtype).expand(joints.size(0), -1, -1)
+        nodes = torch.cat((joints, virtual), dim=1)
+        eligible = torch.cat((usable, usable.any(dim=-1, keepdim=True).expand(-1, VIRTUAL_JOINTS)), dim=1)
+        relations = self.relations(nodes).unflatten(-1, (HEADS, -1)).transpose(1, 2)
+        values = self.values(nodes).unflatten(-1, (HEADS, -1)).transpose(1, 2)
+        values = values.masked_fill(~eligible[:, None, :, None], 0)
+
+        # Rows are edge centers. Include the center even when learned distances tie.
+        with torch.autocast(device_type=joints.device.type, enabled=False):
+            relations = relations.float()
+            squared_norm = relations.square().sum(dim=-1, keepdim=True)
+            distance_squared = squared_norm + squared_norm.transpose(-1, -2) - 2 * (relations @ relations.transpose(-1, -2))
+            scores = -(distance_squared.clamp_min(1e-8).sqrt())
+            scores = scores.masked_fill(self.self_edges, 0).masked_fill(~eligible[:, None, None, :], -torch.inf)
+            scores, neighbors = scores.topk(NEIGHBORS, dim=-1)
+            valid_links = torch.isfinite(scores) & eligible[:, None, :, None]
+            weights = scores.masked_fill(~valid_links, torch.finfo(scores.dtype).min).softmax(dim=-1)
+            weights = weights.masked_fill(~valid_links, 0)
+            membership = torch.zeros_like(distance_squared).scatter(-1, neighbors, weights)
+            # Edge averages followed by vertex averages, using the same memberships in both passes.
+            edge_values = membership @ values.float()
+            incidence = membership.transpose(-1, -2)
+            adaptive = (incidence @ edge_values) / incidence.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+            degree = eligible.float() @ self.topology.T
+            physical = (self.topology @ values.float()) / degree[:, None, :, None].clamp_min(1)
+            mixing = self.mixing.sigmoid()
+            combined = (1 - mixing) * physical + mixing * adaptive
+
+        message = combined.transpose(1, 2).flatten(-2)[:, :joints.size(1)].to(joints.dtype)
+        return self.norm(joints + self.dropout(self.project(message))).masked_fill(~usable[..., None], 0)
+
+
+class CycleFC(nn.Module):
+    def __init__(self, width: int):
+        super().__init__()
+        self.project = nn.Linear(WIDTH, WIDTH)
+        self.register_buffer("offsets", torch.arange(WIDTH) % width - width // 2, persistent=False)
+
+    def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
+        time = torch.arange(joints.size(1), device=joints.device)
+        channel = torch.arange(joints.size(-1), device=joints.device)
+        source = time[:, None] + self.offsets
+        in_bounds = (source >= 0) & (source < joints.size(1))
+        source = source.clamp(0, joints.size(1) - 1)
+        # Advanced indexing produces [T, C, B, J]; sampling stays on the same joint.
+        sampled = joints.permute(1, 3, 0, 2)[source, channel].permute(2, 0, 3, 1)
+        valid = usable.transpose(0, 1)[source].permute(2, 0, 3, 1) & in_bounds[:, None, :]
+        return self.project(sampled.masked_fill(~valid, 0))
+
+
+class MTIBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.branches = nn.ModuleList(CycleFC(width) for width in CYCLE_WIDTHS)
+        self.dropout = nn.Dropout(BLOCK_DROPOUT)
+        self.norm = nn.LayerNorm(WIDTH)
+
+    def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
+        motion = sum(branch(joints, usable) for branch in self.branches)
+        return self.norm(joints + self.dropout(motion)).masked_fill(~usable[..., None], 0)
+
+
+class HyperGCNMTIEncoder(nn.Module):
+    output_dimension = FUSION_WIDTH
+
+    def __init__(self, input_dimension: int, description: dict | None, frame_chunk_size: int):
+        super().__init__()
+        schema = build_feature_schema(HYPER_GCN_FEATURE_SCHEMA)
+        if not description or description["identity"] != schema.identity or input_dimension != schema.dimension:
+            raise ValueError(f"{HYPER_GCN_MTI} requires {HYPER_GCN_FEATURE_SCHEMA}")
+        if type(frame_chunk_size) is not int or frame_chunk_size < 1:
+            raise ValueError("model.hyper_gcn_frame_chunk_size must be a positive integer")
+        self.frame_chunk_size = frame_chunk_size
+        selection = schema.selection
+        self.joint_ids = nn.Parameter(torch.empty(selection.joint_count, WIDTH))
+        nn.init.normal_(self.joint_ids, std=0.02)
+        self.embed = nn.Linear(len(JOINT_CHANNELS), WIDTH)
+        self.norm = nn.LayerNorm(WIDTH)
+        adjacency = build_compact_adjacency(selection)
+        self.spatial = nn.ModuleList(HyperGCNBlock(adjacency) for _ in range(SPATIAL_DEPTH))
+        self.temporal = nn.ModuleList(MTIBlock() for _ in range(TEMPORAL_DEPTH))
+        self.region_sizes = [len(selection.positions_of_part(part)) for part in PART_NAMES]
+        self.fuse = nn.Sequential(nn.Linear(len(PART_NAMES) * (WIDTH + 1), self.output_dimension),
+                                  nn.LayerNorm(self.output_dimension), nn.GELU())
+
+    def compute_output_lengths(self, lengths: torch.Tensor) -> torch.Tensor:
+        return lengths
+
+    def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        batch, time, _ = features.shape
+        features = features.unflatten(-1, (-1, len(JOINT_CHANNELS)))
+        usable = features[..., USABLE_CHANNEL].bool() & (torch.arange(time, device=features.device) < lengths[:, None])[..., None]
+        mask = usable[..., None]
+        embedded = self.embed(features.masked_fill(~mask, 0))
+        joints = self.norm(embedded + self.joint_ids.to(embedded.dtype)).masked_fill(~mask, 0)
+        frames, frame_masks = joints.flatten(0, 1), usable.flatten(0, 1)
+        for block in self.spatial:
+            # Recompute spatial chunks during backward to bound dense topology activation memory.
+            chunks = zip(frames.split(self.frame_chunk_size), frame_masks.split(self.frame_chunk_size))
+            frames = torch.cat([checkpoint(block, x, m, use_reentrant=False)
+                                if torch.is_grad_enabled() and frames.size(0) > self.frame_chunk_size else block(x, m)
+                                for x, m in chunks])
+        joints = frames.unflatten(0, (batch, time))
+        for block in self.temporal:
+            joints = block(joints, usable)
+        counts = [m.sum(dim=-1, keepdim=True) for m in usable.split(self.region_sizes, dim=-1)]
+        pools = [region.sum(dim=-2) / count.clamp_min(1)
+                 for region, count in zip(joints.split(self.region_sizes, dim=-2), counts)]
+        availability = torch.cat(counts, dim=-1) > 0
+        fused = self.fuse(torch.cat([*pools, availability.to(joints.dtype)], dim=-1))
+        observed = features[..., OBSERVED_CHANNEL].bool() & usable
+        return fused.masked_fill(~observed.any(dim=-1, keepdim=True), 0), lengths

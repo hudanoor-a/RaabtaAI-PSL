@@ -37,7 +37,7 @@ def create_augmentation_generator(seed: int, epoch: int, clip_index: int) -> np.
 
 
 def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np.random.Generator, part_of_joint: np.ndarray,
-                     minimum_frames: int) -> tuple[NormalizedSequence, list[str]]:
+                     minimum_frames: int, maximum_frames: int | None = None) -> tuple[NormalizedSequence, list[str]]:
     """A NEW augmented sequence (the input is not modified) and the list of applied transforms."""
     if not settings.get("enabled", True):
         return sequence, []
@@ -81,11 +81,11 @@ def augment_sequence(sequence: NormalizedSequence, settings: dict, generator: np
     if generator.random() < settings["temporal_speed"]["probability"]:
         factor = generator.uniform(settings["temporal_speed"]["minimum"], settings["temporal_speed"]["maximum"])
         new_length = int(round(sequence.frame_count / factor))
-        if new_length >= max(minimum_frames, 1):
+        if new_length >= max(minimum_frames, 1) and (maximum_frames is None or new_length <= maximum_frames):
             indices = np.clip(np.round(np.linspace(0, sequence.frame_count - 1, new_length)).astype(int), 0, sequence.frame_count - 1)
             applied.append("temporal_speed")
     times = sequence.frame_times_in_seconds
-    augmented = NormalizedSequence(positions[indices].astype(np.float32), joint_mask[indices], sequence.observed_joint_mask[indices],
+    augmented = NormalizedSequence(positions[indices].astype(np.float32), joint_mask[indices], (sequence.observed_joint_mask & joint_mask)[indices],
                                    part_mask[indices], hand_source[indices], None if times is None or "temporal_speed" in applied else times[indices],
                                    sequence.source_frame_indices[indices], sequence.normalization_reliable, sequence.joint_selection,
                                    list(sequence.notes))

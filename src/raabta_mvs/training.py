@@ -38,6 +38,7 @@ import torch.nn.functional as functional
 
 from raabta_mvs.checkpointing import restore_random_states, save_checkpoint
 from raabta_mvs.ctc_decoding import compute_ctc_log_likelihoods, count_required_ctc_frames, greedy_decode
+from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
 from raabta_mvs.metrics import compute_corpus_word_error_rate
 from raabta_mvs.vocabulary import BLANK_INDEX
 
@@ -83,6 +84,7 @@ class TrainingContext:
     metadata: dict
     session_deadline_at: float | None = None
     history: list = field(default_factory=list)
+    failed_validation_references: list = field(default_factory=list)
 
 
 def select_device(setting: str) -> torch.device:
@@ -144,7 +146,8 @@ def compute_ctc_loss(log_probabilities: torch.Tensor, output_lengths: torch.Tens
     return per_sample[feasible].mean(), int(feasible.sum()), invalid
 
 
-def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype) -> dict:
+def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype,
+                    failed_references=()) -> dict:
     """Validation pass without augmentation: loss, greedy WER, sentence accuracy."""
     model.eval()
     total_loss, counted, invalid = 0.0, 0, 0
@@ -168,6 +171,8 @@ def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, d
                     sentence_hits += bool(ranked and math.isfinite(ranked[0]["log_probability"])
                                           and ranked[0]["sentence_id"] == str(batch["sentence_ids"][index]))
                     sentence_total += 1
+    references.extend(failed_references)
+    hypotheses.extend([] for _ in failed_references)
     wer = compute_corpus_word_error_rate(references, hypotheses)
     return {"ctc_loss": total_loss / counted if counted else math.nan, "word_error_rate": wer["word_error_rate"],
             "exact_gloss_sequence_accuracy": wer["exact_gloss_sequence_accuracy"],
@@ -282,14 +287,17 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 training_result, global_step = train_one_epoch(context, optimizer, scaler, autocast_dtype, phase, global_step)
             except torch.cuda.OutOfMemoryError as error:
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
-            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype)
+            validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype,
+                                         context.failed_validation_references)
             training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
                             if context.training_wer_loader is not None else None)
             epoch += 1
             phase_epoch += 1
             if scheduler is not None and validation["word_error_rate"] is not None:
                 scheduler.step(validation["word_error_rate"])
-            better, improved = is_better_checkpoint(validation, state, training["early_stopping_minimum_delta"])
+            # CSLR saves the lowest observed WER. The tolerance controls early stopping only.
+            checkpoint_delta = 0 if context.metadata.get("model_family") == HYPER_GCN_MTI else training["early_stopping_minimum_delta"]
+            better, _ = is_better_checkpoint(validation, state, checkpoint_delta)
             if better:
                 state.best_validation_wer, state.best_validation_loss, state.best_epoch = validation["word_error_rate"], validation["ctc_loss"], epoch
             _, phase_improved = is_better_checkpoint(validation, phase_state, training["early_stopping_minimum_delta"])

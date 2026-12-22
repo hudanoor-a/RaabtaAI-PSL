@@ -4,6 +4,19 @@ import torch
 from torch import nn
 
 
+def build_compact_adjacency(selection) -> torch.Tensor:
+    # Add wrist bridges and face connections in raw landmark indexing.
+    raw_edges = [(15, 33), (16, 54), (0, 75 + 13), (2, 75 + 159), (5, 75 + 386)]
+    for face_group in ((61, 13, 291, 14, 61, 0, 17), (33, 159, 133, 145, 33),
+                       (263, 386, 362, 374, 263), (159, 70, 105, 107), (386, 300, 334, 336)):
+        raw_edges.extend((75 + first, 75 + second) for first, second in zip(face_group, face_group[1:]))
+    positions = {joint: index for index, joint in enumerate(selection.joint_indices)}
+    adjacency = torch.eye(selection.joint_count)
+    for first, second in (*selection.bone_edges, *((positions[a], positions[b]) for a, b in raw_edges)):
+        adjacency[first, second] = adjacency[second, first] = 1
+    return adjacency
+
+
 class ChannelRefinementBlock(nn.Module):
     """Anatomical mixing plus a low-rank, frame-dependent topology per output channel."""
 
@@ -78,15 +91,7 @@ class CTRGCNSpatialEncoder(nn.Module):
         self.validity = slice(*ranges["joint_validity"])
         self.coordinate_dimensions = schema["coordinate_dimensions"]
         self.output_dimension = configuration["projection_dimension"]
-        # Add wrist bridges and face connections in raw landmark indexing.
-        raw_edges = [(15, 33), (16, 54), (0, 75 + 13), (2, 75 + 159), (5, 75 + 386)]
-        for face_group in ((61, 13, 291, 14, 61, 0, 17), (33, 159, 133, 145, 33),
-                           (263, 386, 362, 374, 263), (159, 70, 105, 107), (386, 300, 334, 336)):
-            raw_edges.extend((75 + first, 75 + second) for first, second in zip(face_group, face_group[1:]))
-        positions = {joint: index for index, joint in enumerate(selection.joint_indices)}
-        adjacency = torch.eye(selection.joint_count)
-        for first, second in (*selection.bone_edges, *((positions[a], positions[b]) for a, b in raw_edges)):
-            adjacency[first, second] = adjacency[second, first] = 1
+        adjacency = build_compact_adjacency(selection)
         self.register_buffer("adjacency", adjacency, persistent=False)
         graph_channels = configuration["graph_channels"]
         if not isinstance(graph_channels, (list, tuple)) or not graph_channels or any(
