@@ -1002,7 +1002,12 @@ if RESUME_RUN_FOLDER:
                                       ("checkpoints/last.pt", "checkpoints/best.pt", "logs")):
         raise ValueError("Select the saved folder for this fold with last.pt, best.pt and logs.")
     if source.resolve() != folder.resolve():
-        shutil.copytree(source, folder)
+        folder.mkdir(parents=True, exist_ok=False)
+        for file in source.rglob("*"):
+            if file.is_file():
+                destination = folder / file.relative_to(source)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, destination)  # keep the working copy writable
     resume = ["--resume-checkpoint", folder / "checkpoints/last.pt"]
 else:
     if (folder / "checkpoints").exists():
