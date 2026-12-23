@@ -247,6 +247,8 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
             saved_model = {"hyper_gcn_incidence": EDGE_CENTER_TOPK, **saved["model_configuration"]}
             if saved_model["hyper_gcn_incidence"] != configuration["model"]["hyper_gcn_incidence"]:
                 raise ExperimentDataError("resume requires the checkpoint's model.hyper_gcn_incidence setting.")
+            # Chunk size bounds temporary graph work and can change when resuming on another GPU.
+            saved_model["hyper_gcn_frame_chunk_size"] = configuration["model"]["hyper_gcn_frame_chunk_size"]
             if (saved["dataset_manifest_hash"] != data.manifest_hash
                     or saved["preprocessing_configuration"] != data.store.configuration
                     or saved_model != configuration["model"]

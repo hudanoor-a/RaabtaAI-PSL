@@ -33,7 +33,7 @@ from raabta_mvs.experiment_pipeline import (MinimumInputFrames, build_data_loade
                                             prepare_experiment_data, set_seeds)
 from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI
 from raabta_mvs.model import RaabtaMVS, count_trainable_parameters
-from raabta_mvs.training import TrainingPhase, build_optimizer, compute_ctc_loss, select_device, select_mixed_precision
+from raabta_mvs.training import TrainingPhase, build_optimizer, compute_ctc_loss, native_bf16_supported, select_device, select_mixed_precision
 from raabta_mvs.vocabulary import BLANK_INDEX, build_vocabulary, measure_out_of_vocabulary
 
 
@@ -78,7 +78,7 @@ def run_preflight(configuration: dict, output_folder: str | Path, overfit_clips:
         if torch.cuda.is_available():
             free, total = torch.cuda.mem_get_info()
             details.update(gpu=torch.cuda.get_device_name(0), gpu_memory_free_gb=round(free / 1e9, 2), gpu_memory_total_gb=round(total / 1e9, 2),
-                           bf16_supported=torch.cuda.is_bf16_supported(),
+                           bf16_native=native_bf16_supported(device),
                            autocast=str(select_mixed_precision(configuration["training"]["mixed_precision"], device)))
         return ("PASS" if device.type == "cuda" else "WARN"), details, device
 

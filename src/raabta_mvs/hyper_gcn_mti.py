@@ -2,6 +2,7 @@
 
 import torch
 from torch import nn
+from torch.nn import functional
 from torch.utils.checkpoint import checkpoint
 
 from raabta_mvs.feature_extraction import HYPER_GCN_FEATURE_SCHEMA, JOINT_CHANNELS, build_feature_schema
@@ -21,6 +22,8 @@ TEMPORAL_DEPTH = 2
 CYCLE_WIDTHS = (1, 3, 5)
 FUSION_WIDTH = 128
 BLOCK_DROPOUT = 0.10
+# Cap the number of dense spatial graphs retained by each layer for backward.
+SPATIAL_CHECKPOINT_FRAME_THRESHOLD = 2048
 OBSERVED_CHANNEL = JOINT_CHANNELS.index("observed")
 USABLE_CHANNEL = JOINT_CHANNELS.index("usable")
 
@@ -38,12 +41,18 @@ def nearest_memberships(relations: torch.Tensor, eligible: torch.Tensor, self_ed
     """Per-vertex soft assignments to eligible edge centers, including the vertex itself."""
     squared_norm = relations.square().sum(dim=-1, keepdim=True)
     distance_squared = squared_norm + squared_norm.transpose(-1, -2) - 2 * (relations @ relations.transpose(-1, -2))
-    # Give self the unique zero score so that ties between identical embeddings retain self.
-    scores = -(distance_squared.clamp_min(1e-8).sqrt())
-    scores = scores.masked_fill(self_edges, 0).masked_fill(~eligible[:, None, None, :], -torch.inf)
-    scores, indices = scores.topk(min(neighbors, scores.size(-1)), dim=-1)
-    valid_links = torch.isfinite(scores) & eligible[:, None, :, None]
-    weights = scores.masked_fill(~valid_links, torch.finfo(scores.dtype).min).softmax(dim=-1)
+    vertex_count = distance_squared.size(-1)
+    count = min(neighbors, vertex_count)
+    # Top-k indices are discrete. Retain gradients only for selected distances.
+    with torch.no_grad():
+        scores = -(distance_squared.clamp_min(1e-8).sqrt())
+        scores = scores.masked_fill(self_edges, 0).masked_fill(~eligible[:, None, None, :], -torch.inf)
+        scores, indices = scores.topk(count, dim=-1)
+        valid_links = torch.isfinite(scores) & eligible[:, None, :, None]
+    selected = distance_squared.gather(-1, indices).clamp_min(1e-8).sqrt().neg()
+    diagonal = torch.arange(vertex_count, device=indices.device).view(-1, 1)
+    selected = selected.masked_fill(indices == diagonal, 0)
+    weights = selected.masked_fill(~valid_links, torch.finfo(selected.dtype).min).softmax(dim=-1)
     return torch.zeros_like(distance_squared).scatter(-1, indices, weights.masked_fill(~valid_links, 0))
 
 
@@ -103,18 +112,21 @@ class CycleFC(nn.Module):
     def __init__(self, width: int):
         super().__init__()
         self.project = nn.Linear(WIDTH, WIDTH)
-        self.register_buffer("offsets", torch.arange(WIDTH) % width - width // 2, persistent=False)
+        self.width = width
+
+    def shifted_projection(self, masked_joints: torch.Tensor) -> torch.Tensor:
+        if self.width == 1:
+            return self.project(masked_joints)
+        time, channels = masked_joints.size(1), masked_joints.size(-1)
+        radius = self.width // 2
+        # Channels grouped by c mod K get the same zero-padded shift.
+        padded = functional.pad(masked_joints, (0, -channels % self.width, 0, 0, radius, radius))
+        groups = padded.unflatten(-1, (-1, self.width))
+        shifted = torch.stack([groups[:, offset:offset + time, ..., offset] for offset in range(self.width)], dim=-1)
+        return self.project(shifted.flatten(-2)[..., :channels])
 
     def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
-        time = torch.arange(joints.size(1), device=joints.device)
-        channel = torch.arange(joints.size(-1), device=joints.device)
-        source = time[:, None] + self.offsets
-        in_bounds = (source >= 0) & (source < joints.size(1))
-        source = source.clamp(0, joints.size(1) - 1)
-        # Advanced indexing produces [T, C, B, J]; sampling stays on the same joint.
-        sampled = joints.permute(1, 3, 0, 2)[source, channel].permute(2, 0, 3, 1)
-        valid = usable.transpose(0, 1)[source].permute(2, 0, 3, 1) & in_bounds[:, None, :]
-        return self.project(sampled.masked_fill(~valid, 0))
+        return self.shifted_projection(joints.masked_fill(~usable[..., None], 0))
 
 
 class MTIBlock(nn.Module):
@@ -125,7 +137,8 @@ class MTIBlock(nn.Module):
         self.norm = nn.LayerNorm(WIDTH)
 
     def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
-        motion = sum(branch(joints, usable) for branch in self.branches)
+        masked_joints = joints.masked_fill(~usable[..., None], 0)
+        motion = sum(branch.shifted_projection(masked_joints) for branch in self.branches)
         return self.norm(joints + self.dropout(motion)).masked_fill(~usable[..., None], 0)
 
 
@@ -165,11 +178,10 @@ class HyperGCNMTIEncoder(nn.Module):
         embedded = self.embed(features.masked_fill(~mask, 0))
         joints = self.norm(embedded + self.joint_ids.to(embedded.dtype)).masked_fill(~mask, 0)
         frames, frame_masks = joints.flatten(0, 1), usable.flatten(0, 1)
+        recompute = torch.is_grad_enabled() and frames.size(0) > SPATIAL_CHECKPOINT_FRAME_THRESHOLD
         for block in self.spatial:
-            # Recompute spatial chunks during backward to bound dense topology activation memory.
             chunks = zip(frames.split(self.frame_chunk_size), frame_masks.split(self.frame_chunk_size))
-            frames = torch.cat([checkpoint(block, x, m, use_reentrant=False)
-                                if torch.is_grad_enabled() and frames.size(0) > self.frame_chunk_size else block(x, m)
+            frames = torch.cat([checkpoint(block, x, m, use_reentrant=False) if recompute else block(x, m)
                                 for x, m in chunks])
         joints = frames.unflatten(0, (batch, time))
         for block in self.temporal:

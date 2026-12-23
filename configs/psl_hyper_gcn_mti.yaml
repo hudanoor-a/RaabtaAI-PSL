@@ -57,7 +57,7 @@ augmentation:
 
 model:
   family: hyper_gcn_mti
-  hyper_gcn_frame_chunk_size: 32
+  hyper_gcn_frame_chunk_size: 128
   hyper_gcn_incidence: vertex_topk_v2
   classifier_dropout: 0.20
 
@@ -72,7 +72,7 @@ training:
   adam_epsilon: 0.00000001
   gradient_clip_norm: 1.0
   gradient_accumulation_steps: 1       # memory-constrained: batch_size 8 + accumulation 2
-  mixed_precision: auto                # bf16 where supported, else fp16 with gradient scaling, fp32 on CPU
+  mixed_precision: auto                # bf16 with native GPU support, else fp16 with gradient scaling, fp32 on CPU
   scheduler: reduce_on_plateau
   scheduler_factor: 0.5
   scheduler_patience: 4

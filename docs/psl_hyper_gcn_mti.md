@@ -32,7 +32,9 @@ Use **Save Version → Save & Run All** to make outputs available to later stage
 
 ### Resume a fold
 
-If stage 02 prints `stopped_for_session_deadline`, attach that saved fold output to another stage-02 notebook alongside the same pose and stage-01 inputs. Set `RESUME_RUN_FOLDER` to the attached `fold_N` directory containing `checkpoints/last.pt`, `checkpoints/best.pt` and `logs/`. Keep `FOLD`, the commit and the epoch cap. The notebook copies the run into writable storage and resumes from `last.pt`.
+If stage 02 prints `stopped_for_session_deadline`, attach that saved fold output to another stage-02 notebook alongside the same pose and stage-01 inputs. Set `RESUME_RUN_FOLDER` to the attached `fold_N` directory containing `checkpoints/last.pt`, `checkpoints/best.pt` and `logs/`. Keep `FOLD` and the total epoch cap. For a normal continuation use the same commit. To pick up the training speedups, use the newer notebook or pin its revision. The notebook copies the run into writable storage and resumes from `last.pt`. The 660-minute budget applies to each training session, while `MAX_EPOCHS` counts total epochs across sessions. The last saved epoch may be below the cap when another epoch would exceed the session budget.
+
+Auto precision uses native BF16 where available and FP16 with gradient scaling otherwise. A saved BF16 run can resume with a fresh scaler if the new session uses FP16. Scheduler, early-stopping state and optimizer state still resume from the checkpoint. Use the epoch log's training and validation timings to compare runtime on the same accelerator.
 
 ## Train and score folds 0–5
 

@@ -961,15 +961,17 @@ for each fold 0–5. New runs start from scratch and run preflight before traini
 
 To continue after a deadline stop, attach that fold's latest saved training output and set `RESUME_RUN_FOLDER`
 to the `fold_N` directory that contains `checkpoints/last.pt`, `checkpoints/best.pt`, and `logs/`. Keep the same
-fold, code revision, and data settings. Save the completed runs for stage 03."""),
+fold, data settings, and total epoch cap. Use the updated revision to pick up training speedups. Save the completed
+runs for stage 03."""),
         code(HYPER_SETTINGS + '''
 PREPARED_FOLDER = None  # optional exact /kaggle/input/.../01_folds folder
 POSE_PATH_REMAPPING = {}  # repeat the mapping from stage 01 if needed
 FOLD = 0
-MAX_EPOCHS = 80
+MAX_EPOCHS = 80  # total fold cap, including epochs already saved in last.pt
 BATCH_SIZE = 16
 GRADIENT_ACCUMULATION = 1
-SESSION_DEADLINE_MINUTES = 660
+MIXED_PRECISION = "auto"  # native BF16 if available, otherwise FP16 with a gradient scaler
+SESSION_DEADLINE_MINUTES = 660  # training budget for this session
 RESUME_RUN_FOLDER = None
 '''),
         code(HYPER_BOOTSTRAP),
@@ -991,7 +993,8 @@ options = {
     "data.pose_path_remapping": POSE_PATH_REMAPPING, "data.cache_folder": str(CACHE),
     "data.fold_index": FOLD, "data.batch_size": BATCH_SIZE,
     "training.gradient_accumulation_steps": GRADIENT_ACCUMULATION, "training.maximum_epochs": MAX_EPOCHS,
-    "training.device": "cuda", "experiment.output_root": str(runs), "experiment.name": name,
+    "training.device": "cuda", "training.mixed_precision": MIXED_PRECISION,
+    "experiment.output_root": str(runs), "experiment.name": name,
 }
 args = ["--config", REPOSITORY / "configs/psl_hyper_gcn_mti.yaml"]
 for key, value in options.items():
@@ -1015,7 +1018,6 @@ if RESUME_RUN_FOLDER:
 else:
     if (folder / "checkpoints").exists():
         raise FileExistsError(f"{folder} already has checkpoints. Set RESUME_RUN_FOLDER or use a fresh session.")
-    run("prepare_mvs_features", *args)
     run("preflight_training", *args, "--output-folder", WORK / "preflight" / name)
 run("train_mvs", *args, *resume, "--session-deadline-minutes", SESSION_DEADLINE_MINUTES)
 status = json.loads((folder / "run_metadata.json").read_text(encoding="utf-8"))["summary"]["status"]

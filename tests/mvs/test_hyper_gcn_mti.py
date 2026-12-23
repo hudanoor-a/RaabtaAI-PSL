@@ -158,3 +158,47 @@ def test_model_time_padding_empty_frame_and_ctc_backward():
     assert (valid, invalid) == (1, 2) and loss.isfinite()
     loss.backward()
     assert all(p.grad is not None and p.grad.isfinite().all() for p in model.parameters())
+
+
+@pytest.mark.parametrize("width", [1, 3, 5])
+@pytest.mark.parametrize("time", [1, 6])
+def test_cycle_fc_matches_shift_and_projection_reference_including_gradients(width, time):
+    torch.manual_seed(42)
+    block = CycleFC(width)
+    values = torch.randn(2, time, 3, WIDTH, requires_grad=True)
+    usable = torch.rand(2, time, 3) > 0.25
+    expected_inputs = torch.zeros_like(values)
+    for t in range(time):
+        for channel in range(WIDTH):
+            source = t + channel % width - width // 2
+            if 0 <= source < time:
+                expected_inputs[:, t, :, channel] = values[:, source, :, channel].masked_fill(~usable[:, source], 0)
+    actual = block(values, usable)
+    expected = block.project(expected_inputs)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    probe = torch.randn_like(actual)
+    actual_gradient, = torch.autograd.grad(actual, values, grad_outputs=probe)
+    expected_gradient, = torch.autograd.grad(expected, values, grad_outputs=probe)
+    torch.testing.assert_close(actual_gradient, expected_gradient)
+
+
+def test_auto_precision_uses_native_bf16_and_old_disabled_scalers_can_resume(monkeypatch):
+    from raabta_mvs import training
+
+    device = torch.device("cuda")
+    monkeypatch.setattr(training, "native_bf16_supported", lambda _: False)
+    assert training.select_mixed_precision("auto", device) == (torch.float16, True)
+    monkeypatch.setattr(training, "native_bf16_supported", lambda _: True)
+    assert training.select_mixed_precision("auto", device) == (torch.bfloat16, False)
+
+    class Scaler:
+        def __init__(self, device, enabled):
+            self.loaded = None
+
+        def load_state_dict(self, values):
+            assert values
+            self.loaded = values
+
+    monkeypatch.setattr(torch.amp, "GradScaler", Scaler)
+    assert training.create_gradient_scaler(True, {}).loaded is None
+    assert training.create_gradient_scaler(True, {"scale": 128}).loaded == {"scale": 128}

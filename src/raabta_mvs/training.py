@@ -96,21 +96,37 @@ def select_device(setting: str) -> torch.device:
     return device
 
 
+def native_bf16_supported(device: torch.device) -> bool:
+    if device.type != "cuda":
+        return False
+    with torch.cuda.device(device):
+        try:
+            return torch.cuda.is_bf16_supported(including_emulation=False)
+        except TypeError:  # PyTorch versions that predate the including_emulation argument.
+            return bool(torch.version.hip) or torch.cuda.get_device_capability()[0] >= 8
+
+
 def select_mixed_precision(setting: str, device: torch.device) -> tuple[torch.dtype | None, bool]:
     """(autocast dtype or None, use a gradient scaler)."""
     if device.type != "cuda" or setting == "none":
         return None, False
-    if setting == "bf16" or (setting == "auto" and torch.cuda.is_bf16_supported()):
+    if setting == "bf16":
         if not torch.cuda.is_bf16_supported():
             raise RuntimeError("mixed_precision bf16 requested but this GPU does not support bfloat16.")
+        return torch.bfloat16, False
+    if setting == "auto" and native_bf16_supported(device):
         return torch.bfloat16, False
     return torch.float16, True
 
 
-def create_gradient_scaler(enabled: bool):
+def create_gradient_scaler(enabled: bool, saved_state: dict | None = None):
     if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
-        return torch.amp.GradScaler("cuda", enabled=enabled)
-    return torch.cuda.amp.GradScaler(enabled=enabled)
+        scaler = torch.amp.GradScaler("cuda", enabled=enabled)
+    else:
+        scaler = torch.cuda.amp.GradScaler(enabled=enabled)
+    if enabled and saved_state:
+        scaler.load_state_dict(saved_state)
+    return scaler
 
 
 def build_optimizer(model: torch.nn.Module, phase: TrainingPhase, training: dict) -> torch.optim.Optimizer:
@@ -134,16 +150,20 @@ def build_scheduler(optimizer, phase: TrainingPhase, training: dict):
 def compute_ctc_loss(log_probabilities: torch.Tensor, output_lengths: torch.Tensor, batch: dict) -> tuple[torch.Tensor | None, int, int]:
     """(mean loss over VALID samples or None, valid count, invalid-alignment count). PyTorch 'mean' semantics:
     each sample's loss divided by its target length, then averaged."""
-    target_lengths = batch["target_lengths"].to(log_probabilities.device)
-    feasible = torch.tensor([length >= count_required_ctc_frames(target) and len(target) > 0
-                             for length, target in zip(output_lengths.tolist(), batch["target_sequences"])], device=log_probabilities.device)
-    invalid = int((~feasible).sum())
-    if not feasible.any():
+    feasible = [length >= count_required_ctc_frames(target) and len(target) > 0
+                for length, target in zip(output_lengths.tolist(), batch["target_sequences"])]
+    valid = sum(feasible)
+    invalid = len(feasible) - valid
+    if not valid:
         return None, 0, invalid
-    losses = functional.ctc_loss(log_probabilities.float(), batch["flattened_ctc_targets"].to(log_probabilities.device),
+    target_lengths = batch["target_lengths"].to(log_probabilities.device, non_blocking=True)
+    losses = functional.ctc_loss(log_probabilities.float(), batch["flattened_ctc_targets"].to(log_probabilities.device, non_blocking=True),
                                  output_lengths, target_lengths, blank=BLANK_INDEX, reduction="none", zero_infinity=True)
     per_sample = losses / target_lengths.clamp(min=1).float()
-    return per_sample[feasible].mean(), int(feasible.sum()), invalid
+    if invalid:
+        feasible_mask = torch.tensor(feasible, device=per_sample.device)
+        per_sample = per_sample.masked_fill(~feasible_mask, 0)
+    return per_sample.sum() / valid, valid, invalid
 
 
 def evaluate_loader(model: torch.nn.Module, loader, vocabulary, sentence_bank, device: torch.device, autocast_dtype,
@@ -205,15 +225,18 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
             total_loss += float(loss.detach()) * valid
             counted += valid
         if batch_index - group_start + 1 == group_size:
-            scaler.unscale_(optimizer)
             parameters = [p for p in model.parameters() if p.requires_grad and p.grad is not None]
-            norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm) if parameters else torch.tensor(0.0)
-            if parameters and torch.isfinite(norm):
-                scaler.step(optimizer)
-                global_step += 1
+            if parameters:
+                scaler.unscale_(optimizer)
+                norm = torch.nn.utils.clip_grad_norm_(parameters, phase.gradient_clip_norm)
+                if torch.isfinite(norm):
+                    scaler.step(optimizer)
+                    global_step += 1
+                else:
+                    skipped += 1
+                scaler.update()
             else:
                 skipped += 1
-            scaler.update()
             optimizer.zero_grad(set_to_none=True)
     return {"training_ctc_loss": total_loss / counted if counted else math.nan, "invalid_ctc_alignment_count": invalid,
             "nonfinite_loss_batches": nonfinite, "skipped_optimizer_steps": skipped}, global_step
@@ -247,6 +270,7 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
     """Train through the phases; returns the run summary (status, best epoch and WER, checkpoint paths)."""
     configuration, training, device = context.configuration, context.configuration["training"], context.device
     autocast_dtype, use_scaler = select_mixed_precision(training["mixed_precision"], device)
+    LOGGER.info("training precision: %s, gradient scaling: %s", autocast_dtype or torch.float32, use_scaler)
     checkpoints = context.output_folder / "checkpoints"
     state, global_step, epoch, start_phase, start_epoch_in_phase = EarlyStoppingState(), 0, 0, 0, 0
     if resume is not None:
@@ -260,15 +284,14 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
         phase = phases[phase_index]
         optimizer = build_optimizer(context.model, phase, training)
         scheduler = build_scheduler(optimizer, phase, training)
-        scaler = create_gradient_scaler(use_scaler)
+        saved_scaler = resume.get("gradient_scaler_state_dict") if resume is not None and phase_index == start_phase else None
+        scaler = create_gradient_scaler(use_scaler, saved_scaler)
         phase_epoch = start_epoch_in_phase if phase_index == start_phase else 0
         phase_state = EarlyStoppingState()   # patience is counted per phase; `state` tracks the best checkpoint over all phases
         if resume is not None and phase_index == start_phase:
             optimizer.load_state_dict(resume["optimizer_state_dict"])
             if scheduler is not None and "scheduler_state_dict" in resume:
                 scheduler.load_state_dict(resume["scheduler_state_dict"])
-            if "gradient_scaler_state_dict" in resume:
-                scaler.load_state_dict(resume["gradient_scaler_state_dict"])
             phase_state = EarlyStoppingState(**resume["metadata"].get("phase_early_stopping_state", asdict(phase_state)))
         LOGGER.info("phase %s: epochs %d..%d", phase.name, phase_epoch + 1, phase.maximum_epochs)
         while phase_epoch < phase.maximum_epochs:
@@ -287,8 +310,11 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 training_result, global_step = train_one_epoch(context, optimizer, scaler, autocast_dtype, phase, global_step)
             except torch.cuda.OutOfMemoryError as error:
                 raise RuntimeError(OUT_OF_MEMORY_ADVICE) from error
+            training_seconds = time.time() - epoch_started
+            validation_started = time.time()
             validation = evaluate_loader(context.model, context.validation_loader, context.vocabulary, context.sentence_bank, device, autocast_dtype,
                                          context.failed_validation_references)
+            validation_seconds = time.time() - validation_started
             training_wer = (evaluate_loader(context.model, context.training_wer_loader, context.vocabulary, None, device, autocast_dtype)["word_error_rate"]
                             if context.training_wer_loader is not None else None)
             epoch += 1
@@ -318,9 +344,9 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                    "best_checkpoint_updated": better}
             append_history(context.output_folder, row)
             context.history.append(row)
-            LOGGER.info("epoch %d (%s %d): train loss %.4f | val loss %.4f | val WER %s | sentence acc %s | lr %.2e | %.0f s", epoch, phase.name,
+            LOGGER.info("epoch %d (%s %d): train loss %.4f | val loss %.4f | val WER %s | sentence acc %s | lr %.2e | %.0f s (train %.0f s, validation %.0f s)", epoch, phase.name,
                         phase_epoch, row["training_ctc_loss"], row["validation_ctc_loss"], row["validation_wer"],
-                        row["validation_sentence_accuracy"], row["learning_rate"], row["epoch_duration_seconds"])
+                        row["validation_sentence_accuracy"], row["learning_rate"], row["epoch_duration_seconds"], training_seconds, validation_seconds)
             stop_early = phase.early_stopping_patience is not None and phase_state.epochs_without_improvement >= phase.early_stopping_patience
             # an early stop finishes the phase; reaching maximum_epochs does not (a resume with more epochs continues it)
             next_phase_index, next_epoch_in_phase = (phase_index + 1, 0) if stop_early else (phase_index, phase_epoch)

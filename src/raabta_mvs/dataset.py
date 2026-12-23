@@ -70,7 +70,7 @@ class PreparedSequenceStore:
         if cache_file is not None:
             arrays = sequence.to_arrays() if sequence is not None else {}
             temporary = cache_file.with_name(f".{cache_file.stem}.{os.getpid()}.npz")
-            np.savez_compressed(temporary, information=np.array(json.dumps(information)), **arrays)
+            np.savez(temporary, information=np.array(json.dumps(information)), **arrays)
             os.replace(temporary, cache_file)
         return sequence, information
 
