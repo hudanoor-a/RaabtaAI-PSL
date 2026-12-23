@@ -32,6 +32,7 @@ import math
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from statistics import median
 
 import torch
 import torch.nn.functional as functional
@@ -368,11 +369,19 @@ def run_training(context: TrainingContext, phases: list[TrainingPhase], resume: 
                 LOGGER.info("early stopping in phase %s after %d epochs without validation-WER improvement", phase.name,
                             phase_state.epochs_without_improvement)
                 break
-            more_epochs = phase_epoch < phase.maximum_epochs or phase_index + 1 < len(phases)
-            if more_epochs and context.session_deadline_at is not None and time.time() + 1.2 * row["epoch_duration_seconds"] > context.session_deadline_at:
-                status = "stopped_for_session_deadline"
-                LOGGER.warning("session deadline: last.pt saved at epoch %d; resume with --resume-checkpoint", epoch)
-                break
+            remaining_epochs = phase.maximum_epochs - phase_epoch + sum(item.maximum_epochs for item in phases[phase_index + 1:])
+            if remaining_epochs and context.session_deadline_at is not None:
+                typical_seconds = median(item["epoch_duration_seconds"] for item in context.history[-3:])
+                available_seconds = context.session_deadline_at - time.time()
+                if len(context.history) in (1, 3) or len(context.history) % 5 == 0:
+                    projected_minutes = remaining_epochs * typical_seconds / 60
+                    log = LOGGER.warning if projected_minutes * 60 > available_seconds else LOGGER.info
+                    log("ETA to epoch %d: %.1f min, session budget left: %.1f min (recent median %.0f s/epoch)",
+                        epoch + remaining_epochs, projected_minutes, available_seconds / 60, typical_seconds)
+                if 1.2 * max(typical_seconds, row["epoch_duration_seconds"]) > available_seconds:
+                    status = "stopped_for_session_deadline"
+                    LOGGER.warning("session deadline: last.pt saved at epoch %d; resume with --resume-checkpoint", epoch)
+                    break
         if status != "completed":
             break
         start_epoch_in_phase = 0

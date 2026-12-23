@@ -12,7 +12,7 @@ from raabta_mvs.dataset_splitting import (PARTITIONS, PSL_SIGNER_FOLDS, PSL_SIX_
 from raabta_mvs.experiment_pipeline import MinimumInputFrames
 from raabta_mvs.feature_extraction import (HYPER_GCN_FEATURE_SCHEMA, FeatureStandardizer, build_feature_schema, extract_features)
 from raabta_mvs.graph_encoder import build_compact_adjacency
-from raabta_mvs.hyper_gcn_mti import (HYPER_GCN_MTI, VERTEX_TOPK, WIDTH, CycleFC, HyperGCNBlock,
+from raabta_mvs.hyper_gcn_mti import (HYPER_GCN_MTI, VERTEX_TOPK, WIDTH, CycleFC, HyperGCNBlock, MTIBlock,
                                       mean_hypergraph_messages, nearest_memberships)
 from raabta_mvs.model import RaabtaMVS
 from raabta_mvs.pose_loading import read_pose_file
@@ -202,3 +202,32 @@ def test_auto_precision_uses_native_bf16_and_old_disabled_scalers_can_resume(mon
     monkeypatch.setattr(torch.amp, "GradScaler", Scaler)
     assert training.create_gradient_scaler(True, {}).loaded is None
     assert training.create_gradient_scaler(True, {"scale": 128}).loaded == {"scale": 128}
+
+
+@pytest.mark.parametrize("time", [1, 7])
+def test_fused_mti_matches_three_cycle_branches_including_parameter_gradients(time):
+    torch.manual_seed(22)
+    block = MTIBlock()
+    joints = torch.randn(2, time, 3, WIDTH, requires_grad=True)
+    usable = torch.rand(2, time, 3) > 0.2
+    reference = sum(branch(joints, usable) for branch in block.branches)
+    fused = block.fused_projection(joints.masked_fill(~usable[..., None], 0))
+    torch.testing.assert_close(fused, reference, atol=2e-6, rtol=1e-5)
+    probe = torch.randn_like(fused)
+    inputs = (joints, *(parameter for branch in block.branches for parameter in branch.parameters()))
+    reference_gradients = torch.autograd.grad(reference, inputs, grad_outputs=probe)
+    fused_gradients = torch.autograd.grad(fused, inputs, grad_outputs=probe)
+    for actual, expected in zip(fused_gradients, reference_gradients, strict=True):
+        torch.testing.assert_close(actual, expected, atol=3e-6, rtol=1e-5)
+
+
+def test_mixed_precision_messages_match_fp32_with_empty_rows_and_rare_edges():
+    incidence = torch.tensor([[[[0.8, 0.2, 0, 0], [0.9, 0, 0.1, 0],
+                                [0, 0, 1e-6, 0], [0, 0, 0, 0]]]], requires_grad=True)
+    values = torch.randn(1, 1, 4, 16, generator=torch.Generator().manual_seed(11), requires_grad=True)
+    actual = mean_hypergraph_messages(incidence, values, torch.float16)
+    expected = mean_hypergraph_messages(incidence, values)
+    torch.testing.assert_close(actual, expected, atol=2e-3, rtol=2e-3)
+    actual.square().sum().backward()
+    assert torch.isfinite(incidence.grad).all()
+    assert torch.isfinite(values.grad).all()

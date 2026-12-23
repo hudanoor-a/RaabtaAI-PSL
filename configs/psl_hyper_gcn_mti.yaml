@@ -64,7 +64,7 @@ model:
 ctc: {blank_index: 0, reduction: mean, zero_infinity: true}
 
 training:
-  maximum_epochs: 80
+  maximum_epochs: 60
   learning_rate: 0.0003
   weight_decay: 0.0001
   optimizer: adamw
@@ -77,11 +77,11 @@ training:
   scheduler_factor: 0.5
   scheduler_patience: 4
   minimum_learning_rate: 0.000001
-  early_stopping_patience: 12
+  early_stopping_patience: null       # finish the full 60 epochs unless the session deadline intervenes
   early_stopping_minimum_delta: 0.001
   monitor: validation_wer
   device: auto
-  session_deadline_minutes: 690        # Kaggle: save last.pt and stop before a 12-hour session ends (not a platform guarantee)
+  session_deadline_minutes: 235        # CLI budget; the notebook subtracts setup time from its session budget
 
 decoding:
   beam_search: {enabled: true, beam_width: 10, token_pruning_top_k: 20}

@@ -88,7 +88,10 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append("data.allowed_training_quality_tiers must be a non-empty subset of [A, B, C]")
     if not 0 <= data["maximum_invalid_alignment_fraction"] < 1:
         problems.append("data.maximum_invalid_alignment_fraction must be in [0, 1)")
-    for name in ("maximum_epochs", "gradient_accumulation_steps", "early_stopping_patience", "scheduler_patience"):
+    patience = training["early_stopping_patience"]
+    if patience is not None and (type(patience) is not int or patience < 1):
+        problems.append("training.early_stopping_patience must be a positive integer or null")
+    for name in ("maximum_epochs", "gradient_accumulation_steps", "scheduler_patience"):
         if not isinstance(training[name], int) or training[name] < (0 if name == "scheduler_patience" else 1):
             problems.append(f"training.{name} must be a positive integer")
     for name in ("learning_rate", "minimum_learning_rate", "adam_epsilon"):

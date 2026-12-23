@@ -56,12 +56,19 @@ def nearest_memberships(relations: torch.Tensor, eligible: torch.Tensor, self_ed
     return torch.zeros_like(distance_squared).scatter(-1, indices, weights.masked_fill(~valid_links, 0))
 
 
-def mean_hypergraph_messages(incidence: torch.Tensor, values: torch.Tensor) -> torch.Tensor:
-    """Apply Dv^-1 H De^-1 H^T to values using vertex-by-edge incidence and unit edge weights."""
-    edge_degree = incidence.sum(dim=-2).unsqueeze(-1)
-    edge_values = (incidence.transpose(-1, -2) @ values) / edge_degree.clamp_min(1e-8)
-    vertex_degree = incidence.sum(dim=-1, keepdim=True)
-    return (incidence @ edge_values) / vertex_degree.clamp_min(1e-8)
+def mean_hypergraph_messages(incidence: torch.Tensor, values: torch.Tensor,
+                             matmul_dtype: torch.dtype | None = None) -> torch.Tensor:
+    """Apply Dv^-1 H De^-1 H^T. Keep the degree and normalization arithmetic in FP32 under AMP."""
+    edge_degree = incidence.sum(dim=-2).unsqueeze(-1).clamp_min(1e-8)
+    vertex_degree = incidence.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+    if matmul_dtype is None:
+        edge_values = (incidence.transpose(-1, -2) @ values) / edge_degree
+        return (incidence @ edge_values) / vertex_degree
+
+    # Normalize before casting so vertices with small degrees do not lose their incident weights.
+    to_edge = (incidence.transpose(-1, -2) / edge_degree).to(matmul_dtype)
+    to_vertex = (incidence / vertex_degree).to(matmul_dtype)
+    return (to_vertex @ (to_edge @ values.to(matmul_dtype))).float()
 
 
 class HyperGCNBlock(nn.Module):
@@ -90,6 +97,8 @@ class HyperGCNBlock(nn.Module):
         values = self.values(nodes).unflatten(-1, (HEADS, -1)).transpose(1, 2)
         values = values.masked_fill(~eligible[:, None, :, None], 0)
 
+        matmul_dtype = (values.dtype if joints.is_cuda and torch.is_autocast_enabled()
+                        and self.incidence_mode == VERTEX_TOPK else None)
         with torch.autocast(device_type=joints.device.type, enabled=False):
             membership = nearest_memberships(relations.float(), eligible, self.self_edges, NEIGHBORS)
             if self.incidence_mode == EDGE_CENTER_TOPK:
@@ -98,9 +107,13 @@ class HyperGCNBlock(nn.Module):
                 incidence = membership.transpose(-1, -2)
                 adaptive = (incidence @ edge_values) / incidence.sum(dim=-1, keepdim=True).clamp_min(1e-8)
             else:
-                adaptive = mean_hypergraph_messages(membership, values.float())
+                adaptive = mean_hypergraph_messages(membership, values.float(), matmul_dtype)
             degree = eligible.float() @ self.topology.T
-            physical = (self.topology @ values.float()) / degree[:, None, :, None].clamp_min(1)
+            if matmul_dtype is None:
+                physical_sum = self.topology @ values.float()
+            else:
+                physical_sum = (self.topology.to(matmul_dtype) @ values).float()
+            physical = physical_sum / degree[:, None, :, None].clamp_min(1)
             mixing = self.mixing.sigmoid()
             combined = (1 - mixing) * physical + mixing * adaptive
 
@@ -135,10 +148,28 @@ class MTIBlock(nn.Module):
         self.branches = nn.ModuleList(CycleFC(width) for width in CYCLE_WIDTHS)
         self.dropout = nn.Dropout(BLOCK_DROPOUT)
         self.norm = nn.LayerNorm(WIDTH)
+        self.radius = max(CYCLE_WIDTHS) // 2
+        channels = torch.arange(WIDTH)
+        offsets = torch.arange(-self.radius, self.radius + 1)
+        self.register_buffer("cycle_masks", torch.stack([
+            (channels[:, None] % width - width // 2 == offsets) for width in CYCLE_WIDTHS
+        ]), persistent=False)
+
+    def fused_projection(self, masked_joints: torch.Tensor) -> torch.Tensor:
+        # Each channel of a branch contributes at exactly one temporal kernel offset.
+        weight = sum(branch.project.weight.unsqueeze(-1) * mask for branch, mask in zip(self.branches, self.cycle_masks))
+        bias = sum(branch.project.bias for branch in self.branches)
+        batch, time, count, channels = masked_joints.shape
+        inputs = masked_joints.permute(0, 2, 3, 1).reshape(batch * count, channels, time)
+        motion = functional.conv1d(inputs, weight, bias, padding=self.radius)
+        return motion.unflatten(0, (batch, count)).permute(0, 3, 1, 2)
 
     def forward(self, joints: torch.Tensor, usable: torch.Tensor) -> torch.Tensor:
         masked_joints = joints.masked_fill(~usable[..., None], 0)
-        motion = sum(branch.shifted_projection(masked_joints) for branch in self.branches)
+        if joints.is_cuda and torch.is_autocast_enabled():
+            motion = self.fused_projection(masked_joints)
+        else:
+            motion = sum(branch.shifted_projection(masked_joints) for branch in self.branches)
         return self.norm(joints + self.dropout(motion)).masked_fill(~usable[..., None], 0)
 
 
