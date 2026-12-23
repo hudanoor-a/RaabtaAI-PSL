@@ -865,6 +865,9 @@ HYPER_BOOTSTRAP = BOOTSTRAP.replace(
 ).replace(
     'RAABTA_GIT_TOKEN=read_kaggle_secret(GITHUB_TOKEN_SECRET_NAME)',
     'RAABTA_GIT_TOKEN=read_kaggle_secret(GITHUB_TOKEN_SECRET_NAME) if GITHUB_TOKEN_SECRET_NAME else ""',
+).replace(
+    '["git", "clone", "--quiet",',
+    '["git", "clone", "--quiet", "--single-branch", "--branch", REPOSITORY_BRANCH,',
 ) + '''
 
 INPUT = Path("/kaggle/input")
@@ -1004,9 +1007,10 @@ print("Fold signers:", split["folds"][FOLD]["signers"])
 resume = []
 if RESUME_RUN_FOLDER:
     source = Path(RESUME_RUN_FOLDER)
-    if source.name != name or not all((source / path).exists() for path in
-                                      ("checkpoints/last.pt", "checkpoints/best.pt", "logs")):
-        raise ValueError("Select the saved folder for this fold with last.pt, best.pt and logs.")
+    is_snapshot = source.parent.name == name and source.name.startswith("epoch_")
+    if (source.name != name and not is_snapshot) or not all((source / path).exists() for path in
+                                                           ("checkpoints/last.pt", "checkpoints/best.pt", "logs")):
+        raise ValueError("Select a saved fold folder or its epoch archive containing last.pt, best.pt and logs.")
     if source.resolve() != folder.resolve():
         folder.mkdir(parents=True, exist_ok=False)
         for file in source.rglob("*"):
@@ -1086,7 +1090,60 @@ print("Save test results:", output)
     ])
 
 
+def build_hyper_psl_archive() -> dict:
+    return notebook([
+        markdown("""# Optional · Archive a saved PSL checkpoint pair
+
+Run this CPU notebook after any saved stage-02 version, including a session-deadline stop. Enable Internet
+for the clone and attach the saved training output containing `fold_N/checkpoints/{last,best}.pt`,
+`fold_N/logs/`, and `fold_N/run_metadata.json`. The pose and manifest datasets are unnecessary here.
+
+Set `RUN_FOLDER` to that exact `fold_N` directory. Use a stable `RUN_ID` across resumed sessions and folds of
+the same experiment. The notebook creates `checkpoints/psl/hyper_gcn_mti/<run-id>/fold_N/epoch_NNN/`
+under its output folder. Each saved epoch contains `checkpoints/last.pt`, `checkpoints/best.pt`, a checksum
+manifest with both checkpoint epochs, and logs for resuming.
+
+To publish, enable a Kaggle Secret named `github_checkpoint_token` with Contents read/write access to the
+destination repository. Set `PUBLISH_TO_GITHUB = True` after checking the repository's visibility.
+Full checkpoints contain the learned weights, gloss vocabulary, and training metadata, including local data paths.
+Anyone with access to the destination repository can read those files. You can set
+`ARCHIVE_REPOSITORY` to a different repository you control if the checkpoints require private storage.
+The publisher creates or updates the separate `psl-hyper-gcn-mti-checkpoints` branch."""),
+        code(HYPER_SETTINGS + '''
+RUN_FOLDER = None       # /kaggle/input/.../psl_hyper_gcn_mti/02_training/fold_0
+RUN_ID = "psl-six-fold-v1"
+PUBLISH_TO_GITHUB = False
+ARCHIVE_REPOSITORY = GITHUB_REPOSITORY
+GITHUB_WRITE_SECRET_NAME = "github_checkpoint_token"
+'''),
+        code(HYPER_BOOTSTRAP),
+        code('''
+import re
+import tempfile
+
+if RUN_FOLDER is None:
+    raise ValueError("Set RUN_FOLDER to the attached stage-02 fold_N directory.")
+arguments = ["--run-folder", RUN_FOLDER, "--run-id", RUN_ID, "--output-root", WORK / "04_checkpoint_archive"]
+if not PUBLISH_TO_GITHUB:
+    run("archive_psl_checkpoints", *arguments)
+else:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", ARCHIVE_REPOSITORY):
+        raise ValueError("Set ARCHIVE_REPOSITORY to the GitHub owner/repository slug.")
+    with tempfile.TemporaryDirectory(prefix="raabta-checkpoint-auth-") as folder:
+        askpass = Path(folder) / "askpass"
+        askpass.write_text(chr(10).join(("#!/bin/sh", 'echo "$RAABTA_GIT_TOKEN"', "")), encoding="utf-8")
+        askpass.chmod(0o700)
+        environment = dict(os.environ, GIT_ASKPASS=str(askpass), GIT_TERMINAL_PROMPT="0",
+                           RAABTA_GIT_TOKEN=read_kaggle_secret(GITHUB_WRITE_SECRET_NAME))
+        remote = f"https://x-access-token@github.com/{ARCHIVE_REPOSITORY}.git"
+        subprocess.run([sys.executable, str(REPOSITORY / "scripts/archive_psl_checkpoints.py"), *map(str, arguments),
+                        "--publish-remote", remote], cwd=REPOSITORY, env=environment, check=True)
+'''),
+    ])
+
+
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/04_checkpoint_archive/04_archive_psl_checkpoints.ipynb": build_hyper_psl_archive,
     "psl_hyper_gcn_mti/01_data/01_prepare_psl_six_folds.ipynb": build_hyper_psl_prepare,
     "psl_hyper_gcn_mti/02_training/02_train_psl_hyper_gcn_mti_fold.ipynb": build_hyper_psl_train,
     "psl_hyper_gcn_mti/03_evaluation/03_evaluate_psl_hyper_gcn_mti_six_folds.ipynb": build_hyper_psl_evaluate,

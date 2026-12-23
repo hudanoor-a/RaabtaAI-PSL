@@ -36,6 +36,14 @@ If stage 02 prints `stopped_for_session_deadline`, attach that saved fold output
 
 Auto precision uses native BF16 where available and FP16 with gradient scaling otherwise. A saved BF16 run can resume with a fresh scaler if the new session uses FP16. Scheduler, early-stopping state and optimizer state still resume from the checkpoint. Use the epoch log's training and validation timings to compare runtime on the same accelerator.
 
+### Archive a saved checkpoint pair
+
+Use [04 · Archive PSL checkpoints](../notebooks/psl_hyper_gcn_mti/04_checkpoint_archive/04_archive_psl_checkpoints.ipynb) as an optional CPU notebook after a saved stage-02 run. Attach the training output and set `RUN_FOLDER` to its `fold_N` directory. Use a stable `RUN_ID` for the same experiment across folds and resumed sessions. The archive is saved under `04_checkpoint_archive/checkpoints/psl/hyper_gcn_mti/<run-id>/fold_N/epoch_NNN/`. The folder epoch comes from `last.pt`. The exact epoch of each file and its SHA-256 are recorded in `archive.json`.
+
+For GitHub, enable a Kaggle Secret named `github_checkpoint_token` with Contents read/write permission on the destination repo, then set `PUBLISH_TO_GITHUB = True`. The notebook pushes the snapshot to the separate `psl-hyper-gcn-mti-checkpoints` branch. Set `ARCHIVE_REPOSITORY` to a private repo you control if checkpoints must stay private. The full checkpoint embeds the gloss vocabulary and training metadata as well as the weights. The artifact branch is created on the first successful push. Re-exporting an identical snapshot is safe. Use a new run ID for independent retraining.
+
+To resume from a downloaded or mounted archive, set stage 02's `RESUME_RUN_FOLDER` to the archive's `epoch_NNN` folder. Attach the normal pose and stage-01 inputs alongside it. To evaluate a completed archived run, point stage 03's `RUN_FOLDERS[fold]` at that same epoch folder.
+
 ## Train and score folds 0–5
 
 On Kaggle, enable a GPU, attach the verified PSL poses and annotations or the existing PSL preparation output, and check out the implementation branch in the notebook's repository setup. Run the following cells from the repository root. Set the paths to match the attached data. The same cells work in a local Python notebook with PyTorch and `requirements-training.txt` installed. Use `device = "cpu"` for a local smoke run.
