@@ -1021,20 +1021,20 @@ def build_hyper_psl_train() -> dict:
         markdown("""# 02 · Preflight and train one Hyper-GCN–MTI PSL fold
 Use a private Kaggle GPU notebook with Internet on and the GitHub settings from stage 01.
 Attach the saved `01_folds` output and the same PSL pose package. Start with `FOLD = 0`; save each fold separately.
-The default first run targets epochs 1–60 within a four-hour notebook session. It uses batch size 32, disables early
-stopping, and validates every epoch. Greedy validation WER selects `best.pt`. Each epoch logs the projected time to
-finish. The GPU, dataset and epoch timings determine whether all 60 fit. The deadline keeps the last finished epoch
-if the target cannot fit. Enable `RUN_EXTENDED_PREFLIGHT` for the separate diagnostics if you have time for them.
+Run 15–20 new epochs per session. The default schedule is 1–20, 21–40, 41–60. The four-hour
+deadline can stop a session sooner. The final session only runs the epochs remaining to reach 60.
+Validation runs every epoch. Greedy validation WER selects `best.pt`.
 
-To continue after a deadline stop, attach that fold's latest saved training output and set `RESUME_RUN_FOLDER`
-to the `fold_N` directory that contains `checkpoints/last.pt`, `checkpoints/best.pt`, and `logs/`. Keep the same
-fold, data settings, and total epoch cap. Use the updated revision to pick up training speedups. Save the completed
-runs for stage 03."""),
+Start with `RESUME_RUN_FOLDER = None`. Save each version and attach the latest output on the next run.
+Set `RESUME_RUN_FOLDER` to the saved `fold_N` directory containing `checkpoints/last.pt`,
+`checkpoints/best.pt` and `logs/`. Keep the same fold and stage 01 version throughout.
+After filtering rejected samples, start a fresh run. Use stage 03 after reaching the total fold target."""),
         code(HYPER_SETTINGS + '''
 PREPARED_FOLDER = None  # optional exact /kaggle/input/.../01_folds folder
 POSE_PATH_REMAPPING = {}  # repeat the mapping from stage 01 if needed
 FOLD = 0
 MAX_EPOCHS = 60  # total fold cap, including epochs already saved in last.pt
+EPOCHS_PER_SESSION = 20  # integer from 15 to 20
 BATCH_SIZE = 32
 VALIDATION_BATCH_SIZE = 32
 GRADIENT_ACCUMULATION = 1
@@ -1050,6 +1050,25 @@ RESUME_RUN_FOLDER = None
 import shutil
 import torch
 
+from raabta_mvs.checkpointing import load_checkpoint
+
+def session_target(completed):
+    if type(EPOCHS_PER_SESSION) is not int or not 15 <= EPOCHS_PER_SESSION <= 20:
+        raise ValueError("Choose 15 through 20 epochs per session.")
+    if completed >= MAX_EPOCHS:
+        raise ValueError(f"Already at epoch {completed}. The fold target is {MAX_EPOCHS}.")
+    return min(completed + EPOCHS_PER_SESSION, MAX_EPOCHS)
+
+def train_once(*arguments):
+    # Avoid inherited child descriptors being captured twice by Kaggle.
+    command = [sys.executable, "-u", str(REPOSITORY / "scripts/train_mvs.py"), *map(str, arguments)]
+    with subprocess.Popen(command, cwd=REPOSITORY, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+
 if not torch.cuda.is_available():
     raise RuntimeError("Select a GPU accelerator in Kaggle Settings.")
 if type(FOLD) is not int or FOLD not in range(6):
@@ -1063,7 +1082,7 @@ options = {
     "data.pose_path_remapping": POSE_PATH_REMAPPING, "data.cache_folder": str(CACHE),
     "data.fold_index": FOLD, "data.batch_size": BATCH_SIZE, "data.validation_batch_size": VALIDATION_BATCH_SIZE,
     "data.training_wer_subset_size": 0,
-    "training.gradient_accumulation_steps": GRADIENT_ACCUMULATION, "training.maximum_epochs": MAX_EPOCHS,
+    "training.gradient_accumulation_steps": GRADIENT_ACCUMULATION,
     "training.early_stopping_patience": None,
     "training.device": "cuda", "training.mixed_precision": MIXED_PRECISION,
     "experiment.output_root": str(runs), "experiment.name": name,
@@ -1074,12 +1093,22 @@ for key, value in options.items():
 print("Fold signers:", split["folds"][FOLD]["signers"])
 
 resume = []
+completed = 0
 if RESUME_RUN_FOLDER:
     source = Path(RESUME_RUN_FOLDER)
     is_snapshot = source.parent.name == name and source.name.startswith("epoch_")
     if (source.name != name and not is_snapshot) or not all((source / path).exists() for path in
                                                            ("checkpoints/last.pt", "checkpoints/best.pt", "logs")):
         raise ValueError("Select a saved fold folder or its epoch archive containing last.pt, best.pt and logs.")
+    checkpoint = load_checkpoint(source / "checkpoints/last.pt", "cpu")
+    if (checkpoint["metadata"]["split_manifest_hash"], checkpoint["metadata"]["fold_index"]) != (split["split_hash"], FOLD):
+        raise ValueError("Checkpoint belongs to a different fold or inventory. Start fresh after filtering samples.")
+    completed = checkpoint["epoch"]
+    del checkpoint
+target = session_target(completed)
+args.extend(("--override", f"training.maximum_epochs={target}"))
+print(f"Session epochs {completed + 1}–{target} of {MAX_EPOCHS}", flush=True)
+if RESUME_RUN_FOLDER:
     if source.resolve() != folder.resolve():
         folder.mkdir(parents=True, exist_ok=False)
         for file in source.rglob("*"):
@@ -1098,9 +1127,11 @@ remaining_minutes = SESSION_LIMIT_MINUTES - CHECKPOINT_RESERVE_MINUTES - elapsed
 if remaining_minutes <= 0:
     raise RuntimeError("The notebook session budget expired during setup, before training started.")
 print(f"Time remaining for training and its data checks: {remaining_minutes:.1f} minutes", flush=True)
-run("train_mvs", *args, *resume, "--session-deadline-minutes", remaining_minutes, "--skip-validation-evaluation")
+train_once(*args, *resume, "--session-deadline-minutes", remaining_minutes, "--skip-validation-evaluation")
 summary = json.loads((folder / "run_metadata.json").read_text(encoding="utf-8"))["summary"]
 print(f"Run status: {summary['status']}; finished {summary['epochs_run']}/{MAX_EPOCHS} epochs")
+if summary["epochs_run"] < MAX_EPOCHS:
+    print("Save this output and resume from its fold folder next session.")
 print(f"Notebook elapsed: {(time.time() - NOTEBOOK_STARTED_AT) / 60:.1f} minutes before Kaggle output collection")
 print("Save this version with:", folder)
 '''),
