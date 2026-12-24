@@ -924,8 +924,11 @@ use that old notebook with the MSKA **mska-psl-dataset-restructuring** output (`
 `pose_sources.csv`) and the CoSign **cosign_psl_01_input_audit** output (`cosign_psl_inputs/psl_manifest.csv`).
 The repo's **pose_extraction/restructure_psl_pose_dataset.ipynb** is the matching local packaging notebook.
 
-Run all cells and save a version. Attach its `01_folds` output in stages 02 and 03. The verified glosses travel
-in the copied manifest. This notebook generates new signer assignments and uses only the manifest from the old prep output."""),
+Use the original unfiltered inventory. No spreadsheet attachment is needed. The repository CSV records
+49 unchecked signer/sentence pairs from Sheet1 of status10-11-12.xlsx. Each ID like 10_03 covers every
+take by signer 10 of sentence 3. The output CSV lists the actual excluded clip IDs, including repetitions.
+Review the report and save a version. Use this new `01_folds` output in stages 02 and 03.
+The six original signer assignments remain fixed."""),
         code(HYPER_SETTINGS + '''
 SOURCE_MANIFEST = None   # optional exact path to old psl_previous.jsonl
 POSE_PATH_REMAPPING = {}  # old absolute pose prefix -> new mount prefix, when mounts differ
@@ -933,18 +936,76 @@ POSE_PATH_REMAPPING = {}  # old absolute pose prefix -> new mount prefix, when m
         code(HYPER_BOOTSTRAP),
         code('''
 source = choose_file(SOURCE_MANIFEST, INPUT.rglob("psl_previous.jsonl"), "old prepared PSL manifest")
-entries = checked_inventory(source, POSE_PATH_REMAPPING)
+import csv
+import hashlib
+from collections import Counter
+from raabta_mvs.dataset_splitting import load_split_manifest
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+rules_path = REPOSITORY / "configs/psl_rejected_samples.csv"
+with rules_path.open(encoding="utf-8-sig", newline="") as stream:
+    rules = list(csv.DictReader(stream))
+
+def pair(row):
+    return int(row["signer_id"]), int(row["sentence_id"])
+
+reasons = {pair(row): row["rejection_reason"] for row in rules}
+if len(rules) != 49 or Counter(i for i, j in reasons) != {10: 23, 11: 14, 12: 12}:
+    raise ValueError("Unexpected or duplicate rejection rules. Check the workbook export.")
+
+inventory = [row for row in load_manifest(source) if row["dataset_name"] == "psl"]
+kept, excluded = [], []
+for row in inventory:
+    if pair(row) in reasons:
+        excluded.append(dict(sample_id=row["clip_id"], signer_id=row["signer_id"],
+                             sentence_id=row["sentence_id"], rejection_reason=reasons[pair(row)]))
+    else:
+        kept.append(row)
+if not excluded:
+    raise ValueError("No rejection rules matched. Check that the source is the original PSL inventory.")
+output = WORK / "01_folds"
+output.mkdir(parents=True, exist_ok=True)
+manifest = output / "psl_previous.jsonl"
+if source.resolve() == manifest.resolve():
+    raise ValueError("Choose the original input manifest.")
+with manifest.open("w", encoding="utf-8") as stream:
+    for row in kept:
+        print(json.dumps(row, ensure_ascii=False), file=stream)
+entries = checked_inventory(manifest, POSE_PATH_REMAPPING)
 unverified = [row for row in entries if row["annotation_status"] != "verified" or not row.get("gloss_sequence")]
 if any(row["status"] == "available" for row in unverified):
     raise ValueError("Available clips lack verified glosses. Review the old prep inventory.")
 if unverified:
     print(f"{len(unverified)} failed clips lack verified references. They stay in the coverage inventory.")
-output = WORK / "01_folds"
-output.mkdir(parents=True, exist_ok=True)
-manifest = output / "psl_previous.jsonl"
-manifest.write_bytes(source.read_bytes())
 run("create_dataset_splits", "--manifest", manifest, "--dataset-name", "psl",
     "--protocol", "psl_six_fold", "--output", output / "psl_six_fold.json")
+split = load_split_manifest(output / "psl_six_fold.json", entries)
+excluded_ids = {row["sample_id"] for row in excluded}
+for fold in split["folds"]:
+    if any(excluded_ids.intersection(ids) for ids in fold["clips"].values()):
+        raise ValueError("Rejected clip in split.")
+    print(fold["fold_index"], fold["signers"], fold["clip_counts"])
+
+(output / "psl_rejected_pairs.csv").write_bytes(rules_path.read_bytes())
+with (output / "psl_rejected_samples.csv").open("w", encoding="utf-8", newline="") as stream:
+    writer = csv.DictWriter(stream, fieldnames=list(rules[0]))
+    writer.writeheader()
+    writer.writerows(excluded)
+report = {
+    "workbook": "status10-11-12.xlsx", "sheet": "Sheet1",
+    "workbook_sha256": "2f46db76f801fc6201a0b28cb281a55310c65e89f24fc7d2ff286d2dfbb8b2c7",
+    "policy": "FALSE rejects all repetitions of the signer/sentence pair",
+    "repository_commit": COMMIT, "rules_sha256": digest(rules_path),
+    "source_sha256": digest(source), "filtered_sha256": digest(manifest), "split_hash": split["split_hash"],
+    "before": len(inventory), "excluded": len(excluded), "after": len(entries),
+    "excluded_by_signer": dict(Counter(row["signer_id"] for row in excluded)),
+    "excluded_by_status": dict(Counter(row["status"] for row in inventory if row["clip_id"] in excluded_ids)),
+    "rejected_pairs": len(rules), "unmatched_pairs": sorted(reasons.keys() - set(map(pair, excluded))),
+}
+(output / "psl_exclusion_report.json").write_text(json.dumps(report, indent=2))
+print(json.dumps(report, indent=2))
 (output / "input_provenance.json").write_text(json.dumps({
     "repository_commit": COMMIT, "source_manifest": str(source), "pose_path_remapping": POSE_PATH_REMAPPING,
     "available_clips": sum(row["status"] == "available" for row in entries), "intended_clips": len(entries),
