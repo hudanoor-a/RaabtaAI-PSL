@@ -1607,6 +1607,168 @@ print("Save this version and share",out/"stage_a2_results.zip")
     ])
 
 
+def build_psl_implementation_audit() -> dict:
+    return notebook([
+        markdown("""# 08 · Fold 0 implementation audit before retraining
+Use a private Kaggle GPU notebook with Internet enabled. Attach filtered stage 01, the same pose package,
+the final stage 02 session and Notebook 07 output (or its stage_a2_results.zip).
+Use epoch 59 to match the saved Stage A2 per-clip predictions. Test poses are excluded.
+No updates to weights, annotations or splits. This notebook checks the current implementation against the
+checkpoint settings and the paper comparison recorded in the repository."""),
+        code(HYPER_SETTINGS + """
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = None
+BEST_PT = None
+STAGE_07 = None  # exact archive or extracted directory containing summary.json and validation_predictions.csv
+CHECKPOINT_ID = "d76162d5c98cfd94"
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code("""
+from collections import Counter
+import pandas as pd
+import numpy as np
+import torch
+from raabta_mvs.checkpointing import compute_checkpoint_identity
+from raabta_mvs.psl_diagnostics import Audit, save
+from raabta_mvs.psl_implementation_audit import (GROUPS, augmentation_audit, classifier_audit, inspect_clip,
+    probe_channels, review_queue, sample_entries, signer_probe)
+
+matches = [p for p in INPUT.rglob("best.pt") if compute_checkpoint_identity(p)==CHECKPOINT_ID] if not BEST_PT else []
+best = choose_file(BEST_PT, matches[:1], "Fold 0 epoch 59 best.pt")
+if compute_checkpoint_identity(best)!=CHECKPOINT_ID:
+    raise ValueError("Use the checkpoint from Notebook 07.")
+if STAGE_07 is None:
+    sources = list(INPUT.rglob("stage_a2_results.zip")) or [p.parent for p in INPUT.rglob("validation_predictions.csv")
+        if (p.parent/"summary.json").exists() and json.loads((p.parent/"summary.json").read_text()).get("selected_decoder")]
+    if len(sources)!=1:
+        raise ValueError(f"Set STAGE_07 to the correct archive or extracted folder. Found {sources}")
+    STAGE_07 = sources[0]
+restore_psl_archive_if_needed(manifest)
+out = WORK / "08_implementation_audit" / "fold_0"
+device = "cuda" if torch.cuda.is_available() else "cpu"
+print("Preparing train and validation data",device,flush=True)
+audit = Audit(best,manifest,split_path,out,CACHE,device,POSE_PATH_REMAPPING)
+bundle = audit.bundle
+queue, variants = review_queue(audit,STAGE_07)
+def export(name,rows):
+    table = pd.DataFrame(rows)
+    table.to_csv(out/(name+".csv"),index=False,encoding="utf-8-sig")
+    return table
+print("Verified",len(audit.train),"training and",len(audit.validation),"validation clips")
+"""),
+        markdown("""## 1–5 · Normalization, feature dependence, hand provenance, wrist geometry and displacement
+Count hand metadata paths on all eligible clips. For the detailed checks, sample one take per available
+signer and sentence using seed 59. Reconstruct the ten channels from prepared coordinates. Verify masking,
+first-frame displacement and finite standardized inputs. Motion is displacement per prepared step, not speed
+per second. Palm length uses wrist to middle-finger base in shoulder widths.
+Unknown image dimensions imply the square-aspect fallback. Raw and prepared slot counts can differ after resampling."""),
+        code("""
+metadata = {}
+for part,entries in (("train",audit.train),("validation",audit.validation)):
+    metadata[part] = dict(clips=len(entries),source_file=sum(bool(e.get("hand_source_path")) for e in entries),
+        report_file=sum(bool(e.get("report_path")) for e in entries))
+print("Full inventory",metadata)
+sample = sample_entries(audit)
+records, vectors = [], []
+for i,(part,entry) in enumerate(sample):
+    if i%50==0:
+        print("Checking clip",i+1,"of",len(sample),flush=True)
+    seq,_ = audit.data.store.prepare(entry)
+    stats,features = inspect_clip(bundle,entry,seq)
+    records.append(dict(partition=part,**stats,**probe_channels(bundle,features)))
+    joint = features.reshape(len(features),89,10)
+    vectors.append({name:np.concatenate([joint[:,:,ch].mean(0).ravel(),joint[:,:,ch].std(0).ravel()])
+                    for name,ch in GROUPS.items()})
+sample_table = export("clip_audit",records)
+signer_table = export("signer_summary",sample_table.groupby(["partition","signer"]).agg(
+    samples=("clip_id","size"), reliable_fraction=("reliable","mean"), known_size=("frame_size_known","mean"),
+    shoulder_fraction=("raw_shoulder_fraction","median"), normalized_width=("normalized_width","median"),
+    midpoint_residual=("midpoint_residual","median"), palm=("palm_width_units","median"),
+    motion=("displacement_mean","median"), repeated_steps=("duplicate_source_steps","sum"),
+    inferred_sources=("inferred_source","sum"), raw_recovered=("raw_recovered","sum"),
+    prepared_recovered=("prepared_recovered","sum")).reset_index())
+display(signer_table)
+"""),
+        markdown("""### Signer predictability and classifier sensitivity
+Within each partition fit a nearest-centroid signer probe on temporal means and standard deviations.
+Hold out entire sentence IDs in five groups. Compare against the majority signer. The diagnostic labels are
+signer IDs only. These classifiers never affect recognition. Detectable identity may include visibility patterns.
+The sensitivity score is mean frame probability total variation (0–1) after zeroing standardized channels
+while keeping the validity flags. It measures dependence, not WER or causality."""),
+        code("""
+probes = []
+for part,frame in sample_table.groupby("partition"):
+    for name in GROUPS:
+        probe = signer_probe([vectors[i][name] for i in frame.index],frame.signer.tolist(),frame.sentence.tolist())
+        probes.append(dict(partition=part,feature=name,mean_tv=float(frame[name+"_tv"].mean()),**probe))
+display(export("signer_probes",probes))
+print("The repo packaging utility exports pose arrays and a source index. For inferred slots the original detector and recovery status cannot be distinguished.")
+"""),
+        markdown("""## 6 · Replay training augmentation
+Run the actual dataset path at epoch 59 for sampled training clips only. Check finite outputs and minimum CTC
+lengths. Applied counts are a deterministic replay with current code, not historical training logs."""),
+        code("""
+sample_ids = set(sample_table.clip_id)
+aug = augmentation_audit(audit,[i for i,e in enumerate(audit.train) if e["clip_id"] in sample_ids])
+print(json.dumps(aug,indent=2))
+"""),
+        markdown("""## 7 · CTC head and blank bias
+Compare the trained head with a fresh model initialized using a fixed seed. Original initial weights were
+not saved. Probability at zero input isolates the bias term. Compare it with actual frame probabilities.
+The training scheduler monitors greedy validation WER. Notebook 07 tuned a separate beam decoder."""),
+        code("""
+head = classifier_audit(bundle)
+head["mean_clip_blank_probability"] = float(sample_table.blank_probability.mean())
+print(json.dumps(head,indent=2))
+"""),
+        markdown("""## 8 · Hyper-GCN and MTI connections
+[Hyper-GCN, Figures 2–3 and Eqs. 6–11](https://arxiv.org/html/2411.14796) uses temporal pooling for graph
+construction and learns edge weights. Raabta builds frame-wise memberships with unit edge weights and
+blends physical and adaptive messages per head.
+[TSkel-Mamba, Figure 3 and Eqs. 3–4](https://arxiv.org/html/2512.11503v1) motivates channel shifts at fixed
+joints. Raabta centers offsets separately for each width and sends MTI outputs to regional fusion and CTC.
+The checks below exercise these adaptations. They do not establish paper reproduction.
+Graph statistics sample the first chunk. Bypasses and regional removals use up to 16 clips per validation signer."""),
+        code("""
+from raabta_mvs.hyper_gcn_mti import VERTEX_TOPK
+enc = bundle.model.encoder
+assert enc.joint_ids.shape==(89,64) and len(enc.spatial)==len(enc.temporal)==2
+assert all(block.incidence_mode==VERTEX_TOPK for block in enc.spatial)
+assert all([branch.width for branch in layer.branches]==[1,3,5] for layer in enc.temporal)
+assert sum(enc.region_sizes)==89 and enc.fuse[0].in_features==260
+assert enc.fuse[0].out_features==bundle.model.classifier.in_features==128
+assert bundle.model.classifier.out_features==bundle.vocabulary.size_including_blank
+architecture = audit.probes(16)
+assert architecture["temporal"]["radius"]==4
+print(architecture["temporal"])
+display(pd.DataFrame(architecture["spatial"]),pd.DataFrame(architecture["ablations"]).T)
+"""),
+        markdown("""## 9 · Annotation review
+Verify every validation reference against the saved predictions. Flag multiple reference variants per sentence ID
+and rank recurring substitutions and deletions. The queue contains one row per aligned error of these types.
+Check original clips with the professional signer before recording a decision. Gloss confusion alone cannot
+establish an annotation error. The final archive contains clip IDs and glosses. Keep it private."""),
+        code("""
+review = export("signer_review_queue",queue)
+pairs = export("review_priorities",review.groupby(["operation","reference_gloss","predicted_gloss"],dropna=False)
+    .agg(events=("clip_id","size"),clips=("clip_id","nunique"),signers=("signer","nunique"))
+    .reset_index().sort_values("events",ascending=False))
+display(pairs[pairs.operation=="substitution"].head(15),pairs[pairs.operation=="deletion"].head(15))
+print("Sentence IDs with multiple reference sequences",len(variants))
+report = save(out/"summary.json",dict(commit=COMMIT,checkpoint=CHECKPOINT_ID,split=split["split_hash"],
+    metadata=metadata,sample_size=len(records),signer_probes=probes,augmentation=aug,ctc_head=head,
+    reference_variants=variants,review_events=len(queue),architecture=architecture))
+from zipfile import ZipFile, ZIP_DEFLATED
+with ZipFile(out/"implementation_audit.zip","w",ZIP_DEFLATED) as archive:
+    for name in ["summary.json","clip_audit.csv","signer_summary.csv","signer_probes.csv",
+                 "signer_review_queue.csv","review_priorities.csv"]:
+        archive.write(out/name,name)
+print("Save this version and share",out/"implementation_audit.zip")
+"""),
+    ])
+
+
 def build_hyper_psl_archive() -> dict:
     return notebook([
         markdown("""# Optional · Archive a saved PSL checkpoint pair
@@ -1660,6 +1822,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/05_diagnostics/08_psl_implementation_audit.ipynb": build_psl_implementation_audit,
     "psl_hyper_gcn_mti/05_diagnostics/07_psl_fine_decoding_and_errors.ipynb": build_psl_stage_a2,
     "psl_hyper_gcn_mti/05_diagnostics/06_psl_ctc_decoder_sweep.ipynb": build_psl_decoder_sweep,
     "psl_hyper_gcn_mti/05_diagnostics/05_diagnose_psl_fold_0_epoch_059.ipynb": build_hyper_psl_diagnostics,
