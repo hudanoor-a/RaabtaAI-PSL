@@ -1329,6 +1329,120 @@ print("Save this version and review summary.json in", out)
     ])
 
 
+def build_psl_decoder_sweep() -> dict:
+    return notebook([
+        markdown("""# 06 · Stage A — Can decoding recover missing PSL glosses?
+Use a private Kaggle GPU notebook with Internet enabled. Attach the same filtered 01 output, pose package
+and final Fold 0 training output as Notebook 05. Only validation clips are scored. No training or test evaluation.
+The saved checkpoint fingerprint comes from the Fold 0 diagnostic report. No Notebook 05 attachment is required."""),
+        code(HYPER_SETTINGS + """
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = None
+BEST_PT = None  # optional exact path to the epoch 59 best.pt
+CHECKPOINT_ID = "d76162d5c98cfd94"
+PENALTIES = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6]
+BEAM_WIDTH = 5
+TOP_K = 10
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        markdown("""## 1 · Reproduce the original greedy decoder
+Run one full-precision forward pass per validation clip. Frame scores stay in CPU memory for the sweep.
+A small WER difference is possible across devices. Check the original 1,360 clips and 5,382 reference glosses."""),
+        code("""
+import torch
+import pandas as pd
+import matplotlib.pyplot as plt
+from raabta_mvs.checkpointing import compute_checkpoint_identity
+from raabta_mvs.psl_decoder_sweep import validation_scores, decode_setting, metrics
+from raabta_mvs.psl_diagnostics import save
+
+matches = sorted(p for p in INPUT.rglob("best.pt") if compute_checkpoint_identity(p) == CHECKPOINT_ID) if not BEST_PT else []
+best = choose_file(BEST_PT, matches[:1], "Notebook 05 epoch 59 best.pt")
+if compute_checkpoint_identity(best) != CHECKPOINT_ID:
+    raise ValueError("This is not the checkpoint used for Notebook 05.")
+restore_psl_archive_if_needed(manifest)
+device = "cuda" if torch.cuda.is_available() else "cpu"
+out = WORK / "06_decoder_sweep" / "fold_0" / "epoch_059"
+out.mkdir(parents=True, exist_ok=True)
+print("Checkpoint", best, device, flush=True)
+bundle, clips = validation_scores(best, manifest, split_path, device, POSE_PATH_REMAPPING)
+original = decode_setting(bundle, clips, 0, 0, TOP_K)
+base = metrics(original)
+print(base)
+if (base["sequences"], base["reference_glosses"]) != (1360, 5382):
+    raise ValueError("Validation inventory differs from Notebook 05.")
+if abs(base["word_error_rate"] - 0.793385) > 0.001:
+    raise ValueError("Greedy WER differs by over 0.1 percentage points. Check inputs before tuning.")
+"""),
+        markdown("""## 2 · Compare greedy and prefix beam search
+Subtract a constant from the blank log score at each frame. Zero leaves the model unchanged.
+Beam search sums alternative CTC paths and keeps the top candidate tokens per frame. It runs on CPU.
+The reference transcript is used only for scoring. Each completed setting is saved immediately.
+Rank by corpus WER. Break ties in favor of smaller penalties and then greedy decoding."""),
+        code("""
+if not PENALTIES or PENALTIES[0] != 0 or BEAM_WIDTH < 1 or TOP_K < 1:
+    raise ValueError("Include zero first and use positive beam and pruning widths.")
+results, signers = [], []
+winner_key = None
+for width in (0, BEAM_WIDTH):
+    for penalty in PENALTIES:
+        settings = dict(decoder="beam" if width else "greedy", width=width, penalty=penalty)
+        rows = original if not width and not penalty else decode_setting(bundle, clips, width, penalty, TOP_K)
+        result = dict(**settings, **metrics(rows))
+        result["gain_pp"] = round(100 * (base["word_error_rate"] - result["word_error_rate"]), 4)
+        results.append(result)
+        for signer in sorted({r["signer"] for r in rows}):
+            signers.append(dict(**settings, signer=signer, **metrics([r for r in rows if r["signer"] == signer])))
+        pd.DataFrame(results).to_csv(out / "decoder_sweep.csv", index=False)
+        pd.DataFrame(signers).to_csv(out / "by_signer.csv", index=False)
+        key = (result["word_error_rate"], penalty, width)
+        if winner_key is None or key < winner_key:
+            winner_key, winner, selected = key, result, rows
+        print(settings, "WER", result["word_error_rate"], "deletions", result["deletions"],
+              "insertions", result["insertions"], flush=True)
+table = pd.DataFrame(results)
+display(table.sort_values(["word_error_rate","penalty","width"]))
+"""),
+        markdown("""## 3 · Inspect recovery and regressions
+Positive gain means fewer errors. Compare the winner against the original greedy output on both signers.
+A length ratio of 1 means the total gloss count matches the reference. It does not establish correctness.
+The best validation result is a tuning estimate. No test WER is produced."""),
+        code("""
+def errors(row):
+    return row["substitutions"] + row["deletions"] + row["insertions"]
+
+changes = pd.DataFrame([dict(clip_id=b["clip_id"], signer=b["signer"], reference=b["reference"],
+    greedy=a["prediction"], selected=b["prediction"], errors_removed=errors(a)-errors(b),
+    empty_recovered=not a["prediction"] and bool(b["prediction"]))
+    for a,b in zip(original, selected)])
+changes.to_csv(out / "prediction_changes.csv", index=False, encoding="utf-8-sig")
+report = save(out / "summary.json", dict(commit=COMMIT, checkpoint=CHECKPOINT_ID, split=split["split_hash"],
+    fold=0, epoch=59, partition="validation", top_k=TOP_K, penalties=PENALTIES, original=base,
+    best=winner, best_by_decoder={k:min((r for r in results if r["decoder"] == k),
+        key=lambda r:(r["word_error_rate"],r["penalty"])) for k in ("greedy","beam")},
+    improved=int((changes.errors_removed>0).sum()), worsened=int((changes.errors_removed<0).sum()),
+    empty_to_nonempty=int(changes.empty_recovered.sum()), best_at_grid_edge=winner["penalty"]==max(PENALTIES)))
+print(json.dumps(report, indent=2))
+display(pd.DataFrame([r for r in signers if (r["width"],r["penalty"]) in
+                       [(0,0),(winner["width"],winner["penalty"])]]))
+display(changes.nlargest(8,"errors_removed"), changes.nsmallest(8,"errors_removed"))
+fig, axes = plt.subplots(2,2,figsize=(12,7),layout="constrained")
+for ax, (metric,label) in zip(axes.flat, [("word_error_rate","Validation WER"),("length_ratio","Predicted / reference glosses"),
+        ("deletions","Deleted glosses"),("insertions","Inserted glosses")]):
+    for name, group in table.groupby("decoder"):
+        ax.plot(group.penalty, group[metric], marker="o", label=name)
+    ax.set(xlabel="Blank penalty", ylabel=label)
+    ax.grid(alpha=0.2)
+    ax.legend()
+axes[0,1].axhline(1,ls="--",color="gray")
+fig.savefig(out / "tradeoffs.png",dpi=160)
+plt.show()
+print("Save this notebook version. Outputs in", out)
+"""),
+    ])
+
+
 def build_hyper_psl_archive() -> dict:
     return notebook([
         markdown("""# Optional · Archive a saved PSL checkpoint pair
@@ -1382,6 +1496,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/05_diagnostics/06_psl_ctc_decoder_sweep.ipynb": build_psl_decoder_sweep,
     "psl_hyper_gcn_mti/05_diagnostics/05_diagnose_psl_fold_0_epoch_059.ipynb": build_hyper_psl_diagnostics,
     "psl_hyper_gcn_mti/04_checkpoint_archive/04_archive_psl_checkpoints.ipynb": build_hyper_psl_archive,
     "psl_hyper_gcn_mti/01_data/01_prepare_psl_six_folds.ipynb": build_hyper_psl_prepare,
