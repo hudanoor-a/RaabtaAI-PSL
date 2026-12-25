@@ -1197,6 +1197,138 @@ print("Save test results:", output)
     ])
 
 
+def build_hyper_psl_diagnostics() -> dict:
+    return notebook([
+        markdown("""# 05 · Fold 0 recognition and architecture diagnostics
+Use a private Kaggle GPU notebook with Internet on. Attach the filtered stage 01 output, the same PSL poses,
+and the final stage 02 Fold 0 output containing **checkpoints/best.pt** from epoch 59. No test poses are scored.
+The optional baseline must have been trained on the same filtered inventory and frozen six-fold split.
+The notebook uses the checkpoint vocabulary and normalization without fitting or updating weights.
+Greedy full-precision evaluation can differ slightly from mixed-precision training logs."""),
+        code(HYPER_SETTINGS + """
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = None  # defaults to the saved mapping
+BEST_PT = None  # set exact path if multiple fold_0 outputs are attached
+BASELINE_PT = None  # optional exact path to a matched CTR-GCN–STJA best.pt
+PROBES_PER_SIGNER = 16
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        markdown("""## Checkpoint and data integrity
+The inventory pass prepares training and validation clips. It can take several minutes before scoring begins.
+The checkpoint must match the split, inventory, architecture, fold and epoch. Check the displayed commit and counts."""),
+        code("""
+import torch
+import pandas as pd
+from raabta_mvs.psl_diagnostics import Audit, save
+from raabta_mvs.checkpointing import load_checkpoint
+
+restore_psl_archive_if_needed(manifest)
+device = "cuda" if torch.cuda.is_available() else "cpu"
+def is_target(path):
+    if BASELINE_PT and path == Path(BASELINE_PT):
+        return False
+    ck = load_checkpoint(path)
+    meta = ck["metadata"]
+    return (ck["epoch"] == 59 and meta["fold_index"] == 0 and meta["split_manifest_hash"] == split["split_hash"]
+            and meta["model_configuration"].get("family") == "hyper_gcn_mti")
+
+best = choose_file(BEST_PT, (p for p in INPUT.rglob("best.pt") if p.parent.name == "checkpoints"
+                             and is_target(p)), "Fold 0 epoch 59 best.pt")
+out = WORK / "05_diagnostics" / "fold_0" / "epoch_059"
+print("Checkpoint", best, device, flush=True)
+audit = Audit(best, manifest, split_path, out, CACHE, device, POSE_PATH_REMAPPING)
+print(COMMIT, audit.info["checkpoint"], audit.info["training_feasibility"])
+print("Verified validation clips", len(audit.validation), "Training clips", len(audit.train))
+"""),
+        markdown("""## 1 · Validation WER and CTC errors
+Each unavailable verified validation clip counts as an empty prediction. Inspect insertions, substitutions and
+deletions alongside blank frequency. Frequent blank frames are normal in CTC. Check for missing glosses and
+empty transcripts before inferring blank collapse. WER is a fraction and uses total reference glosses."""),
+        code("""
+validation = audit.score("validation")
+val = validation["overall"]
+display(pd.DataFrame({"overall": val, **validation["by_signer"]}).T)
+print("Difference from logged 79.32% in percentage points", round(100 * (val["word_error_rate"] - 0.7932), 4))
+clips = pd.DataFrame(json.loads((out / "validation_predictions.json").read_text(encoding="utf-8")))
+clips["errors"] = clips.substitutions + clips.deletions + clips.insertions
+clips["blank_fraction"] = clips.blank_frames / clips.frames
+display(clips.nlargest(12, "errors")[["clip_id","reference","prediction","blank_fraction","errors"]])
+clips.to_csv(out / "validation_errors.csv", index=False)
+"""),
+        markdown("""## 2 · Full training-set WER
+Use the original quality, normalization and CTC feasibility rules. A large positive gap suggests weaker
+generalization. High WER on both partitions warrants investigating representation, optimization and labels."""),
+        code("""
+training = audit.score("train")
+gap = 100 * (val["word_error_rate"] - training["overall"]["word_error_rate"])
+display(pd.DataFrame({"training": training["overall"], "validation": val}).T)
+print("Validation minus training WER in percentage points", round(gap, 3))
+"""),
+        markdown("""## 3 · Hyper-GCN spatial connections
+Inspect the first eight frames of the first graph chunk for both spatial blocks. Check normalized membership,
+masked vertices, top-k bounds, learned adaptive mixing per head and feature changes. The bypass experiment
+uses the same seeded validation clips for all variants. These sensitivity measurements do not estimate retrained performance."""),
+        code("""
+probes = audit.probes(PROBES_PER_SIGNER)
+print("Validation probe clips", len(probes["clip_ids"]))
+display(pd.DataFrame(probes["spatial"]))
+effects = pd.DataFrame(probes["ablations"]).T
+display(effects.loc[["intact","skip_spatial"]])
+"""),
+        markdown("""## 4 · MTI temporal information exchange
+A controlled single-joint impulse at the start, middle and end measures which output frames change.
+Two width-five layers can reach four frames each way. Boundary impulses must stay within the clip.
+Compare with bypassing both temporal blocks on real clips."""),
+        code("""
+print(probes["temporal"])
+display(effects.loc[["intact","skip_temporal"]])
+"""),
+        markdown("""## 5 · Regional fusion
+Remove one pooled region and its availability flag at a time immediately before fusion.
+Positive delta WER means removal harmed this sample. Earlier cross-joint information can still be present.
+Availability is the fraction of frames containing at least one usable joint in that region."""),
+        code("""
+print(probes["available_fraction"])
+display(effects.loc[["intact","body","left_hand","right_hand","face"]])
+effects.to_csv(out / "sensitivity.csv")
+"""),
+        markdown("""## 6 · Capacity and representation
+Review parameter allocation, the train–validation gap and effective rank of centered fused features sampled
+every fourth frame. Low rank can indicate redundant channels. A controlled width or depth experiment is
+needed to establish whether more parameters help."""),
+        code("""
+print("Parameters", audit.info["parameters"], "WER gap (pp)", round(gap, 3))
+display(pd.Series(audit.info["modules"], name="parameters").to_frame())
+print("Effective rank", round(probes["effective_rank"], 2), "of", probes["dimensions"],
+      "from", probes["sampled_frames"], "frames")
+"""),
+        markdown("""## 7 · Matched CTR-GCN–STJA comparison
+Set BASELINE_PT above if a matched checkpoint is available. The old signer-independent split is incompatible.
+Both models use greedy decoding on identical verified validation IDs, including failures. Review differences in
+training eligibility, epoch and parameter count before attributing the gap to architecture."""),
+        code("""
+comparison = {"status": "No matched CTR-GCN–STJA checkpoint supplied"}
+if BASELINE_PT:
+    baseline = Audit(BASELINE_PT, manifest, split_path, out / "ctr_gcn_stja", CACHE, device,
+                     POSE_PATH_REMAPPING, baseline=True)
+    if [r["clip_id"] for r in baseline.validation] != [r["clip_id"] for r in audit.validation]:
+        raise ValueError("Different validation cohorts.")
+    other = baseline.score("validation")["overall"]
+    comparison = dict(status="matched split", epoch=baseline.epoch, parameters=baseline.info["parameters"],
+                      different_training_ids=len(set(audit.info["training_clip_ids"]) ^
+                                                 set(baseline.info["training_clip_ids"])),
+                      baseline=other, hyper_minus_baseline_pp=100*(val["word_error_rate"]-other["word_error_rate"]))
+    display(pd.DataFrame({"Hyper-GCN–MTI": val, "CTR-GCN–STJA": other}).T)
+print(comparison)
+report = save(out / "summary.json", dict(commit=COMMIT, checkpoint=audit.info["checkpoint"],
+              split=split["split_hash"], epoch=audit.epoch, validation=validation, training=training,
+              gap_pp=gap, parameters=audit.info["parameters"], probes=probes, comparison=comparison))
+print("Save this version and review summary.json in", out)
+"""),
+    ])
+
+
 def build_hyper_psl_archive() -> dict:
     return notebook([
         markdown("""# Optional · Archive a saved PSL checkpoint pair
@@ -1250,6 +1382,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/05_diagnostics/05_diagnose_psl_fold_0_epoch_059.ipynb": build_hyper_psl_diagnostics,
     "psl_hyper_gcn_mti/04_checkpoint_archive/04_archive_psl_checkpoints.ipynb": build_hyper_psl_archive,
     "psl_hyper_gcn_mti/01_data/01_prepare_psl_six_folds.ipynb": build_hyper_psl_prepare,
     "psl_hyper_gcn_mti/02_training/02_train_psl_hyper_gcn_mti_fold.ipynb": build_hyper_psl_train,
