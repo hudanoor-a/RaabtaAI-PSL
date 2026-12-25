@@ -114,7 +114,7 @@ def validate_training_configuration(configuration: dict) -> list[str]:
     for name, value in configuration["model"].items():
         if name.endswith("dropout") and not 0 <= value < 1:
             problems.append(f"model.{name} must be in [0, 1)")
-    from raabta_mvs.feature_extraction import FEATURE_PRESETS, HYPER_GCN_FEATURE_SCHEMA
+    from raabta_mvs.feature_extraction import FEATURE_PRESETS, HYPER_GCN_SCHEMAS
     from raabta_mvs.hyper_gcn_mti import HYPER_GCN_MTI, INCIDENCE_MODES
 
     if data["feature_schema"] not in FEATURE_PRESETS:
@@ -124,8 +124,8 @@ def validate_training_configuration(configuration: dict) -> list[str]:
         problems.append(f"unknown key model.{key}")
     if model["family"] not in ("mvs", HYPER_GCN_MTI):
         problems.append(f"model.family must be mvs or {HYPER_GCN_MTI}")
-    if (model["family"] == HYPER_GCN_MTI) != (data["feature_schema"] == HYPER_GCN_FEATURE_SCHEMA):
-        problems.append(f"model.family={HYPER_GCN_MTI} and data.feature_schema={HYPER_GCN_FEATURE_SCHEMA} must be used together")
+    if (model["family"] == HYPER_GCN_MTI) != (data["feature_schema"] in HYPER_GCN_SCHEMAS):
+        problems.append(f"model.family={HYPER_GCN_MTI} and data.feature_schema={HYPER_GCN_SCHEMAS} must be used together")
     if model["family"] == HYPER_GCN_MTI:
         if (experiment["training_mode"] != "psl_scratch" or type(data["fold_index"]) is not int
                 or data["fold_index"] not in range(6)):

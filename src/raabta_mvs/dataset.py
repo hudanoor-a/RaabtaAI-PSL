@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from raabta_mvs.data_augmentation import augment_sequence, create_augmentation_generator
-from raabta_mvs.feature_extraction import HYPER_GCN_FEATURE_SCHEMA, FeatureSchema, FeatureStandardizer, extract_features
+from raabta_mvs.feature_extraction import HYPER_GCN_SCHEMAS, FeatureSchema, FeatureStandardizer, extract_features
 from raabta_mvs.pose_loading import PoseClipRecord, PoseDataError, read_pose_clip
 from raabta_mvs.pose_preprocessing import NormalizedSequence, merge_preprocessing_configuration, normalise_pose_clip
 from raabta_mvs.run_provenance import compute_json_hash
@@ -125,7 +125,7 @@ class MVSDataset:
             generator = create_augmentation_generator(self.seed, self.epoch, index)
             minimum = self.minimum_input_frames(targets) if self.minimum_input_frames and targets else 1
             maximum = None
-            if self.schema.name == HYPER_GCN_FEATURE_SCHEMA:
+            if self.schema.name in HYPER_GCN_SCHEMAS:
                 policy = self.store.configuration["sequence_length"]
                 minimum = max(minimum, policy["minimum_sequence_frames"])
                 maximum = policy["maximum_sequence_frames"]

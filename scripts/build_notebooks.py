@@ -1016,9 +1016,18 @@ print("Save and attach:", output)
     ])
 
 
-def build_hyper_psl_train() -> dict:
+def build_hyper_psl_train(b1=False) -> dict:
     return notebook([
-        markdown("""# 02 · Preflight and train one Hyper-GCN–MTI PSL fold
+        markdown("""# 09 · B1 — Fold 0 controlled training
+Attach the **filtered** stage 01 output and original PSL pose package. Enable GPU and Internet.
+Start fresh with palm normalization. Only wrist-relative XY units change. A hand with no usable palm
+scale has its local channels masked. Global position, displacement and the original augmentation remain.
+The independent speed experiment uses original features and widens training speed factors to 0.70–1.40.
+This range is experimental. It does not estimate FPS. Train each experiment separately from scratch.
+Keep the original greedy validation scheduler and checkpoint selection for comparability. After each session
+score last.pt with the fixed calibrated decoder if time permits. Only validation contributes to those scores.
+Use 20 epochs per session. For subsequent sessions attach the latest matching run and set RESUME_RUN_FOLDER
+to its fold_0 directory. Never attach original model weights as a starting point.""") if b1 else markdown("""# 02 · Preflight and train one Hyper-GCN–MTI PSL fold
 Use a private Kaggle GPU notebook with Internet on and the GitHub settings from stage 01.
 Attach the saved `01_folds` output and the same PSL pose package. Start with `FOLD = 0`; save each fold separately.
 Run 15–20 new epochs per session. The default schedule is 1–20, 21–40, 41–60. The four-hour
@@ -1029,7 +1038,10 @@ Start with `RESUME_RUN_FOLDER = None`. Save each version and attach the latest o
 Set `RESUME_RUN_FOLDER` to the saved `fold_N` directory containing `checkpoints/last.pt`,
 `checkpoints/best.pt` and `logs/`. Keep the same fold and stage 01 version throughout.
 After filtering rejected samples, start a fresh run. Use stage 03 after reaching the total fold target."""),
-        code(HYPER_SETTINGS + '''
+        code(HYPER_SETTINGS + ('''
+EXPERIMENT = "palm"  # palm or speed, separate fresh runs
+SCORE_SESSION_END = True
+''' if b1 else '') + '''
 PREPARED_FOLDER = None  # optional exact /kaggle/input/.../01_folds folder
 POSE_PATH_REMAPPING = {}  # repeat the mapping from stage 01 if needed
 FOLD = 0
@@ -1075,7 +1087,15 @@ if type(FOLD) is not int or FOLD not in range(6):
     raise ValueError("FOLD must be an integer from 0 through 5.")
 checked_inventory(manifest, POSE_PATH_REMAPPING)
 name = f"fold_{FOLD}"
-runs = WORK / "02_training"
+''' + ('''
+from raabta_mvs.feature_extraction import HYPER_GCN_FEATURE_SCHEMA, PALM_FEATURE_SCHEMA
+if FOLD != 0 or EXPERIMENT not in ("palm", "speed"):
+    raise ValueError("B1 compares palm and speed independently on Fold 0.")
+if split["split_hash"] != "ac5d816212789be740d95bdd635fefb7b5d2c57462ac0ee5454751fa9f8e1bf1":
+    raise ValueError("Attach the same filtered 01_folds version used in the original Fold 0 run.")
+schema = PALM_FEATURE_SCHEMA if EXPERIMENT == "palm" else HYPER_GCN_FEATURE_SCHEMA
+runs = WORK / "09_b1_training" / EXPERIMENT
+''' if b1 else 'runs = WORK / "02_training"') + '''
 folder = runs / name
 options = {
     "data.manifest_path": str(manifest), "data.split_manifest_path": str(split_path),
@@ -1088,7 +1108,12 @@ options = {
     "experiment.output_root": str(runs), "experiment.name": name,
 }
 args = ["--config", REPOSITORY / "configs/psl_hyper_gcn_mti.yaml"]
-for key, value in options.items():
+''' + ('''
+options["data.feature_schema"] = schema
+if EXPERIMENT == "speed":
+    options.update({"augmentation.temporal_speed.minimum": 0.70, "augmentation.temporal_speed.maximum": 1.40})
+print("B1 experiment", EXPERIMENT, "feature schema", schema, "output", folder)
+''' if b1 else '') + '''for key, value in options.items():
     args.extend(("--override", f"{key}={json.dumps(value)}"))
 print("Fold signers:", split["folds"][FOLD]["signers"])
 
@@ -1103,7 +1128,16 @@ if RESUME_RUN_FOLDER:
     checkpoint = load_checkpoint(source / "checkpoints/last.pt", "cpu")
     if (checkpoint["metadata"]["split_manifest_hash"], checkpoint["metadata"]["fold_index"]) != (split["split_hash"], FOLD):
         raise ValueError("Checkpoint belongs to a different fold or inventory. Start fresh after filtering samples.")
-    completed = checkpoint["epoch"]
+''' + ('''
+    for saved in (checkpoint, load_checkpoint(source / "checkpoints/best.pt","cpu")):
+        meta = saved["metadata"]
+        speed = meta["training_configuration"]["augmentation"]["temporal_speed"]
+        expected = (0.70,1.40) if EXPERIMENT == "speed" else (0.85,1.15)
+        if (meta["feature_schema"]["name"] != schema or meta["split_manifest_hash"] != split["split_hash"]
+                or meta["fold_index"] != FOLD or (speed["minimum"],speed["maximum"]) != expected):
+            raise ValueError("Select checkpoints from the same B1 experiment and fold.")
+    del saved
+''' if b1 else '') + '''    completed = checkpoint["epoch"]
     del checkpoint
 target = session_target(completed)
 args.extend(("--override", f"training.maximum_epochs={target}"))
@@ -1135,7 +1169,17 @@ if summary["epochs_run"] < MAX_EPOCHS:
 print(f"Notebook elapsed: {(time.time() - NOTEBOOK_STARTED_AT) / 60:.1f} minutes before Kaggle output collection")
 print("Save this version with:", folder)
 '''),
-    ])
+    ] + ([markdown("""## Session-end validation
+Use width 5, penalty 1.6 and top-k 10 on the last completed epoch. This extra score does not change
+the training schedule or best.pt. The deadline reserve takes priority. Save the full fold directory."""),
+          code("""
+from raabta_mvs.psl_b1 import score_session
+if SCORE_SESSION_END:
+    deadline = NOTEBOOK_STARTED_AT + 60*(SESSION_LIMIT_MINUTES-CHECKPOINT_RESERVE_MINUTES)
+    result = score_session(folder,manifest,split_path,CACHE,POSE_PATH_REMAPPING,deadline,"cuda")
+    print(json.dumps(result,indent=2))
+print("Save this version with",folder)
+""")] if b1 else []))
 
 
 def build_hyper_psl_evaluate() -> dict:
@@ -1822,6 +1866,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/06_stage_b_training/09_train_psl_b1_fold_0.ipynb": lambda: build_hyper_psl_train(b1=True),
     "psl_hyper_gcn_mti/05_diagnostics/08_psl_implementation_audit.ipynb": build_psl_implementation_audit,
     "psl_hyper_gcn_mti/05_diagnostics/07_psl_fine_decoding_and_errors.ipynb": build_psl_stage_a2,
     "psl_hyper_gcn_mti/05_diagnostics/06_psl_ctc_decoder_sweep.ipynb": build_psl_decoder_sweep,

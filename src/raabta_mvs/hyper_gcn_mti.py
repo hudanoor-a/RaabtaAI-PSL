@@ -5,7 +5,7 @@ from torch import nn
 from torch.nn import functional
 from torch.utils.checkpoint import checkpoint
 
-from raabta_mvs.feature_extraction import HYPER_GCN_FEATURE_SCHEMA, JOINT_CHANNELS, build_feature_schema
+from raabta_mvs.feature_extraction import HYPER_GCN_SCHEMAS, JOINT_CHANNELS, build_feature_schema
 from raabta_mvs.graph_encoder import build_compact_adjacency
 from raabta_mvs.landmark_schema import PART_NAMES
 
@@ -178,9 +178,11 @@ class HyperGCNMTIEncoder(nn.Module):
 
     def __init__(self, input_dimension: int, description: dict | None, frame_chunk_size: int, incidence_mode: str):
         super().__init__()
-        schema = build_feature_schema(HYPER_GCN_FEATURE_SCHEMA)
-        if not description or description["identity"] != schema.identity or input_dimension != schema.dimension:
-            raise ValueError(f"{HYPER_GCN_MTI} requires {HYPER_GCN_FEATURE_SCHEMA}")
+        if not description or description.get("name") not in HYPER_GCN_SCHEMAS:
+            raise ValueError(f"{HYPER_GCN_MTI} requires a structured 89-joint feature schema")
+        schema = build_feature_schema(description["name"])
+        if description["identity"] != schema.identity or input_dimension != schema.dimension:
+            raise ValueError(f"{HYPER_GCN_MTI} requires {schema.name}")
         if type(frame_chunk_size) is not int or frame_chunk_size < 1:
             raise ValueError("model.hyper_gcn_frame_chunk_size must be a positive integer")
         if incidence_mode not in INCIDENCE_MODES:

@@ -41,6 +41,8 @@ from raabta_mvs.pose_preprocessing import NormalizedSequence
 from raabta_mvs.run_provenance import compute_json_hash
 
 HYPER_GCN_FEATURE_SCHEMA = "hyper_gcn_mti_89x10_v1"
+PALM_FEATURE_SCHEMA = "hyper_gcn_mti_89x10_palm_v1"
+HYPER_GCN_SCHEMAS = (HYPER_GCN_FEATURE_SCHEMA, PALM_FEATURE_SCHEMA)
 JOINT_CHANNELS = ("global_x", "global_y", "wrist_relative_x", "wrist_relative_y",
                   "displacement_x", "displacement_y", "observed", "usable", "relative_valid", "displacement_valid")
 FEATURE_GROUPS = ("structured_joint_features", "global_coordinates", "joint_validity", "part_validity", "hand_local_coordinates", "hand_local_validity",
@@ -48,6 +50,8 @@ FEATURE_GROUPS = ("structured_joint_features", "global_coordinates", "joint_vali
 FEATURE_SCHEMA_VERSION = "mvs_feature_schema_v1"
 CORE_GROUPS = ("global_coordinates", "joint_validity", "part_validity")
 FEATURE_PRESETS = {
+    PALM_FEATURE_SCHEMA: {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2,
+                          "groups": ("structured_joint_features",)},
     HYPER_GCN_FEATURE_SCHEMA: {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2,
                                "groups": ("structured_joint_features",)},
     "r1": {"joint_selection": "compact_89_landmarks", "coordinate_dimensions": 2, "groups": ("global_coordinates",)},
@@ -109,7 +113,7 @@ class FeatureSchema:
         return int(sum(self.group_widths().values()))
 
     def binary_columns(self) -> np.ndarray:
-        if self.name == HYPER_GCN_FEATURE_SCHEMA:
+        if self.name in HYPER_GCN_SCHEMAS:
             return np.tile([False] * 6 + [True] * 4, self.selection.joint_count)
         flags = []
         for group, width in self.group_widths().items():
@@ -129,9 +133,11 @@ class FeatureSchema:
         description["identity"] = compute_json_hash({key: description[key] for key in ("name", "coordinate_dimensions", "groups",
                                                                                          "use_recovered_hands")}
                                                     | {"joints": list(self.selection.joint_indices)})[:16]
-        if self.name == HYPER_GCN_FEATURE_SCHEMA:
-            description.update(format_version=HYPER_GCN_FEATURE_SCHEMA, joint_channels=list(JOINT_CHANNELS),
+        if self.name in HYPER_GCN_SCHEMAS:
+            description.update(format_version=self.name, joint_channels=list(JOINT_CHANNELS),
                                region_order=list(PART_NAMES), global_coordinate_layout="joint-major: joint * 10 + channel")
+            if self.name == PALM_FEATURE_SCHEMA:
+                description["hand_scale"] = "per-hand clip median usable wrist to middle MCP distance, epsilon 1e-6"
             description["identity"] = compute_json_hash(description)[:16]
         return description
 
@@ -191,6 +197,12 @@ def extract_structured_joint_features(sequence: NormalizedSequence, schema: Feat
         wrist = hand[HAND_WRIST]
         relative[:, hand] = positions[:, hand] - positions[:, wrist:wrist + 1]
         relative_valid[:, hand] = usable[:, hand] & usable[:, wrist:wrist + 1] & observed[:, wrist:wrist + 1]
+    if schema.name == PALM_FEATURE_SCHEMA:
+        # Preserve the original observed-wrist requirement and only change local XY units.
+        hands = np.concatenate(schema.hand_positions())
+        local, scaled_valid = compute_hand_local_coordinates(sequence, schema)
+        relative[:, hands] = local
+        relative_valid[:, hands] &= scaled_valid
     displacement = np.zeros_like(positions)
     displacement[1:] = positions[1:] - positions[:-1]
     displacement_valid = np.zeros_like(usable)
@@ -205,7 +217,7 @@ def extract_structured_joint_features(sequence: NormalizedSequence, schema: Feat
 
 def extract_features(sequence: NormalizedSequence, schema: FeatureSchema) -> tuple[np.ndarray, np.ndarray]:
     """(features (T, D) float32, value_valid (T, D) bool). Binary columns are always 'valid'."""
-    if schema.name == HYPER_GCN_FEATURE_SCHEMA:
+    if schema.name in HYPER_GCN_SCHEMAS:
         return extract_structured_joint_features(sequence, schema)
     frames = sequence.frame_count
     dimensions = schema.coordinate_dimensions
@@ -265,7 +277,7 @@ class FeatureStandardizer:
     def __init__(self, schema: FeatureSchema, minimum_standard_deviation: float = 1e-4, clipping_standard_deviations: float = 5.0,
                  enabled: bool = True):
         self.schema_identity = schema.identity
-        self.minimum_variance_samples = 1 if schema.name == HYPER_GCN_FEATURE_SCHEMA else 2
+        self.minimum_variance_samples = 1 if schema.name in HYPER_GCN_SCHEMAS else 2
         self.binary = schema.binary_columns()
         self.minimum_standard_deviation = minimum_standard_deviation
         self.clipping_standard_deviations = clipping_standard_deviations

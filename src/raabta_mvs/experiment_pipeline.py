@@ -244,6 +244,8 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         if saved["model_configuration"].get("family", "mvs") != configuration["model"].get("family", "mvs"):
             raise ExperimentDataError("resume requires the checkpoint's model family.")
         if cslr:
+            if saved["feature_schema"]["identity"] != schema_description["identity"]:
+                raise ExperimentDataError("Resume requires the same feature schema, including hand normalization.")
             saved_model = {"hyper_gcn_incidence": EDGE_CENTER_TOPK, **saved["model_configuration"]}
             if saved_model["hyper_gcn_incidence"] != configuration["model"]["hyper_gcn_incidence"]:
                 raise ExperimentDataError("resume requires the checkpoint's model.hyper_gcn_incidence setting.")
