@@ -25,8 +25,8 @@ from collections import Counter, defaultdict
 import numpy as np
 
 
-def align_sequences(reference: list[str], hypothesis: list[str]) -> dict:
-    """Levenshtein alignment counts (substitutions, deletions, insertions, matches)."""
+def align_sequences(reference: list[str], hypothesis: list[str], *, edits: list | None = None) -> dict:
+    """Levenshtein alignment counts (substitutions, deletions, insertions, matches). Optionally append ordered token pairs with None for gaps."""
     rows, columns = len(reference) + 1, len(hypothesis) + 1
     cost = np.zeros((rows, columns), dtype=np.int32)
     cost[:, 0] = np.arange(rows)
@@ -37,16 +37,25 @@ def align_sequences(reference: list[str], hypothesis: list[str]) -> dict:
             cost[row, column] = min(substitution, cost[row - 1, column] + 1, cost[row, column - 1] + 1)
     counts = {"substitutions": 0, "deletions": 0, "insertions": 0, "matches": 0}
     row, column = rows - 1, columns - 1
+    pairs = []
     while row > 0 or column > 0:
         if row > 0 and column > 0 and cost[row, column] == cost[row - 1, column - 1] + (reference[row - 1] != hypothesis[column - 1]):
             counts["matches" if reference[row - 1] == hypothesis[column - 1] else "substitutions"] += 1
+            if edits is not None:
+                pairs.append((reference[row - 1], hypothesis[column - 1]))
             row, column = row - 1, column - 1
         elif row > 0 and cost[row, column] == cost[row - 1, column] + 1:
+            if edits is not None:
+                pairs.append((reference[row - 1], None))
             counts["deletions"] += 1
             row -= 1
         else:
+            if edits is not None:
+                pairs.append((None, hypothesis[column - 1]))
             counts["insertions"] += 1
             column -= 1
+    if edits is not None:
+        edits.extend(reversed(pairs))
     counts["reference_length"] = len(reference)
     return counts
 

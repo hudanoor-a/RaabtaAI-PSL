@@ -1443,6 +1443,170 @@ print("Save this notebook version. Outputs in", out)
     ])
 
 
+def build_psl_stage_a2() -> dict:
+    return notebook([
+        markdown("""# 07 · Fold 0 — Fine decoding and recognition errors
+Use a private Kaggle GPU notebook with Internet enabled. Attach filtered stage 01, the original pose package
+and the three saved Fold 0 training sessions (1–20, 21–40, 41–60). Only the final session is essential.
+Earlier checkpoints are compared when present. No Notebook 05 or 06 attachment is needed.
+Only train and validation are processed. Results are validation tuning estimates. No weights are changed.
+Allow time for CPU beam search. Keep the notebook running while the settings are scored."""),
+        code(HYPER_SETTINGS + """
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = None
+BEST_PT = None  # exact epoch 59 best.pt if needed
+CHECKPOINT_PATHS = None  # optional list of exact best.pt and last.pt paths instead of automatic discovery
+CHECKPOINT_ID = "d76162d5c98cfd94"
+WIDTHS = [5, 10, 20]
+PENALTIES = [i / 10 for i in range(10, 21)]
+TOP_K = 10
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code("""
+import pandas as pd
+import torch
+import matplotlib.pyplot as plt
+from raabta_mvs.checkpointing import compute_checkpoint_identity
+from raabta_mvs.psl_diagnostics import Audit, save
+from raabta_mvs.psl_decoder_sweep import decode_setting, metrics
+from raabta_mvs.psl_stage_a2 import collect, grouped, gloss_tables, coverage_bin, compare_checkpoints
+
+paths = ([Path(p) for p in CHECKPOINT_PATHS] if CHECKPOINT_PATHS is not None else
+         sorted(p for p in INPUT.rglob("*.pt") if p.name in ("best.pt","last.pt")))
+matches = [p for p in paths if p.is_file() and compute_checkpoint_identity(p) == CHECKPOINT_ID]
+best = choose_file(BEST_PT, matches[:1], "Notebook 06 epoch 59 best.pt")
+if compute_checkpoint_identity(best) != CHECKPOINT_ID:
+    raise ValueError("Select the epoch 59 checkpoint used in Notebook 06.")
+print("Checkpoint candidates", *paths, sep=chr(10))
+restore_psl_archive_if_needed(manifest)
+out = WORK / "07_stage_a2" / "fold_0"
+device = "cuda" if torch.cuda.is_available() else "cpu"
+print("Preparing training and validation clips on", device, flush=True)
+audit = Audit(best, manifest, split_path, out, CACHE, device, POSE_PATH_REMAPPING)
+if (len(audit.train),len(audit.validation)) != (5144,1360):
+    raise ValueError("Clip counts differ from Notebook 05. Check stage 01 and pose mounts.")
+bundle = audit.bundle
+clips, hands = collect(audit, bundle, "validation")
+def export(name, rows, **kwargs):
+    frame = pd.DataFrame(rows, **kwargs)
+    frame.to_csv(out / (name + ".csv"), index=False, encoding="utf-8-sig")
+    return frame
+"""),
+        markdown("""## A · Fine-grained decoder sweep
+Check the previous winner first. Compare 33 combinations on the same cached scores. Select the lowest
+corpus WER, breaking ties by smaller width and then lower penalty. Per-signer results are descriptive only."""),
+        code("""
+grid = [(w,p) for w in WIDTHS for p in PENALTIES]
+grid.remove((5,1.5))
+grid.insert(0,(5,1.5))
+results, by_signer = [], []
+best_key = None
+for index,(w,p) in enumerate(grid,1):
+    rows = decode_setting(bundle, clips, w, p, TOP_K)
+    score = metrics(rows)
+    if index == 1:
+        previous = score
+        if score["reference_glosses"] != 5382 or abs(score["word_error_rate"]-0.596247)>0.001:
+            raise ValueError("Could not reproduce Notebook 06 within 0.1 percentage points.")
+    key = (score["word_error_rate"],w,p)
+    if best_key is None or key < best_key:
+        best_key, selected, validation = key, rows, score
+        settings = dict(width=w,penalty=p,top_k=TOP_K)
+    results.append(dict(width=w, penalty=p, **score))
+    for signer, item in grouped(rows,lambda r:r["signer"]).items():
+        by_signer.append(dict(width=w,penalty=p,signer=signer,**item))
+    sweep = export("fine_sweep",results)
+    export("sweep_by_signer", by_signer)
+    print(index, "/", len(grid), w, p, score["word_error_rate"], flush=True)
+print("Selected",settings)
+display(sweep.sort_values(["word_error_rate","width","penalty"]).head(8))
+ax = sweep.pivot(index="penalty",columns="width",values="word_error_rate").plot(marker="o",ylabel="Validation WER")
+ax.figure.savefig(out/"fine_sweep.png",dpi=150,bbox_inches="tight")
+plt.show()
+for row in selected:
+    row.update(hands[row["clip_id"]])
+export("validation_predictions",selected)
+del clips
+"""),
+        markdown("""## B · Optimized training WER
+Decode the complete eligible training set using the same frozen setting as validation. No augmentation.
+The gap measures unseen-signer performance on this fold. Training clips do not influence decoder selection."""),
+        code("""
+train_clips, _ = collect(audit, bundle, "train")
+train_rows = decode_setting(bundle, train_clips, **settings)
+del train_clips
+training = metrics(train_rows)
+gap = 100*(validation["word_error_rate"]-training["word_error_rate"])
+export("train_predictions",train_rows)
+export("partition_metrics",[dict(partition="train",**training),dict(partition="validation",**validation)])
+display(pd.DataFrame({"train":training,"validation":validation}).T)
+print("Validation minus training WER (pp)",round(gap,3))
+"""),
+        markdown("""## C · Gloss discrimination
+Use the repository edit alignment, including its tie-breaking rule. Training count means occurrences in eligible
+training references. Undefined rates are blank. Never-correct glosses must occur in validation. Check support
+before interpreting extreme rates. Rank correlation describes association, not causality."""),
+        code("""
+glosses, pairs = gloss_tables(selected,audit.train)
+g = export("gloss_metrics",glosses)
+conf = export("confusions",pairs,columns=["reference","predicted","count"])
+assert (g.deletions.sum(),g.substitutions.sum(),g.insertions.sum()) == tuple(validation[k] for k in
+    ("deletions","substitutions","insertions"))
+seen = g[g.support>0]
+never = export("never_correct",seen[seen.never_correct].sort_values("support",ascending=False))
+rho = seen.training_count.rank().corr(seen.recall.rank())
+print("Training frequency vs validation recall, Spearman",rho,"Never correct",len(never))
+for field in ("deletions","substitutions"):
+    print("Most frequent",field)
+    display(seen.nlargest(10,field))
+display(conf.head(15),never.head(15))
+"""),
+        markdown("""## D · Sentence length
+Group by reference gloss count. Also report each signer separately so differences in signer mix are visible.
+Length associations alone cannot establish whether MTI needs a larger temporal window."""),
+        code("""
+def breakdown(key):
+    for name, group in [("all",selected)] + [(str(s),[r for r in selected if r["signer"]==s])
+                                            for s in sorted({r["signer"] for r in selected})]:
+        for category,item in grouped(group,key).items():
+            yield dict(signer=name,group=category,**item)
+lengths = export("sentence_length",list(breakdown(lambda r:len(r["reference"]))))
+display(lengths[lengths.signer=="all"])
+"""),
+        markdown("""## E · Hand availability
+Left, right, both and neither are fractions of prepared frames. Missing, recovered and interpolated rates use
+all hand slots (two per frame). Only usable recovered or interpolated slots count. Zero has its own bin.
+Review the number of clips per bin and signer. An absent hand can reflect a one-handed sign."""),
+        code("""
+coverage = export("hand_coverage",[dict(feature=f,**item) for f in next(iter(hands.values()))
+            for item in breakdown(lambda r:coverage_bin(r[f]))])
+display(coverage[coverage.signer=="all"][["feature","group","sequences","word_error_rate","deletions","insertions","length_ratio"]])
+"""),
+        markdown("""## F · Compare available checkpoints
+Session best and last epochs are 15/20, 36/40 and 59/60. A single decoder tuned on epoch 59 is applied
+to every compatible checkpoint. This favors the tuning checkpoint. Missing or ambiguous epochs are flagged.
+If needed, specify exact paths in CHECKPOINT_PATHS. No test partition is evaluated."""),
+        code("""
+comparison = compare_checkpoints(paths,audit,settings,selected,out)
+checkpoints = export("checkpoint_comparison",comparison["checkpoints"])
+display(checkpoints)
+print("Ignored checkpoint paths",comparison["ignored"])
+report = save(out/"summary.json",dict(commit=COMMIT,split=split["split_hash"],fold=0,checkpoint=CHECKPOINT_ID,
+    selected_decoder=settings,previous_validation=previous,validation=validation,training=training,gap_pp=gap,
+    gain_over_stage_a_pp=100*(previous["word_error_rate"]-validation["word_error_rate"]),
+    never_correct=len(never),glosses_with_support=len(seen),frequency_recall_spearman=None if pd.isna(rho) else float(rho),
+    length_groups=lengths.to_dict("records"),hand_groups=coverage.to_dict("records"),checkpoints=comparison["checkpoints"]))
+from zipfile import ZipFile, ZIP_DEFLATED
+with ZipFile(out/"stage_a2_results.zip","w",ZIP_DEFLATED) as archive:
+    for file in sorted(out.iterdir()):
+        if file.suffix in (".csv",".png",".json") and file.name!="inventory.json":
+            archive.write(file,file.name)
+print("Save this version and share",out/"stage_a2_results.zip")
+"""),
+    ])
+
+
 def build_hyper_psl_archive() -> dict:
     return notebook([
         markdown("""# Optional · Archive a saved PSL checkpoint pair
@@ -1496,6 +1660,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/05_diagnostics/07_psl_fine_decoding_and_errors.ipynb": build_psl_stage_a2,
     "psl_hyper_gcn_mti/05_diagnostics/06_psl_ctc_decoder_sweep.ipynb": build_psl_decoder_sweep,
     "psl_hyper_gcn_mti/05_diagnostics/05_diagnose_psl_fold_0_epoch_059.ipynb": build_hyper_psl_diagnostics,
     "psl_hyper_gcn_mti/04_checkpoint_archive/04_archive_psl_checkpoints.ipynb": build_hyper_psl_archive,
