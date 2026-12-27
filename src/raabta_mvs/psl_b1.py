@@ -13,10 +13,13 @@ from raabta_mvs.psl_diagnostics import save
 
 
 @torch.inference_mode()
-def score_session(folder, manifest, split_path, cache, remapping, deadline, device):
-    path = folder / "checkpoints" / "last.pt"
+def score_session(folder, manifest, split_path, cache, remapping, deadline, device, kind="last"):
+    if kind not in ("last", "best"):
+        raise ValueError("Choose best or last.")
+    path = folder / "checkpoints" / f"{kind}.pt"
     epoch = load_checkpoint(path)["epoch"]
-    output = folder / f"beam_validation_epoch_{epoch:03d}.json"
+    prefix = "beam_validation" if kind == "last" else "beam_validation_best"
+    output = folder / f"{prefix}_epoch_{epoch:03d}.json"
     bundle = load_model_bundle(path, device)
     meta = bundle.metadata
     inventory = [r for r in load_manifest(manifest) if r["dataset_name"] == "psl"]

@@ -1182,6 +1182,92 @@ print("Save this version with",folder)
 """)] if b1 else []))
 
 
+def build_b1c() -> dict:
+    return notebook([
+        markdown("""# 10 · B1c — Palm normalization and speed augmentation
+Use a private Kaggle GPU notebook with Internet enabled. Attach the filtered 01_folds output and the
+original PSL pose package. Start from scratch with COMPLETED_EPOCHS = 0 and no prior checkpoints.
+For each new session attach only the latest B1c ZIP or its extracted fold_0 plus those same two inputs.
+Set COMPLETED_EPOCHS to the actual last epoch on the archive. Normal schedule is 1–25, 26–50, 51–60.
+The four-hour deadline may shorten a session. Use Save Version → Save & Run All and download the ZIP.
+Keep the greedy validation WER scheduler and best.pt selection. Beam results are validation diagnostics."""),
+        code(HYPER_SETTINGS + """
+COMPLETED_EPOCHS = 0
+RESUME_SOURCE = None  # automatic discovery or exact B1c ZIP / extracted fold_0 path
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = {}
+EPOCHS_PER_SESSION = 25
+MAX_EPOCHS = 60
+SESSION_LIMIT_MINUTES = 240
+RESERVE_MINUTES = 10  # training cutoff leaves time for beam scoring and ZIP collection
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code("""
+import torch
+from raabta_mvs.psl_b1c import SETTINGS, restore, backup
+
+if not torch.cuda.is_available():
+    raise RuntimeError("Enable a Kaggle GPU.")
+if split["split_hash"] != "ac5d816212789be740d95bdd635fefb7b5d2c57462ac0ee5454751fa9f8e1bf1":
+    raise ValueError("Use the original filtered stage 01 split for B1c.")
+if (EPOCHS_PER_SESSION, MAX_EPOCHS) != (25,60):
+    raise ValueError("B1c uses 25 new epochs at most and 60 total.")
+runs = WORK / "10_b1c_palm_speed"
+folder = runs / "fold_0"
+resume = restore(INPUT,folder,COMPLETED_EPOCHS,split["split_hash"],RESUME_SOURCE)
+target = min(MAX_EPOCHS, COMPLETED_EPOCHS + EPOCHS_PER_SESSION)
+print(f"B1c Fold 0 | Session epochs {COMPLETED_EPOCHS+1}–{target} of {MAX_EPOCHS}", flush=True)
+print("Training overrides",SETTINGS)
+checked_inventory(manifest,POSE_PATH_REMAPPING)
+"""),
+        markdown("""## Train and immediately save a verified ZIP
+Local XY uses the median palm length for each hand. Temporal speed factors are 0.70–1.40 with probability
+0.40 on training clips. Batch size, optimizer, architecture, seed and split match the B1 comparison."""),
+        code("""
+options = {**SETTINGS, "data.manifest_path":str(manifest), "data.split_manifest_path":str(split_path),
+    "data.pose_path_remapping":POSE_PATH_REMAPPING, "data.cache_folder":str(CACHE),
+    "data.fold_index":0, "data.batch_size":32, "data.validation_batch_size":32,
+    "data.training_wer_subset_size":0, "training.gradient_accumulation_steps":1,
+    "training.maximum_epochs":target, "training.early_stopping_patience":None,
+    "training.device":"cuda", "training.mixed_precision":"auto",
+    "experiment.output_root":str(runs), "experiment.name":folder.name}
+deadline = NOTEBOOK_STARTED_AT + SESSION_LIMIT_MINUTES*60
+minutes = (deadline-time.time())/60 - RESERVE_MINUTES
+if minutes <= 0:
+    raise RuntimeError("Setup exhausted the session budget.")
+command = [sys.executable,"-u",str(REPOSITORY/"scripts/train_mvs.py"),
+           "--config",str(REPOSITORY/"configs/psl_hyper_gcn_mti.yaml"),
+           "--session-deadline-minutes",str(minutes),"--skip-validation-evaluation",*map(str,resume)]
+for key,value in options.items():
+    command.extend(["--override",f"{key}={json.dumps(value)}"])
+with subprocess.Popen(command,cwd=REPOSITORY,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                      text=True,errors="replace") as process:
+    for line in process.stdout:
+        print(line,end="",flush=True)
+    if process.wait():
+        raise subprocess.CalledProcessError(process.returncode,command)
+archive = backup(folder,split["split_hash"],WORK.parent)
+"""),
+        markdown("""## Compare last and best using the same calibrated decoder
+Width 5, penalty 1.6, top-k 10. A deadline status means scoring did not finish. The initial ZIP remains
+available if this cell fails. Download the final archive from the root of /kaggle/working."""),
+        code("""
+from IPython.display import FileLink, display
+from raabta_mvs.psl_b1 import score_session
+try:
+    for kind in ("last","best"):
+        result = score_session(folder,manifest,split_path,CACHE,POSE_PATH_REMAPPING,deadline-180,"cuda",kind)
+        print(kind,json.dumps(result,indent=2))
+        if result["status"]=="deadline":
+            break
+finally:
+    archive = backup(folder,split["split_hash"],WORK.parent)
+    display(FileLink(os.path.relpath(archive)))
+"""),
+    ])
+
+
 def build_hyper_psl_evaluate() -> dict:
     return notebook([
         markdown("""# 03 · Evaluate held-out PSL signers and pool the six folds
@@ -1866,6 +1952,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/06_stage_b_training/10_train_psl_b1c_palm_speed_fold_0.ipynb": build_b1c,
     "psl_hyper_gcn_mti/06_stage_b_training/09_train_psl_b1_fold_0.ipynb": lambda: build_hyper_psl_train(b1=True),
     "psl_hyper_gcn_mti/05_diagnostics/08_psl_implementation_audit.ipynb": build_psl_implementation_audit,
     "psl_hyper_gcn_mti/05_diagnostics/07_psl_fine_decoding_and_errors.ipynb": build_psl_stage_a2,

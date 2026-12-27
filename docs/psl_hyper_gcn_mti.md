@@ -123,3 +123,22 @@ For a single pose file, run:
 ```sh
 python scripts/run_inference.py --checkpoint /path/to/fold_0/checkpoints/best.pt --pose-file /path/to/clip.npy
 ```
+
+## Agreed research roadmap and session policy
+
+Keep the original, B1a (palm only) and B1b (speed only) runs intact. Use 25 new epochs per
+session for B1c, with 60 total per fold. Nominal endpoints are 25, 50 and 60. Preserve a verified
+ZIP of the complete fold at the root of /kaggle/working. Resume using the actual completed epoch
+if the four-hour cutoff ends a session early.
+
+1. B1c combines clip-median palm scaling with 0.70–1.40 temporal speed augmentation at probability
+   0.40. Run 06_stage_b_training/10_train_psl_b1c_palm_speed_fold_0.ipynb with the filtered stage 01
+   output and the same poses. Start fresh. For later sessions attach the matching ZIP or extracted
+   fold_0 and set COMPLETED_EPOCHS. Greedy validation WER still drives scheduling and best.pt.
+2. Compare all four experiments under matched decoding on both best.pt and last.pt (width 5,
+   penalty 1.6, top-k 10). Report epoch, signer results and the difference between checkpoint selection
+   and validation decoding. Original reported beam WER used different parameters.
+3. Use the strongest feature setting for B2 extended MTI, then B3 enhanced hand representation.
+   Consider B4 learnable regional fusion if supported by the ablations. Keep changes isolated.
+4. Evaluate a matched CTR-GCN–STJA baseline. Confirm the development choice on another validation
+   fold, freeze the protocol, then benchmark all six folds. Keep test WER separate from tuning results.
