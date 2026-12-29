@@ -69,8 +69,11 @@ def restore(inputs, folder, completed, split_hash, source=None):
 
 
 def backup(folder, split_hash, output):
-    epochs = verify(folder, split_hash)
-    dest = output / f"{PREFIX}{epochs['last']:03d}.zip"
+    return verified_zip(folder, output, PREFIX, verify(folder, split_hash))
+
+
+def verified_zip(folder, output, prefix, epochs):
+    dest = output / f"{prefix}{epochs['last']:03d}.zip"
     with tempfile.TemporaryDirectory(dir=output) as temp:
         path = Path(temp) / dest.name
         with ZipFile(path, "w", ZIP_DEFLATED) as archive:

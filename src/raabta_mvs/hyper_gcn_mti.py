@@ -224,5 +224,7 @@ class HyperGCNMTIEncoder(nn.Module):
                  for region, count in zip(joints.split(self.region_sizes, dim=-2), counts)]
         availability = torch.cat(counts, dim=-1) > 0
         fused = self.fuse(torch.cat([*pools, availability.to(joints.dtype)], dim=-1))
+        if hasattr(self, "hand_branch"):
+            fused = fused + self.hand_branch(features, usable, self.region_sizes)
         observed = features[..., OBSERVED_CHANNEL].bool() & usable
         return fused.masked_fill(~observed.any(dim=-1, keepdim=True), 0), lengths

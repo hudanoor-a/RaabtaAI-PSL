@@ -132,6 +132,17 @@ def create_gradient_scaler(enabled: bool, saved_state: dict | None = None):
 
 def build_optimizer(model: torch.nn.Module, phase: TrainingPhase, training: dict) -> torch.optim.Optimizer:
     groups = []
+    if phase.name in ("hand_warmup", "hand_finetune"):
+        warmup = phase.name == "hand_warmup"
+        hand = model.encoder.hand_branch
+        model.requires_grad_(not warmup)
+        hand.requires_grad_(True)
+        old = [p for name, p in model.named_parameters() if not name.startswith("encoder.hand_branch.")]
+        groups.append({"params": list(hand.parameters()), "lr": 3e-4 if warmup else 1e-4, "name": "hands"})
+        if not warmup:
+            groups.append({"params": old, "lr": phase.encoder_learning_rate, "name": "pretrained"})
+        return torch.optim.AdamW(groups, betas=tuple(training["adam_betas"]), eps=training["adam_epsilon"],
+                                 weight_decay=phase.weight_decay)
     encoder_parameters = list(model.encoder.parameters())
     for parameter in encoder_parameters:
         parameter.requires_grad = phase.encoder_learning_rate is not None
@@ -207,6 +218,9 @@ def train_one_epoch(context: TrainingContext, optimizer, scaler, autocast_dtype,
     model.train()
     if phase.encoder_learning_rate is None:
         model.encoder.eval()   # frozen encoder: no dropout noise, no updates
+    if phase.name == "hand_warmup":
+        model.eval()
+        model.encoder.hand_branch.train()
     batches = len(context.train_loader)
     total_loss, counted, invalid, nonfinite, skipped = 0.0, 0, 0, 0, 0
     optimizer.zero_grad(set_to_none=True)

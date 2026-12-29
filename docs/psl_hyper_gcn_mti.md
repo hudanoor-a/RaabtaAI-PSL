@@ -142,3 +142,20 @@ if the four-hour cutoff ends a session early.
    Consider B4 learnable regional fusion if supported by the ablations. Keep changes isolated.
 4. Evaluate a matched CTR-GCN–STJA baseline. Confirm the development choice on another validation
    fold, freeze the protocol, then benchmark all six folds. Keep test WER separate from tuning results.
+
+## B2 residual hand MLP from B1a (revised order)
+
+Run Notebook 11 in 07_stage_b2_residual_hand_mlp. Attach the same filtered Notebook 01
+output and original PSL poses plus Notebook 09 palm Fold 0 epoch 60 checkpoints/last.pt
+(identity 23a8c5ae00a5467e, from beam_validation_epoch_060.json). The training history
+and beam report alone cannot restore weights. SOURCE may point directly to last.pt.
+Leave COMPLETED_EPOCHS at zero on the first run. The pretrained classifier and original
+MTI are retained. B1a uses the standard training speed range 0.85–1.15 at probability
+0.4. B1b and B1c widened it to 0.70–1.40.
+
+Five hand-only epochs precede 15 joint epochs. The new shared MLP encodes palm-relative
+XY and validity per hand. A zero-initialized bias-free projection adds its correction
+to the 128-D regional representation. To continue after a cutoff, attach the B2 ZIP
+instead of the palm checkpoint and set COMPLETED_EPOCHS to its actual B2 epoch.
+Keep the original B1a checkpoint for a matched additional-training control. B3 tests
+extended MTI separately, before considering the combined B4 experiment.

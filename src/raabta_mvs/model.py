@@ -29,6 +29,7 @@ DEFAULT_MODEL_CONFIGURATION = {
     "family": "mvs",
     "hyper_gcn_frame_chunk_size": 32,
     "hyper_gcn_incidence": EDGE_CENTER_TOPK,
+    "residual_hand_mlp": False,
     "spatial_encoder": "linear_projection",
     "graph_topology": "compact_89_v1",
     "graph_channels": [64, 128],
@@ -166,6 +167,9 @@ class RaabtaMVS(nn.Module):
             self.encoder = HyperGCNMTIEncoder(input_dimension, feature_schema_description,
                                               self.configuration["hyper_gcn_frame_chunk_size"],
                                               self.configuration["hyper_gcn_incidence"])
+            if self.configuration["residual_hand_mlp"]:
+                from raabta_mvs.b2_hand import ResidualHands
+                self.encoder.hand_branch = ResidualHands()
         elif family == "mvs":
             self.encoder = RaabtaMVSEncoder(input_dimension, self.configuration, feature_schema_description)
         else:

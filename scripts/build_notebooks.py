@@ -1182,6 +1182,93 @@ print("Save this version with",folder)
 """)] if b1 else []))
 
 
+def session_training_cells():
+    return [
+        code("""
+options = {**SETTINGS, "data.manifest_path":str(manifest), "data.split_manifest_path":str(split_path),
+    "data.pose_path_remapping":POSE_PATH_REMAPPING, "data.cache_folder":str(CACHE),
+    "data.fold_index":0, "data.batch_size":32, "data.validation_batch_size":32,
+    "data.training_wer_subset_size":0, "training.gradient_accumulation_steps":1,
+    "training.maximum_epochs":target, "training.early_stopping_patience":None,
+    "training.device":"cuda", "training.mixed_precision":"auto",
+    "experiment.output_root":str(runs), "experiment.name":folder.name}
+deadline = NOTEBOOK_STARTED_AT + SESSION_LIMIT_MINUTES*60
+minutes = (deadline-time.time())/60 - RESERVE_MINUTES
+if minutes <= 0:
+    raise RuntimeError("Setup exhausted the session budget.")
+command = [sys.executable,"-u",str(REPOSITORY/"scripts/train_mvs.py"),
+           "--config",str(REPOSITORY/"configs/psl_hyper_gcn_mti.yaml"),
+           "--session-deadline-minutes",str(minutes),"--skip-validation-evaluation",*map(str,resume)]
+for key,value in options.items():
+    command.extend(["--override",f"{key}={json.dumps(value)}"])
+with subprocess.Popen(command,cwd=REPOSITORY,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                      text=True,errors="replace") as process:
+    for line in process.stdout:
+        print(line,end="",flush=True)
+    if process.wait():
+        raise subprocess.CalledProcessError(process.returncode,command)
+archive = backup(folder,split["split_hash"],WORK.parent)
+"""),
+        markdown("""## Compare last and best using the same calibrated decoder
+Width 5, penalty 1.6, top-k 10. A deadline status means scoring did not finish. The initial ZIP remains
+available if this cell fails. Download the final archive from the root of /kaggle/working."""),
+        code("""
+from IPython.display import FileLink, display
+from raabta_mvs.psl_b1 import score_session
+try:
+    for kind in ("last","best"):
+        result = score_session(folder,manifest,split_path,CACHE,POSE_PATH_REMAPPING,deadline-180,"cuda",kind)
+        print(kind,json.dumps(result,indent=2))
+        if result["status"]=="deadline":
+            break
+finally:
+    archive = backup(folder,split["split_hash"],WORK.parent)
+    display(FileLink(os.path.relpath(archive)))
+"""),
+    ]
+
+
+def build_b2_hands() -> dict:
+    return notebook([
+        markdown("""# 11 · B2 residual hand MLP · Fold 0
+Enable GPU, Internet and github_token1. Attach filtered Notebook 01 folds, original pose package
+and Notebook 09 palm Fold 0 epoch 60 last.pt (or its ZIP). Do not use the B1c or speed run.
+Leave COMPLETED_EPOCHS at zero for initialization. The original classifier and backbone are reused.
+Use Save Version and Run All. Download the B2 ZIP from /kaggle/working.
+If interrupted after a saved epoch, replace the B1a input with the B2 ZIP or extracted fold_0
+and set COMPLETED_EPOCHS to the last completed B2 epoch."""),
+        code(HYPER_SETTINGS + """
+COMPLETED_EPOCHS = 0
+SOURCE = None  # optional exact path to B1a last.pt or ZIP, or B2 ZIP / fold_0 on resume
+PREPARED_FOLDER = None
+POSE_PATH_REMAPPING = {}
+SESSION_LIMIT_MINUTES = 240
+RESERVE_MINUTES = 12
+"""),
+        code(HYPER_BOOTSTRAP),
+        code(HYPER_INPUTS),
+        code("""
+import torch
+from raabta_mvs.psl_b2_session import SETTINGS, prepare, backup
+
+if not torch.cuda.is_available():
+    raise RuntimeError("Enable a Kaggle GPU.")
+runs = WORK / "11_b2_residual_hand_mlp"
+folder = runs / "fold_0"
+target = 20
+resume = prepare(INPUT, folder, split["split_hash"], COMPLETED_EPOCHS, SOURCE)
+print(f"B2 Fold 0 | Additional epochs {COMPLETED_EPOCHS+1} through {target}", resume)
+checked_inventory(manifest, POSE_PATH_REMAPPING)
+"""),
+        markdown("""## Fine-tune and back up the full fold
+Epochs 1–5 train only the shared hand MLP and zero-initialized residual projection at 3e-4.
+Epochs 6–20 start joint training at 1e-5 for pretrained weights and 1e-4 for the branch.
+Keep original MTI and the standard B1a speed range. Greedy validation WER selects best.pt.
+The two phase counters are local to each phase. The ZIP uses cumulative B2 epochs."""),
+        *session_training_cells(),
+    ])
+
+
 def build_b1c() -> dict:
     return notebook([
         markdown("""# 10 · B1c — Palm normalization and speed augmentation
@@ -1224,47 +1311,7 @@ checked_inventory(manifest,POSE_PATH_REMAPPING)
         markdown("""## Train and immediately save a verified ZIP
 Local XY uses the median palm length for each hand. Temporal speed factors are 0.70–1.40 with probability
 0.40 on training clips. Batch size, optimizer, architecture, seed and split match the B1 comparison."""),
-        code("""
-options = {**SETTINGS, "data.manifest_path":str(manifest), "data.split_manifest_path":str(split_path),
-    "data.pose_path_remapping":POSE_PATH_REMAPPING, "data.cache_folder":str(CACHE),
-    "data.fold_index":0, "data.batch_size":32, "data.validation_batch_size":32,
-    "data.training_wer_subset_size":0, "training.gradient_accumulation_steps":1,
-    "training.maximum_epochs":target, "training.early_stopping_patience":None,
-    "training.device":"cuda", "training.mixed_precision":"auto",
-    "experiment.output_root":str(runs), "experiment.name":folder.name}
-deadline = NOTEBOOK_STARTED_AT + SESSION_LIMIT_MINUTES*60
-minutes = (deadline-time.time())/60 - RESERVE_MINUTES
-if minutes <= 0:
-    raise RuntimeError("Setup exhausted the session budget.")
-command = [sys.executable,"-u",str(REPOSITORY/"scripts/train_mvs.py"),
-           "--config",str(REPOSITORY/"configs/psl_hyper_gcn_mti.yaml"),
-           "--session-deadline-minutes",str(minutes),"--skip-validation-evaluation",*map(str,resume)]
-for key,value in options.items():
-    command.extend(["--override",f"{key}={json.dumps(value)}"])
-with subprocess.Popen(command,cwd=REPOSITORY,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                      text=True,errors="replace") as process:
-    for line in process.stdout:
-        print(line,end="",flush=True)
-    if process.wait():
-        raise subprocess.CalledProcessError(process.returncode,command)
-archive = backup(folder,split["split_hash"],WORK.parent)
-"""),
-        markdown("""## Compare last and best using the same calibrated decoder
-Width 5, penalty 1.6, top-k 10. A deadline status means scoring did not finish. The initial ZIP remains
-available if this cell fails. Download the final archive from the root of /kaggle/working."""),
-        code("""
-from IPython.display import FileLink, display
-from raabta_mvs.psl_b1 import score_session
-try:
-    for kind in ("last","best"):
-        result = score_session(folder,manifest,split_path,CACHE,POSE_PATH_REMAPPING,deadline-180,"cuda",kind)
-        print(kind,json.dumps(result,indent=2))
-        if result["status"]=="deadline":
-            break
-finally:
-    archive = backup(folder,split["split_hash"],WORK.parent)
-    display(FileLink(os.path.relpath(archive)))
-"""),
+        *session_training_cells(),
     ])
 
 
@@ -1952,6 +1999,7 @@ else:
 
 
 NOTEBOOKS = {
+    "psl_hyper_gcn_mti/07_stage_b2_residual_hand_mlp/11_finetune_b1a_residual_hand_mlp_fold_0.ipynb": build_b2_hands,
     "psl_hyper_gcn_mti/06_stage_b_training/10_train_psl_b1c_palm_speed_fold_0.ipynb": build_b1c,
     "psl_hyper_gcn_mti/06_stage_b_training/09_train_psl_b1_fold_0.ipynb": lambda: build_hyper_psl_train(b1=True),
     "psl_hyper_gcn_mti/05_diagnostics/08_psl_implementation_audit.ipynb": build_psl_implementation_audit,

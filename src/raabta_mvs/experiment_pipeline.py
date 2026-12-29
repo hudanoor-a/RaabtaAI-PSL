@@ -246,7 +246,7 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         if cslr:
             if saved["feature_schema"]["identity"] != schema_description["identity"]:
                 raise ExperimentDataError("Resume requires the same feature schema, including hand normalization.")
-            saved_model = {"hyper_gcn_incidence": EDGE_CENTER_TOPK, **saved["model_configuration"]}
+            saved_model = {"residual_hand_mlp": False, "hyper_gcn_incidence": EDGE_CENTER_TOPK, **saved["model_configuration"]}
             if saved_model["hyper_gcn_incidence"] != configuration["model"]["hyper_gcn_incidence"]:
                 raise ExperimentDataError("resume requires the checkpoint's model.hyper_gcn_incidence setting.")
             # Chunk size bounds temporary graph work and can change when resuming on another GPU.
@@ -268,12 +268,29 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
         check_transfer_source(source["metadata"], schema_description)
     if resume is not None:
         model_configuration = saved_model if cslr else resume["metadata"]["model_configuration"]
+    b2 = model_configuration.get("residual_hand_mlp", False)
+    if b2 and (not cslr or source or not (initialize_from_checkpoint_path or resume)
+               or configuration["training"]["maximum_epochs"] != 20):
+        raise ValueError("B2 requires a palm initialization or B2 resume and 20 total epochs.")
     minimum = MinimumInputFrames.from_model_configuration(model_configuration)
     training_entries, feasibility = check_ctc_feasibility(data.training_entries, vocabulary, minimum,
                                                           data_configuration["maximum_invalid_alignment_fraction"])
     if resume is not None:
         standardizer = FeatureStandardizer.from_description(resume["metadata"]["normalization_statistics"], data.schema)
         statistics_source = "resumed checkpoint"
+    elif b2:
+        from raabta_mvs.feature_extraction import PALM_FEATURE_SCHEMA
+        initial = load_checkpoint(initialize_from_checkpoint_path)
+        meta = initial["metadata"]
+        if (schema_description["name"] != PALM_FEATURE_SCHEMA or meta["fold_index"] != data_configuration["fold_index"]
+                or meta["split_manifest_hash"] != data.split_manifest["split_hash"]
+                or meta["dataset_manifest_hash"] != data.manifest_hash
+                or meta["preprocessing_configuration"] != data.store.configuration
+                or meta["training_configuration"]["standardization"] != configuration["standardization"]
+                or meta["model_configuration"].get("hyper_gcn_incidence") != model_configuration["hyper_gcn_incidence"]):
+            raise ValueError("B2 requires matching B1a data, split, palm features and backbone.")
+        standardizer = FeatureStandardizer.from_description(meta["normalization_statistics"], data.schema)
+        statistics_source = "B1a checkpoint"
     elif source is not None and configuration["transfer"]["normalization_statistics"] == "source":
         standardizer = FeatureStandardizer.from_description(source["metadata"]["normalization_statistics"], data.schema)
         statistics_source = "transfer source checkpoint (kept unchanged during target fine-tuning)"
@@ -292,10 +309,17 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
                                source_training_data=source["metadata"].get("training_data_summary"),
                                source_training_seconds=source["metadata"].get("training_seconds_so_far"))
     elif initialize_from_checkpoint_path:
-        initial = load_checkpoint(initialize_from_checkpoint_path, device)
+        if not b2:
+            initial = load_checkpoint(initialize_from_checkpoint_path, device)
         check_vocabulary_compatibility(vocabulary, GlossVocabulary.from_description(initial["metadata"]["vocabulary"]))
         check_transfer_source(initial["metadata"], schema_description)
-        model.load_state_dict(initial["model_state_dict"])
+        weights = initial["model_state_dict"]
+        if b2:
+            branch = {"encoder.hand_branch." + k: v for k, v in model.encoder.hand_branch.state_dict().items()}
+            if branch.keys() & weights.keys():
+                raise ValueError("Use --resume-checkpoint for B2 weights.")
+            weights = {**weights, **branch}
+        model.load_state_dict(weights)
     augmentation = configuration["augmentation"] if configuration["augmentation"]["enabled"] else None
     train_dataset = MVSDataset(training_entries, data.store, data.schema, standardizer, vocabulary, augmentation, experiment["seed"], minimum)
     validation_dataset = MVSDataset(data.validation_entries, data.store, data.schema, standardizer, vocabulary, None, experiment["seed"])
@@ -351,6 +375,12 @@ def run_experiment(configuration: dict, resume_checkpoint_path: str | None = Non
                                     "configuration_changes": describe_configuration_changes(resume["metadata"]["training_configuration"], configuration)}
     phases = (build_transfer_phases(configuration["transfer"], configuration["training"]) if source is not None or
               (resume is not None and mode in ("psl_transfer", "isharah_intermediate")) else build_scratch_phases(configuration["training"]))
+    if b2:
+        from raabta_mvs.b2_hand import phases as hand_phases
+        phases = hand_phases(configuration["training"])
+        metadata["architecture"]["residual_hand_mlp"] = "shared_63_128_64_zero_projection"
+        if resume:
+            metadata["initialized_from"] = resume["metadata"]["initialized_from"]
     if initialize_from_checkpoint_path:
         metadata["initialized_from"] = {"path": initialize_from_checkpoint_path, "identity": compute_checkpoint_identity(initialize_from_checkpoint_path)}
     LOGGER.info("%s: %d training clips, %d validation clips, %d features, %d classes, %d trainable parameters, device %s",

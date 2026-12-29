@@ -122,6 +122,8 @@ def validate_training_configuration(configuration: dict) -> list[str]:
     model = configuration["model"]
     for key in sorted(set(model) - set(DEFAULT_MODEL_CONFIGURATION)):
         problems.append(f"unknown key model.{key}")
+    if type(model["residual_hand_mlp"]) is not bool or (model["residual_hand_mlp"] and model["family"] != HYPER_GCN_MTI):
+        problems.append("model.residual_hand_mlp must be boolean and requires Hyper-GCN–MTI when enabled.")
     if model["family"] not in ("mvs", HYPER_GCN_MTI):
         problems.append(f"model.family must be mvs or {HYPER_GCN_MTI}")
     if (model["family"] == HYPER_GCN_MTI) != (data["feature_schema"] in HYPER_GCN_SCHEMAS):
